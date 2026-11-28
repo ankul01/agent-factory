@@ -5,17 +5,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import httpx
 
 from factory_engine.config import FactoryConfig, load_config
+from factory_engine.cursor.client import (
+    CURSOR_AGENTS_URL,
+    CursorClient,
+    CursorClientError,
+)
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
-
-CURSOR_AGENTS_URL = "https://api.cursor.com/v1/agents"
 
 
 class CoderTriggerError(RuntimeError):
@@ -160,55 +162,23 @@ def run_trigger_coder(
             cursor_tracking_url=None,
         )
 
-    api_key = cursor_api_key.strip()
-    if not api_key:
-        msg = "CURSOR_API_KEY is not configured."
-        _send_coding_callback(
-            repo=repo,
-            slug=slug,
-            status="FAILED",
-            plan_path=rel_plan_path,
-            merge_commit_sha=merge_sha,
-            requirement_id=requirement_id,
-            gh_run_id=gh_run_id,
-            gh_run_url=run_url or None,
-            failure_reason=msg,
-        )
-        raise CoderTriggerError(msg)
-
-    payload: dict[str, Any] = {
-        "name": f"Implement {plan_id}"[:100],
-        "prompt": {"text": prompt_text},
-        "env": {"type": "cloud"},
-        "repos": [{"url": repo_url, "startingRef": merge_sha}],
-        "autoCreatePR": True,
-    }
-    if cursor_model.strip():
-        payload["model"] = {"id": cursor_model.strip()}
-
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-    }
-
+    client = CursorClient(
+        api_key=cursor_api_key,
+        timeout_sec=timeout_sec,
+        http_client=http_client,
+        base_url=CURSOR_AGENTS_URL,
+    )
     try:
-        if http_client is not None:
-            resp = http_client.post(
-                CURSOR_AGENTS_URL,
-                json=payload,
-                headers=headers,
-                timeout=httpx.Timeout(timeout_sec),
-            )
-            resp.raise_for_status()
-            result = resp.json()
-        else:
-            with httpx.Client(timeout=httpx.Timeout(timeout_sec)) as client:
-                resp = client.post(CURSOR_AGENTS_URL, json=payload, headers=headers)
-                resp.raise_for_status()
-                result = resp.json()
-    except httpx.HTTPStatusError as exc:
-        body_snippet = (exc.response.text or "")[:300].replace(api_key, "[REDACTED]")
-        err_msg = f"Cursor API error HTTP {exc.response.status_code}: {body_snippet}"
+        launch = client.launch_feature_agent(
+            name=f"Implement {plan_id}",
+            prompt=prompt_text,
+            repo_url=repo_url,
+            starting_ref=merge_sha,
+            model=cursor_model or None,
+            auto_create_pr=True,
+        )
+    except CursorClientError as exc:
+        err_msg = str(exc)
         _send_coding_callback(
             repo=repo,
             slug=slug,
@@ -221,65 +191,31 @@ def run_trigger_coder(
             failure_reason=err_msg,
         )
         raise CoderTriggerError(err_msg) from exc
-    except (httpx.TimeoutException, httpx.TransportError) as exc:
-        err_msg = f"Cursor API transport error ({type(exc).__name__})"
-        _send_coding_callback(
-            repo=repo,
-            slug=slug,
-            status="FAILED",
-            plan_path=rel_plan_path,
-            merge_commit_sha=merge_sha,
-            requirement_id=requirement_id,
-            gh_run_id=gh_run_id,
-            gh_run_url=run_url or None,
-            failure_reason=err_msg,
-        )
-        raise CoderTriggerError(err_msg) from exc
-
-    agent_obj = result.get("agent") if isinstance(result.get("agent"), dict) else {}
-    run_obj = result.get("run") if isinstance(result.get("run"), dict) else {}
-    target_obj = agent_obj.get("target") if isinstance(agent_obj.get("target"), dict) else {}
-
-    agent_id = agent_obj.get("id") or result.get("id")
-    run_id = run_obj.get("id") or result.get("runId")
-    tracking_url = (
-        agent_obj.get("url")
-        or run_obj.get("url")
-        or result.get("url")
-        or result.get("trackingUrl")
-        or (f"https://cursor.com/agents/{agent_id}" if agent_id else None)
-    )
-    actual_branch = (
-        target_obj.get("branchName")
-        or agent_obj.get("branchName")
-        or result.get("branchName")
-        or None
-    )
 
     _send_coding_callback(
         repo=repo,
         slug=slug,
         status="RUNNING",
         plan_path=rel_plan_path,
-        feature_branch=actual_branch,
+        feature_branch=launch.branch_name,
         merge_commit_sha=merge_sha,
         requirement_id=requirement_id,
         gh_run_id=gh_run_id,
         gh_run_url=run_url or None,
-        cursor_agent_id=agent_id,
-        cursor_run_id=run_id,
-        cursor_tracking_url=tracking_url,
+        cursor_agent_id=launch.agent_id,
+        cursor_run_id=launch.run_id,
+        cursor_tracking_url=launch.tracking_url,
     )
 
     return TriggerCoderResult(
         plan_id=plan_id,
         slug=slug,
         plan_path=rel_plan_path,
-        branch_name=actual_branch,
+        branch_name=launch.branch_name,
         merge_commit_sha=merge_sha,
-        cursor_agent_id=agent_id,
-        cursor_run_id=run_id,
-        cursor_tracking_url=tracking_url,
+        cursor_agent_id=launch.agent_id,
+        cursor_run_id=launch.run_id,
+        cursor_tracking_url=launch.tracking_url,
     )
 
 

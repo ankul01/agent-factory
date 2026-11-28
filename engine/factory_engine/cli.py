@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from factory_engine.stages.code_fix import run_code_fix
 from factory_engine.stages.planner import run_plan
 from factory_engine.stages.planner_revise import run_revise
 from factory_engine.stages.pr_review import run_pr_review
@@ -42,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("revise", "Revise an existing draft plan from PR feedback."),
         ("trigger-coder", "Trigger coding agent on an approved plan."),
         ("review", "Run automated AI code review on a pull request."),
+        ("fix-pr", "Dispatch Cursor Cloud Agent to fix an open pull request."),
     ):
         sub = subparsers.add_parser(name, help=help_text)
         _add_common_args(sub)
@@ -188,9 +190,65 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Optional LLM model override.",
             )
             sub.add_argument(
+                "--summary-out",
+                type=Path,
+                default=None,
+                help="Optional path to write review/test summary when needs_fix=true.",
+            )
+            sub.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="Run review without posting PR comments or callbacks.",
+            )
+        elif name == "fix-pr":
+            sub.add_argument(
+                "--pr-number",
+                type=int,
+                default=None,
+                help="Pull request number (defaults to PR_NUMBER env var).",
+            )
+            sub.add_argument(
+                "--head-ref",
+                default=None,
+                help="PR head branch name (defaults to HEAD_REF env var).",
+            )
+            sub.add_argument(
+                "--trigger-source",
+                choices=["auto", "manual"],
+                default="manual",
+                help="Fix trigger source: 'auto' (retry-capped) or 'manual' (/fix override).",
+            )
+            sub.add_argument(
+                "--max-retries",
+                type=int,
+                default=2,
+                help="Maximum automatic fix attempts before escalating (default: 2).",
+            )
+            sub.add_argument(
+                "--feedback",
+                default=None,
+                help="Feedback or failure summary text (defaults to FEEDBACK/COMMENT_BODY).",
+            )
+            sub.add_argument(
+                "--feedback-file",
+                type=Path,
+                default=None,
+                help="Optional path to a file containing review/test failure summary.",
+            )
+            sub.add_argument(
+                "--cursor-model",
+                default=None,
+                help="Optional Cursor model ID override (defaults to CURSOR_MODEL).",
+            )
+            sub.add_argument(
+                "--run-url",
+                default="",
+                help="Workflow run URL (defaults to RUN_URL).",
+            )
+            sub.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Build prompt without calling Cursor API, GitHub comments, or callback.",
             )
 
     return parser
@@ -318,10 +376,60 @@ def main(argv: Sequence[str] | None = None) -> int:
             head_ref=os.environ.get("HEAD_REF", ""),
             gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
             dry_run=args.dry_run,
+            summary_out=args.summary_out,
         )
+        gh_output = os.environ.get("GITHUB_OUTPUT", "").strip()
+        if gh_output:
+            with Path(gh_output).open("a", encoding="utf-8") as fh:
+                fh.write(f"needs_fix={'true' if result.needs_fix else 'false'}\n")
         print(
             f"[factory-engine] review complete: pr=#{result.pr_number} "
-            f"has_diff={result.has_diff} verdict={result.verdict}"
+            f"has_diff={result.has_diff} verdict={result.verdict} needs_fix={result.needs_fix}"
+        )
+        return 0
+
+    if args.command == "fix-pr":
+        raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
+        if not raw_pr:
+            parser.error("--pr-number or PR_NUMBER env var is required for 'fix-pr'.")
+        head_ref = (
+            args.head_ref if args.head_ref is not None else os.environ.get("HEAD_REF", "")
+        ).strip()
+        if not head_ref:
+            parser.error("--head-ref or HEAD_REF env var is required for 'fix-pr'.")
+
+        feedback = args.feedback
+        if feedback is None and args.feedback_file is not None and args.feedback_file.is_file():
+            feedback = args.feedback_file.read_text(encoding="utf-8")
+        if feedback is None:
+            feedback = os.environ.get("FEEDBACK") or os.environ.get("COMMENT_BODY") or ""
+
+        repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
+        result = run_code_fix(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            cursor_api_key=os.environ.get("CURSOR_API_KEY", ""),
+            repo=repo,
+            pr_number=int(raw_pr),
+            head_ref=head_ref,
+            trigger_source=args.trigger_source,
+            feedback=feedback,
+            max_retries=args.max_retries,
+            pr_url=os.environ.get("PR_URL", ""),
+            cursor_model=(
+                args.cursor_model
+                if args.cursor_model is not None
+                else os.environ.get("CURSOR_MODEL", "")
+            ),
+            requirement_id=os.environ.get("REQUIREMENT_ID") or None,
+            run_url=args.run_url or os.environ.get("RUN_URL", ""),
+            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+            dry_run=args.dry_run,
+        )
+        print(
+            f"[factory-engine] fix-pr complete: pr=#{result.pr_number} "
+            f"source={result.trigger_source} dispatched={result.dispatched} "
+            f"limit_reached={result.limit_reached}"
         )
         return 0
 

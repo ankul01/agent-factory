@@ -18,6 +18,16 @@ on:
         required: false
         type: string
         default: ""
+      auto_fix:
+        description: "Automatically dispatch Cursor fix agent when tests fail or P0 blockers exist"
+        required: false
+        type: boolean
+        default: true
+      max_autofix_retries:
+        description: "Maximum automatic fix retries per PR"
+        required: false
+        type: number
+        default: 2
     secrets:
       GEMINI_API_KEY:
         required: false
@@ -26,6 +36,8 @@ on:
       GROQ_API_KEY:
         required: false
       OPENAI_API_KEY:
+        required: false
+      CURSOR_API_KEY:
         required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
@@ -110,6 +122,7 @@ jobs:
           fi
 
       - name: Run AI PR review via factory-engine
+        id: review
         continue-on-error: true
         working-directory: target
         env:
@@ -120,6 +133,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TEST_STATUS: ${{ steps.tests.outcome == 'failure' && 'FAILED' || (steps.tests.outputs.skipped == 'true' && 'PENDING' || 'PASSED') }}
+          SUMMARY_OUT: ${{ runner.temp }}/pr-review-summary.md
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -131,7 +145,35 @@ jobs:
         run: |
           uv run --project ../factory/engine factory-engine review \
             --target-dir . \
-            --factory-dir ../factory
+            --factory-dir ../factory \
+            --summary-out "$SUMMARY_OUT"
+
+      - name: Auto-fix blocking PR issues via factory-engine
+        if: inputs.auto_fix == true && steps.review.outputs.needs_fix == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_REF: ${{ github.head_ref }}
+          MAX_RETRIES: ${{ inputs.max_autofix_retries }}
+          SUMMARY_OUT: ${{ runner.temp }}/pr-review-summary.md
+          CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}
+          ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}
+          ORCHESTRATOR_CALLBACK_SECRET: ${{ secrets.ORCHESTRATOR_CALLBACK_SECRET }}
+        shell: bash
+        run: |
+          uv run --project ../factory/engine factory-engine fix-pr \
+            --target-dir . \
+            --factory-dir ../factory \
+            --trigger-source auto \
+            --max-retries "$MAX_RETRIES" \
+            --feedback-file "$SUMMARY_OUT"
 
       - name: Fail if target tests failed
         if: steps.tests.outcome == 'failure'

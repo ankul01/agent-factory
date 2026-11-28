@@ -1,0 +1,43 @@
+{
+  "plan_id": "20261128-185505-add-a-plan-task-action-panel",
+  "slug": "add-a-plan-task-action-panel",
+  "requirement": "Add a Plan Task & Action Panel to the agent-factory dashboard so users can inspect the atomic tasks from a plan's `.plan.json` manifest and trigger plan/code actions directly from the UI without leaving the dashboard.\n\nScope & Deliverables:\n1. API Route (`src/app/api/plans/manifest/route.ts`):\n   - `GET /api/plans/manifest?owner=<owner>&repo=<repo>&planPath=<path>&ref=<branch>`: Fetches the companion `.plan.json` file for a plan from GitHub using the existing server-side GitHub token, validates the response with Zod (matching `plan_id`, `slug`, `requirement`, and `tasks[]` with `id`, `title`, `type`, `description`, `depends_on`, `owned_paths`, `skills`, `acceptance_criteria`), and returns `{ manifest, available: true }` (or `{ manifest: null, available: false }` cleanly on 404).\n   - `POST /api/plans/actions/route.ts` (or `POST` handler in the same route group): Accepts `{ owner, repo, prNumber, action: \"revise\" | \"fix\" | \"approve-merge\", feedback?: string }`, validates with Zod, and triggers the corresponding GitHub PR action (posting `/revise <feedback>`, posting `/fix <feedback>`, or merging the approved Plan PR via GitHub API) with explicit `AbortController` timeouts and user-safe error responses.\n\n2. UI Component (`src/components/plan-task-panel.tsx`):\n   - Renders the parsed `.plan.json` task list for a requirement, showing each task's `id`, `title`, color-coded `type` badge (`ui`, `api`, `db`, `engine`, `infra`, `general`), `depends_on` chips, `owned_paths`, and collapsible `acceptance_criteria`.\n   - Includes an inline action bar allowing the user to submit `/revise` feedback on a draft Plan PR, approve & merge the Plan PR to trigger coding agents, or submit `/fix` feedback on an open Code PR—with explicit loading, empty (no `.plan.json` yet), and error states.\n   - Mobile-first responsive layout using existing Tailwind v4 design tokens and full keyboard/ARIA accessibility.\n\nHard Constraints:\n- Do NOT modify `.github/workflows/**`, `.agent-factory.yml`, `src/proxy.ts`, or `src/db/schema.ts`.\n- Decompose the plan into 2 independent Wave-1 tasks in the `json plan-manifest` block (`task-api` owning `src/app/api/plans/**` and `task-ui` owning `src/components/plan-task-panel.tsx`) so both can run in parallel cleanly.",
+  "tasks": [
+    {
+      "id": "task-api",
+      "title": "Add Plan Manifest and Action API Routes",
+      "type": "api",
+      "description": "Implement GET /api/plans/manifest (fetching and Zod-validating companion .plan.json files from GitHub with clean 404 handling) and POST /api/plans/actions (triggering /revise comments, /fix comments, or PR merge on GitHub) with fail-closed auth, AbortController timeouts, and sanitized error responses.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/app/api/plans/**"
+      ],
+      "skills": [],
+      "acceptance_criteria": [
+        "GET /api/plans/manifest validates owner, repo, planPath, and ref with Zod and rejects path traversal.",
+        "GET /api/plans/manifest returns HTTP 200 { manifest, available: true } on valid .plan.json and { manifest: null, available: false } on GitHub 404.",
+        "POST /api/plans/actions validates owner, repo, prNumber, action (revise | fix | approve-merge), and required non-empty feedback for revise/fix.",
+        "All GitHub API calls enforce an explicit AbortController timeout cleaned up in finally and never expose GITHUB_TOKEN or stack traces."
+      ]
+    },
+    {
+      "id": "task-ui",
+      "title": "Build PlanTaskPanel Component",
+      "type": "ui",
+      "description": "Create the responsive, accessible client component src/components/plan-task-panel.tsx to fetch and render .plan.json tasks (id, title, color-coded type badge, depends_on chips, owned_paths, collapsible acceptance_criteria) and an inline action bar for /revise, Approve & Merge Plan, and /fix with loading, empty, and error states.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/components/plan-task-panel.tsx"
+      ],
+      "skills": [
+        "frontend-ui"
+      ],
+      "acceptance_criteria": [
+        "Renders loading (aria-busy), empty (when available is false), error (role=alert with Retry), and populated task list states.",
+        "Displays each task's id, title, color-coded type badge (ui, api, db, engine, infra, general), depends_on chips, owned_paths, and keyboard-accessible collapsible acceptance_criteria.",
+        "Provides inline controls for /revise feedback, Approve & Merge Plan, and /fix feedback with empty-feedback validation, pending disabled states, and accessible status announcements.",
+        "Responsive across mobile and desktop viewports using Tailwind v4 design tokens without touching protected files."
+      ]
+    }
+  ]
+}

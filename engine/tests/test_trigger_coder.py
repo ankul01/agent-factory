@@ -312,3 +312,144 @@ def test_run_trigger_coder_omits_branch_when_not_in_cursor_response(
     assert result.cursor_tracking_url == "https://cursor.com/agents/bc_777"
     cb_payload = json.loads(cb_route.calls[0].request.content.decode("utf-8"))
     assert "branchName" not in cb_payload
+
+
+@respx.mock
+def test_run_trigger_coder_multi_task_dispatches_wave1_with_max_parallel_and_ui_skill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / ".agent-factory.yml").write_text(
+        "archetype: fullstack-next\nplan_dir: docs/plans\n",
+        encoding="utf-8",
+    )
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    plan_id = "20261128-120000-multi-wave"
+    (plan_dir / f"{plan_id}.md").write_text("# Multi-wave Plan\n", encoding="utf-8")
+    (plan_dir / f"{plan_id}.plan.json").write_text(
+        json.dumps(
+            {
+                "plan_id": plan_id,
+                "slug": "multi-wave",
+                "requirement": "Build multi-wave feature",
+                "tasks": [
+                    {
+                        "id": "task-ui",
+                        "title": "Build dashboard card",
+                        "type": "ui",
+                        "description": "Render responsive card.",
+                        "depends_on": [],
+                        "owned_paths": ["src/components/card.tsx"],
+                        "skills": [],
+                        "acceptance_criteria": ["Mobile and desktop responsive."],
+                    },
+                    {
+                        "id": "task-api",
+                        "title": "Add API route",
+                        "type": "api",
+                        "description": "Add GET handler.",
+                        "depends_on": [],
+                        "owned_paths": ["src/app/api/card/route.ts"],
+                        "skills": [],
+                        "acceptance_criteria": ["Returns 200 JSON."],
+                    },
+                    {
+                        "id": "task-engine",
+                        "title": "Third wave-1 task",
+                        "type": "engine",
+                        "description": "Should be capped by max_parallel=2.",
+                        "depends_on": [],
+                        "owned_paths": ["engine/extra.py"],
+                        "skills": [],
+                        "acceptance_criteria": ["Runs cleanly."],
+                    },
+                    {
+                        "id": "task-wave2",
+                        "title": "Wave 2 integration",
+                        "type": "general",
+                        "description": "Depends on task-api.",
+                        "depends_on": ["task-api"],
+                        "owned_paths": ["src/app/page.tsx"],
+                        "skills": [],
+                        "acceptance_criteria": ["Integrates API."],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    factory_dir = tmp_path / "factory"
+    (factory_dir / "skills").mkdir(parents=True)
+    (factory_dir / "skills" / "fullstack-next.md").write_text(
+        "Fullstack Next rules.", encoding="utf-8"
+    )
+    (factory_dir / "skills" / "frontend-ui.md").write_text(
+        "Frontend UI accessibility and Tailwind v4 rules.", encoding="utf-8"
+    )
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json={
+                    "agent": {
+                        "id": "bc_ui",
+                        "url": "https://cursor.com/agents/bc_ui",
+                        "target": {"branchName": "cursor/ui-1"},
+                    },
+                    "run": {"id": "run_ui"},
+                },
+            ),
+            httpx.Response(
+                200,
+                json={
+                    "agent": {
+                        "id": "bc_api",
+                        "url": "https://cursor.com/agents/bc_api",
+                        "target": {"branchName": "cursor/api-2"},
+                    },
+                    "run": {"id": "run_api"},
+                },
+            ),
+        ]
+    )
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="cafebabe",
+        head_ref=f"plan/{plan_id}",
+        max_parallel=2,
+    )
+
+    assert cursor_route.call_count == 2
+    assert cb_route.call_count == 2
+
+    ui_payload = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
+    api_payload = json.loads(cursor_route.calls[1].request.content.decode("utf-8"))
+
+    assert ui_payload["name"] == f"Implement {plan_id} [task-ui]"
+    assert "Frontend UI accessibility and Tailwind v4 rules." in ui_payload["prompt"]["text"]
+    assert "Only modify files under: src/components/card.tsx" in ui_payload["prompt"]["text"]
+
+    assert api_payload["name"] == f"Implement {plan_id} [task-api]"
+    assert "Frontend UI accessibility and Tailwind v4 rules." not in api_payload["prompt"]["text"]
+    assert "Only modify files under: src/app/api/card/route.ts" in api_payload["prompt"]["text"]
+
+    assert result.cursor_agent_id == "bc_ui"
+    assert len(result.dispatched_tasks) == 2
+    assert [d["task_id"] for d in result.dispatched_tasks] == ["task-ui", "task-api"]

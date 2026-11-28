@@ -34,3 +34,16 @@ def load_prompts(
     skill_text = _read_optional(base / "skills" / f"{archetype}.md")
     stage_text = _read_optional(base / ".agent-factory" / "prompts" / f"{stage}.md")
     return PromptBundle(archetype_skill=skill_text, stage_prompt=stage_text)
+
+
+def load_skill(factory_dir: Path | str, skill_name: str) -> str | None:
+    """Load `<factory-dir>/skills/<skill_name>.md` if present and non-empty."""
+    clean_name = skill_name.strip()
+    if not clean_name or "/" in clean_name or "\\" in clean_name or ".." in clean_name:
+        return None
+    skills_root = (Path(factory_dir) / "skills").resolve()
+    skill_path = (skills_root / f"{clean_name}.md").resolve()
+    if not skill_path.is_relative_to(skills_root):
+        return None
+    text = _read_optional(skill_path)
+    return text or None

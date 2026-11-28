@@ -14,8 +14,10 @@ from factory_engine.llm.models import ProfileRoutes
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
     _normalize_test_status,
+    extract_changed_files_from_diff,
     extract_plan_reference,
     extract_review_metrics,
+    find_protected_path_violations,
     format_review_comment,
     run_pr_review,
     truncate_diff,
@@ -320,3 +322,85 @@ def test_run_pr_review_downgrades_approved_when_diff_truncated(
     assert result.verdict == "PENDING"
     assert "truncated" in result.comment_body.lower()
     assert "downgraded to `PENDING`" in result.comment_body
+
+
+def test_extract_changed_files_and_protected_path_matching() -> None:
+    diff_text = (
+        "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n"
+        "+name: CI\n"
+        "diff --git a/src/proxy.ts b/src/proxy.ts\n"
+        "+export function proxy() {}\n"
+        "diff --git a/src/app/page.tsx b/src/app/page.tsx\n"
+        "+export default function Page() {}\n"
+    )
+    changed = extract_changed_files_from_diff(diff_text)
+    assert changed == [".github/workflows/ci.yml", "src/proxy.ts", "src/app/page.tsx"]
+
+    violations = find_protected_path_violations(
+        changed,
+        [".github/workflows/**", "src/proxy.ts"],
+    )
+    assert violations == [".github/workflows/ci.yml", "src/proxy.ts"]
+
+
+@respx.mock
+def test_run_pr_review_blocks_protected_path_violations_and_disables_autofix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    (tmp_path / ".agent-factory.yml").write_text(
+        "archetype: fullstack-next\n"
+        "protected_paths:\n"
+        '  - ".github/workflows/**"\n'
+        '  - "src/proxy.ts"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / "fullstack-next.md").write_text("Next.js rules.", encoding="utf-8")
+
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.get_pr_diff.return_value = (
+        "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n"
+        "+on: push\n"
+        "diff --git a/src/proxy.ts b/src/proxy.ts\n"
+        "+export const x = 1;\n"
+    )
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {
+        "html_url": "https://github.com/ankul01/agent-factory/pull/10#issuecomment-1"
+    }
+
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "- **Verdict:** `APPROVED`"}]}}
+                ]
+            },
+        )
+    )
+
+    result = run_pr_review(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=10,
+        test_status="FAILED",
+        github_client=gh,
+        llm_client=_reviewer_client(),
+    )
+
+    assert result.protected_violations == [".github/workflows/ci.yml", "src/proxy.ts"]
+    assert result.verdict == "CHANGES_REQUESTED"
+    assert result.p0_count == 2
+    assert result.needs_fix is False
+    assert "### Protected Path Violation ([P0] — Human Approval Required)" in result.comment_body
+    assert "`.github/workflows/ci.yml`" in result.comment_body
+    assert "`src/proxy.ts`" in result.comment_body

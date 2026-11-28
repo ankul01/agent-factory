@@ -13,6 +13,7 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.client import LLMClient, strip_code_fences
+from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.prompts.loader import load_prompts
 
 _BOT_NAME = "github-actions[bot]"
@@ -273,6 +274,27 @@ def run_plan(
     full_plan_path.parent.mkdir(parents=True, exist_ok=True)
     full_plan_path.write_text(document, encoding="utf-8")
 
+    manifest: PlanManifest | None = None
+    try:
+        manifest = extract_plan_manifest(
+            plan_body,
+            plan_id=plan_id,
+            slug=slug,
+            requirement=req_text,
+        )
+    except ValueError as exc:
+        print(f"[planner] Warning: ignoring invalid plan-manifest block: {exc}")
+
+    files_to_commit = [rel_plan_path]
+    if manifest is not None:
+        rel_manifest_path = f"{rel_plan_path[:-3]}.plan.json"
+        full_manifest_path = full_plan_path.with_suffix(".plan.json")
+        full_manifest_path.write_text(
+            manifest.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
+        )
+        files_to_commit.append(rel_manifest_path)
+
     pr_number: int | None = None
     pr_url: str | None = None
 
@@ -280,9 +302,9 @@ def run_plan(
         _run_git(["config", "user.name", _BOT_NAME], cwd=target_path)
         _run_git(["config", "user.email", _BOT_EMAIL], cwd=target_path)
         _run_git(["checkout", "-b", branch_name], cwd=target_path)
-        _run_git(["add", "--", rel_plan_path], cwd=target_path)
+        _run_git(["add", "--", *files_to_commit], cwd=target_path)
         _run_git(
-            ["commit", "--only", rel_plan_path, "-m", f"plan: add draft spec {plan_id}"],
+            ["commit", "--only", *files_to_commit, "-m", f"plan: add draft spec {plan_id}"],
             cwd=target_path,
         )
         _run_git(["push", "origin", branch_name], cwd=target_path)

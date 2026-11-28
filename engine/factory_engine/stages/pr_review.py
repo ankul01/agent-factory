@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -72,6 +72,71 @@ class PRReviewResult:
     route_name: str | None
     plan_path: str | None
     needs_fix: bool = False
+    protected_violations: list[str] = field(default_factory=list)
+
+
+_DIFF_GIT_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/(.+?)"|a/(\S+)) (?:"b/(.+?)"|b/(\S+))\s*$'
+)
+
+
+def extract_changed_files_from_diff(diff_text: str) -> list[str]:
+    """Extract unique changed file paths (in order) from `diff --git` headers."""
+    files: list[str] = []
+    seen: set[str] = set()
+    for line in diff_text.splitlines():
+        match = _DIFF_GIT_HEADER_RE.match(line)
+        if not match:
+            continue
+        raw_path = match.group(3) or match.group(4) or match.group(1) or match.group(2) or ""
+        norm = raw_path.replace("\\", "/").removeprefix("./")
+        if norm and norm not in seen:
+            seen.add(norm)
+            files.append(norm)
+    return files
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a POSIX glob pattern (supporting `**`) into an anchored regex."""
+    norm = pattern.strip().replace("\\", "/").removeprefix("./")
+    parts: list[str] = ["^"]
+    i = 0
+    n = len(norm)
+    while i < n:
+        ch = norm[i]
+        if ch == "*":
+            if i + 1 < n and norm[i + 1] == "*":
+                if i + 2 < n and norm[i + 2] == "/":
+                    parts.append("(?:.*/)?")
+                    i += 3
+                    continue
+                parts.append(".*")
+                i += 2
+                continue
+            parts.append("[^/]*")
+        elif ch == "?":
+            parts.append("[^/]")
+        else:
+            parts.append(re.escape(ch))
+        i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def find_protected_path_violations(
+    changed_files: list[str],
+    protected_paths: list[str],
+) -> list[str]:
+    """Return changed files that match any glob pattern in `protected_paths`."""
+    if not changed_files or not protected_paths:
+        return []
+    compiled = [_glob_to_regex(pat) for pat in protected_paths if pat.strip()]
+    violations: list[str] = []
+    for path in changed_files:
+        norm = path.replace("\\", "/").removeprefix("./")
+        if any(regex.match(norm) for regex in compiled):
+            violations.append(norm)
+    return violations
 
 
 def extract_plan_reference(
@@ -293,7 +358,26 @@ def run_pr_review(
         )
         comment_body = warning_note + comment_body
 
-    needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
+    changed_files = extract_changed_files_from_diff(diff_text)
+    violations = find_protected_path_violations(changed_files, config.protected_paths)
+    if violations:
+        violation_lines = "\n".join(f"- `{path}`" for path in violations)
+        violation_block = (
+            "### Protected Path Violation ([P0] — Human Approval Required)\n"
+            "This PR modifies protected paths that require explicit human review "
+            "(auto-fix is disabled):\n"
+            f"{violation_lines}\n\n"
+        )
+        comment_body = violation_block + comment_body
+        metrics = ReviewMetrics(
+            verdict="CHANGES_REQUESTED",
+            p0_count=metrics.p0_count + len(violations),
+            p1_count=metrics.p1_count,
+        )
+        needs_fix = False
+    else:
+        needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
+
     if summary_out is not None and needs_fix:
         summary_path = Path(summary_out)
         summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -330,6 +414,7 @@ def run_pr_review(
         route_name=route_name,
         plan_path=plan_path,
         needs_fix=needs_fix,
+        protected_violations=violations,
     )
 
 

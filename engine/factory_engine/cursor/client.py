@@ -63,6 +63,7 @@ class CursorClient:
     def launch_pr_fix_agent(
         self,
         name: str,
+        repo_url: str,
         pr_url: str,
         prompt: str,
         model: str | None = None,
@@ -72,7 +73,7 @@ class CursorClient:
             "name": name[:100],
             "prompt": {"text": prompt},
             "env": {"type": "cloud"},
-            "prUrl": pr_url,
+            "repos": [{"url": repo_url, "prUrl": pr_url}],
             "workOnCurrentBranch": True,
             "autoCreatePR": False,
         }

@@ -133,7 +133,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TEST_STATUS: ${{ steps.tests.outcome == 'failure' && 'FAILED' || (steps.tests.outputs.skipped == 'true' && 'PENDING' || 'PASSED') }}
-          SUMMARY_OUT: ${{ runner.temp }}/pr-review-summary.md
+          SUMMARY_OUT: .factory-tmp/pr-review-summary.md
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -159,7 +159,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_REF: ${{ github.head_ref }}
           MAX_RETRIES: ${{ inputs.max_autofix_retries }}
-          SUMMARY_OUT: ${{ runner.temp }}/pr-review-summary.md
+          SUMMARY_OUT: .factory-tmp/pr-review-summary.md
           CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

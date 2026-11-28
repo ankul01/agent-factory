@@ -79,18 +79,39 @@ class GitHubClient:
             resp.raise_for_status()
             return resp.json()
 
-    def list_pr_comments(self, pr_number: int, per_page: int = 100) -> list[dict[str, Any]]:
-        """List issue comments on a pull request."""
-        url = f"{self.base_url}/repos/{self.repo}/issues/{pr_number}/comments"
+    def list_pr_comments(
+        self,
+        pr_number: int,
+        per_page: int = 100,
+        max_pages: int = 20,
+    ) -> list[dict[str, Any]]:
+        """List all issue comments on a pull request across paginated responses."""
+        next_url: str | None = f"{self.base_url}/repos/{self.repo}/issues/{pr_number}/comments"
+        params: dict[str, Any] | None = {"per_page": per_page, "page": 1}
+        comments: list[dict[str, Any]] = []
         with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
-            resp = client.get(
-                url,
-                params={"per_page": per_page},
-                headers=self._headers(),
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return data if isinstance(data, list) else []
+            for _ in range(max_pages):
+                if not next_url:
+                    break
+                resp = client.get(
+                    next_url,
+                    params=params,
+                    headers=self._headers(),
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                if not isinstance(data, list) or not data:
+                    break
+                comments.extend(data)
+                link_next = resp.links.get("next", {}).get("url")
+                if link_next:
+                    next_url = link_next
+                    params = None
+                elif params is not None and len(data) == per_page:
+                    params = {"per_page": per_page, "page": int(params["page"]) + 1}
+                else:
+                    break
+        return comments
 
     def run_gh(
         self,

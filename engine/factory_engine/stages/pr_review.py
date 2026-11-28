@@ -275,6 +275,18 @@ def run_pr_review(
     """Execute the automated PR review stage for `pr_number`."""
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
+    resolved_summary: Path | None = None
+    if summary_out is not None:
+        raw_summary = Path(summary_out)
+        resolved_summary = (
+            raw_summary.resolve()
+            if raw_summary.is_absolute()
+            else (target_path / raw_summary).resolve()
+        )
+        if not resolved_summary.is_relative_to(target_path):
+            raise ValueError(
+                f"summary_out must be inside target_dir ({target_path}): {summary_out}"
+            )
     config = load_config(target_path)
 
     gh = github_client or GitHubClient()
@@ -378,10 +390,9 @@ def run_pr_review(
     else:
         needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
 
-    if summary_out is not None and needs_fix:
-        summary_path = Path(summary_out)
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(
+    if resolved_summary is not None and needs_fix:
+        resolved_summary.parent.mkdir(parents=True, exist_ok=True)
+        resolved_summary.write_text(
             f"Test Status: {normalized_test_status}\n\n{comment_body}",
             encoding="utf-8",
         )

@@ -11,6 +11,7 @@ import pytest
 import respx
 
 from factory_engine.cursor.client import CURSOR_AGENTS_URL
+from factory_engine.github.api import GitHubClient
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
 from factory_engine.stages.code_fix import (
@@ -107,7 +108,13 @@ def test_auto_fix_dispatches_cursor_and_posts_marker(
     assert cursor_route.call_count == 1
 
     payload = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
-    assert payload["prUrl"] == "https://github.com/ankul01/agent-factory/pull/8"
+    assert payload["repos"] == [
+        {
+            "url": "https://github.com/ankul01/agent-factory",
+            "prUrl": "https://github.com/ankul01/agent-factory/pull/8",
+        }
+    ]
+    assert "prUrl" not in payload
     assert payload["workOnCurrentBranch"] is True
     assert payload["autoCreatePR"] is False
     assert payload["model"] == {"id": "claude-4-sonnet"}
@@ -345,3 +352,41 @@ def test_pr_review_needs_fix_flags_and_summary_out(
     assert failed_res.needs_fix is True
     assert summary_file.is_file()
     assert "Test Status: FAILED" in summary_file.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="summary_out must be inside target_dir"):
+        run_pr_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=1,
+            test_status="FAILED",
+            github_client=gh,
+            llm_client=llm,
+            summary_out=Path("../outside-summary.md"),
+        )
+
+
+@respx.mock
+def test_github_client_list_pr_comments_paginates() -> None:
+    gh = GitHubClient(repo="ankul01/agent-factory", token="ghp_test")
+    page1_url = "https://api.github.com/repos/ankul01/agent-factory/issues/8/comments?per_page=100&page=1"
+    page2_url = "https://api.github.com/repos/ankul01/agent-factory/issues/8/comments?per_page=100&page=2"
+
+    route1 = respx.get(page1_url).mock(
+        return_value=httpx.Response(
+            200,
+            json=[{"id": 1, "body": "First comment"}],
+            headers={"Link": f'<{page2_url}>; rel="next"'},
+        )
+    )
+    route2 = respx.get(page2_url).mock(
+        return_value=httpx.Response(
+            200,
+            json=[{"id": 2, "body": "<!-- factory-autofix-attempt: 1 -->"}],
+        )
+    )
+
+    comments = gh.list_pr_comments(8, per_page=100)
+    assert route1.call_count == 1
+    assert route2.call_count == 1
+    assert [c["id"] for c in comments] == [1, 2]
+    assert count_autofix_attempts(comments) == 1

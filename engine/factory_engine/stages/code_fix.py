@@ -169,6 +169,7 @@ def run_code_fix(
     raw_tail = head_ref.split("/", 1)[-1]
     slug = extract_slug_from_plan_id(raw_tail) if raw_tail else f"pr-{pr_number}"
     normalized_feedback = extract_fix_feedback(feedback)
+    effective_repo_url = f"https://github.com/{repo}" if repo else ""
     effective_pr_url = pr_url.strip() or (
         f"https://github.com/{repo}/pull/{pr_number}" if repo else ""
     )
@@ -244,6 +245,7 @@ def run_code_fix(
     try:
         launch = client.launch_pr_fix_agent(
             name=f"Fix PR #{pr_number} ({slug})",
+            repo_url=effective_repo_url,
             pr_url=effective_pr_url,
             prompt=prompt_text,
             model=cursor_model or None,

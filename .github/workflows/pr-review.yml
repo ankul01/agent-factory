@@ -1,0 +1,16 @@
+name: PR Tests and AI Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  pr-review:
+    if: "!startsWith(github.head_ref, 'plan/')"
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@main
+    with:
+      runtime: node22
+    secrets: inherit

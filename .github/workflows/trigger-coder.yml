@@ -1,0 +1,22 @@
+name: Trigger Cursor Coding Agent
+
+on:
+  pull_request:
+    types: [closed]
+
+jobs:
+  trigger-coder:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'plan/')
+    permissions:
+      contents: read
+    uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@main
+    with:
+      head_ref: ${{ github.event.pull_request.head.ref }}
+      base_ref: ${{ github.event.pull_request.base.ref }}
+      merge_commit_sha: ${{ github.event.pull_request.merge_commit_sha }}
+      pr_number: "${{ github.event.pull_request.number }}"
+      pr_body: ${{ github.event.pull_request.body }}
+      cursor_model: ${{ vars.CURSOR_MODEL }}
+    secrets: inherit

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+import yaml
 
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
@@ -72,6 +75,118 @@ class PRReviewResult:
     route_name: str | None
     plan_path: str | None
     needs_fix: bool = False
+    protected_violations: list[str] = field(default_factory=list)
+
+
+_DIFF_GIT_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/(.+?)"|a/(\S+)) (?:"b/(.+?)"|b/(\S+))\s*$'
+)
+
+
+def extract_changed_files_from_diff(diff_text: str) -> list[str]:
+    """Extract unique changed file paths (both `a/` and `b/`, in order) from `diff --git`."""
+    files: list[str] = []
+    seen: set[str] = set()
+    for line in diff_text.splitlines():
+        match = _DIFF_GIT_HEADER_RE.match(line)
+        if not match:
+            continue
+        src_path = match.group(1) or match.group(2) or ""
+        dst_path = match.group(3) or match.group(4) or ""
+        for raw_path in (src_path, dst_path):
+            norm = raw_path.replace("\\", "/").removeprefix("./")
+            if norm and norm not in seen:
+                seen.add(norm)
+                files.append(norm)
+    return files
+
+
+_IMMUTABLE_PROTECTED_PATHS: tuple[str, ...] = (
+    ".github/workflows/**",
+    ".agent-factory.yml",
+)
+
+
+def _load_trusted_protected_paths(
+    target_path: Path,
+    pr_config: FactoryConfig,
+    base_ref: str | None = None,
+) -> list[str]:
+    """
+    Build the protected-path list from immutable baselines, the trusted base ref's
+    `.agent-factory.yml` (when available), and `pr_config.protected_paths`.
+    """
+    base_paths: list[str] = []
+    refs_to_try: list[str] = []
+    if base_ref and base_ref.strip():
+        clean_ref = base_ref.strip()
+        refs_to_try.extend(
+            [f"origin/{clean_ref}:.agent-factory.yml", f"{clean_ref}:.agent-factory.yml"]
+        )
+    refs_to_try.extend(["origin/main:.agent-factory.yml", "HEAD:.agent-factory.yml"])
+
+    for git_spec in refs_to_try:
+        try:
+            proc = subprocess.run(
+                ["git", "show", git_spec],
+                cwd=target_path,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            data = yaml.safe_load(proc.stdout)
+            if isinstance(data, dict):
+                base_paths = FactoryConfig.model_validate(data).protected_paths
+            break
+        except (subprocess.SubprocessError, ValueError, OSError):
+            continue
+
+    return list(
+        dict.fromkeys([*_IMMUTABLE_PROTECTED_PATHS, *base_paths, *pr_config.protected_paths])
+    )
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a POSIX glob pattern (supporting `**`) into an anchored regex."""
+    norm = pattern.strip().replace("\\", "/").removeprefix("./")
+    parts: list[str] = ["^"]
+    i = 0
+    n = len(norm)
+    while i < n:
+        ch = norm[i]
+        if ch == "*":
+            if i + 1 < n and norm[i + 1] == "*":
+                if i + 2 < n and norm[i + 2] == "/":
+                    parts.append("(?:.*/)?")
+                    i += 3
+                    continue
+                parts.append(".*")
+                i += 2
+                continue
+            parts.append("[^/]*")
+        elif ch == "?":
+            parts.append("[^/]")
+        else:
+            parts.append(re.escape(ch))
+        i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def find_protected_path_violations(
+    changed_files: list[str],
+    protected_paths: list[str],
+) -> list[str]:
+    """Return changed files that match any glob pattern in `protected_paths`."""
+    if not changed_files or not protected_paths:
+        return []
+    compiled = [_glob_to_regex(pat) for pat in protected_paths if pat.strip()]
+    violations: list[str] = []
+    for path in changed_files:
+        norm = path.replace("\\", "/").removeprefix("./")
+        if any(regex.match(norm) for regex in compiled):
+            violations.append(norm)
+    return violations
 
 
 def extract_plan_reference(
@@ -206,10 +321,23 @@ def run_pr_review(
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
     summary_out: Path | None = None,
+    base_ref: str | None = None,
 ) -> PRReviewResult:
     """Execute the automated PR review stage for `pr_number`."""
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
+    resolved_summary: Path | None = None
+    if summary_out is not None:
+        raw_summary = Path(summary_out)
+        resolved_summary = (
+            raw_summary.resolve()
+            if raw_summary.is_absolute()
+            else (target_path / raw_summary).resolve()
+        )
+        if not resolved_summary.is_relative_to(target_path):
+            raise ValueError(
+                f"summary_out must be inside target_dir ({target_path}): {summary_out}"
+            )
     config = load_config(target_path)
 
     gh = github_client or GitHubClient()
@@ -293,11 +421,34 @@ def run_pr_review(
         )
         comment_body = warning_note + comment_body
 
-    needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
-    if summary_out is not None and needs_fix:
-        summary_path = Path(summary_out)
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(
+    changed_files = extract_changed_files_from_diff(diff_text)
+    trusted_protected_paths = _load_trusted_protected_paths(
+        target_path=target_path,
+        pr_config=config,
+        base_ref=base_ref,
+    )
+    violations = find_protected_path_violations(changed_files, trusted_protected_paths)
+    if violations:
+        violation_lines = "\n".join(f"- `{path}`" for path in violations)
+        violation_block = (
+            "### Protected Path Violation ([P0] — Human Approval Required)\n"
+            "This PR modifies protected paths that require explicit human review "
+            "(auto-fix is disabled):\n"
+            f"{violation_lines}\n\n"
+        )
+        comment_body = violation_block + comment_body
+        metrics = ReviewMetrics(
+            verdict="CHANGES_REQUESTED",
+            p0_count=metrics.p0_count + len(violations),
+            p1_count=metrics.p1_count,
+        )
+        needs_fix = False
+    else:
+        needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
+
+    if resolved_summary is not None and needs_fix:
+        resolved_summary.parent.mkdir(parents=True, exist_ok=True)
+        resolved_summary.write_text(
             f"Test Status: {normalized_test_status}\n\n{comment_body}",
             encoding="utf-8",
         )
@@ -330,6 +481,7 @@ def run_pr_review(
         route_name=route_name,
         plan_path=plan_path,
         needs_fix=needs_fix,
+        protected_violations=violations,
     )
 
 

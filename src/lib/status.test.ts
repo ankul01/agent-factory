@@ -37,6 +37,9 @@ test("anchored branch matching prevents substring collisions", () => {
   assert.equal(collisionPlan.planId, null);
 
   assert.equal(matchFeatureBranch("feat/20261125-170000-auth", "auth", "20261125-170000-auth"), true);
+  assert.equal(matchFeatureBranch("feat/20261125-170000-auth-task-ui", "auth", "20261125-170000-auth"), true);
+  assert.equal(matchFeatureBranch("feat/20261125-170000-auth-task-ui", "auth"), true);
+  assert.equal(matchFeatureBranch("cursor/implement-20261125-170000-auth-task-api-ac3c", "auth"), true);
   assert.equal(matchFeatureBranch("feat/20261125-170000-auth-v2", "auth"), false);
   assert.equal(
     matchFeatureBranch("cursor/implement-20261125-171459-api-ping-endpoint-ac3c", "api-ping-endpoint"),

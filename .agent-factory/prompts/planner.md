@@ -32,3 +32,38 @@ Output raw Markdown (no outer triple backticks) using these exact section headin
 - **Verification:** Exact lint, typecheck, build, and test commands to run before opening the PR.
 - **Risks & Mitigations:** Key failure modes, security/migration concerns, and mitigations.
 - **Rollback:** Safe, zero-downtime rollback strategy if deployment fails.
+
+## Optional Multi-Task DAG Manifest (`json plan-manifest`)
+For multi-part requirements that can be cleanly decomposed into independent or staged workstreams (for example, parallel UI and API/DB tasks), you may optionally append a fenced `json plan-manifest` block at the very end of the plan:
+
+```json plan-manifest
+{
+  "tasks": [
+    {
+      "id": "task-api",
+      "title": "Add API endpoint and validation",
+      "type": "api",
+      "description": "Implement the backend route and Zod validation.",
+      "depends_on": [],
+      "owned_paths": ["src/app/api/example/"],
+      "skills": [],
+      "acceptance_criteria": ["Returns 200 on valid payload and 400 on invalid input."]
+    },
+    {
+      "id": "task-ui",
+      "title": "Build responsive UI view",
+      "type": "ui",
+      "description": "Create the client view with loading, empty, and error states.",
+      "depends_on": [],
+      "owned_paths": ["src/components/example/"],
+      "skills": ["frontend-ui"],
+      "acceptance_criteria": ["Renders cleanly on mobile and desktop viewports."]
+    }
+  ]
+}
+```
+
+Rules for `plan-manifest`:
+- Valid `type` values: `"ui"`, `"api"`, `"db"`, `"engine"`, `"infra"`, `"general"`.
+- Keep `owned_paths` strictly disjoint across any tasks that can run in parallel (tasks without a dependency between them).
+- Ensure `depends_on` references only valid task `id`s and forms an acyclic DAG.

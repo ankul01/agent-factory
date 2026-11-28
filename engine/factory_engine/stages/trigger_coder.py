@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -15,7 +15,8 @@ from factory_engine.cursor.client import (
     CursorClientError,
 )
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
-from factory_engine.prompts.loader import load_prompts
+from factory_engine.planning.dag import PlanManifest, PlanTask
+from factory_engine.prompts.loader import load_prompts, load_skill
 from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
@@ -36,6 +37,7 @@ class TriggerCoderResult:
     cursor_agent_id: str | None
     cursor_run_id: str | None
     cursor_tracking_url: str | None
+    dispatched_tasks: list[dict[str, str | None]] = field(default_factory=list)
 
 
 def resolve_approved_plan(
@@ -75,8 +77,9 @@ def build_coder_prompt(
     base_branch: str,
     config: FactoryConfig,
     factory_dir: Path,
+    task: PlanTask | None = None,
 ) -> str:
-    """Construct the Cursor Cloud Agent implementation prompt."""
+    """Construct the Cursor Cloud Agent implementation prompt (single or task-scoped)."""
     bundle = load_prompts(factory_dir, config.archetype, "coder")
     test_rule = (
         f"run the full test suite (`{config.test_command}`) until all tests pass"
@@ -84,6 +87,7 @@ def build_coder_prompt(
         else "verify all relevant tests and checks pass"
     )
     protected = ", ".join(dict.fromkeys([plan_path, *config.protected_paths]))
+    branch_hint = f"feat/{plan_id}-{task.id}" if task is not None else f"feat/{plan_id}"
 
     parts = [
         bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
@@ -93,7 +97,7 @@ def build_coder_prompt(
         ),
         (
             "Rules:\n"
-            f"1. Create a new feature branch `feat/{plan_id}` from `{base_branch}`.\n"
+            f"1. Create a new feature branch `{branch_hint}` from `{base_branch}`.\n"
             f"2. Implement all tasks cleanly and {test_rule}.\n"
             f"3. Do NOT modify protected paths: {protected}.\n"
             f"4. Open a Pull Request targeting `{base_branch}` that references `{plan_path}` "
@@ -103,7 +107,67 @@ def build_coder_prompt(
     if bundle.archetype_skill:
         parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
 
+    if task is not None:
+        extra_skill_names: list[str] = []
+        if task.type == "ui":
+            extra_skill_names.append("frontend-ui")
+        for skill_name in task.skills:
+            if (
+                skill_name
+                and skill_name not in extra_skill_names
+                and skill_name != config.archetype
+            ):
+                extra_skill_names.append(skill_name)
+        for skill_name in extra_skill_names:
+            skill_text = load_skill(factory_dir, skill_name)
+            if skill_text:
+                parts.append(f"### Task Skill ({skill_name})\n{skill_text}")
+
+        criteria_block = (
+            "\n".join(f"  - {item}" for item in task.acceptance_criteria)
+            if task.acceptance_criteria
+            else "  - Satisfy the task description and repository checks."
+        )
+        owned = ", ".join(task.owned_paths) if task.owned_paths else "(any non-protected path)"
+        parts.append(
+            f"### Assigned Task: {task.id} — {task.title}\n"
+            f"- **Type:** `{task.type}`\n"
+            f"- **Description:** {task.description}\n"
+            f"- **Acceptance Criteria:**\n{criteria_block}\n"
+            f"- **Strict File-Ownership Boundary:** Only modify files under: {owned}"
+        )
+
     return "\n\n".join(parts)
+
+
+def _load_plan_manifest_if_multi_task(full_plan_path: Path) -> PlanManifest | None:
+    """Load companion `<plan_id>.plan.json` if it exists and has > 1 task."""
+    manifest_path = full_plan_path.with_suffix(".plan.json")
+    if not manifest_path.is_file():
+        return None
+    manifest = PlanManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    if len(manifest.tasks) <= 1:
+        return None
+    return manifest
+
+
+def _check_parallel_eligibility(manifest: PlanManifest, max_parallel: int) -> str | None:
+    """
+    Verify all tasks can be safely fanned out in parallel without dropping or colliding.
+
+    Returns `None` when eligible, or a human-readable reason to fall back to single-agent.
+    """
+    wave1_tasks = manifest.ready_tasks(set())
+    if len(wave1_tasks) != len(manifest.tasks):
+        return "manifest contains dependent Wave-2+ tasks"
+    if len(manifest.tasks) > max_parallel:
+        return f"task count ({len(manifest.tasks)}) exceeds max_parallel ({max_parallel})"
+    if any(not task.owned_paths for task in manifest.tasks):
+        return "one or more tasks omit owned_paths"
+    overlaps = PlanManifest.find_overlapping_paths(manifest.tasks)
+    if overlaps:
+        return f"overlapping owned_paths detected: {overlaps}"
+    return None
 
 
 def run_trigger_coder(
@@ -124,13 +188,14 @@ def run_trigger_coder(
     timeout_sec: float = 60.0,
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
+    max_parallel: int = 3,
 ) -> TriggerCoderResult:
-    """Launch the Cursor Cloud Agent for an approved plan and notify the orchestrator."""
+    """Launch Cursor Cloud Agent(s) for an approved plan and notify the orchestrator."""
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
 
-    plan_id, _full_plan_path, rel_plan_path = resolve_approved_plan(
+    plan_id, full_plan_path, rel_plan_path = resolve_approved_plan(
         target_dir=target_path,
         plan_dir=config.plan_dir,
         head_ref=head_ref,
@@ -140,6 +205,118 @@ def run_trigger_coder(
     merge_sha = merge_commit_sha.strip()
     if not merge_sha:
         raise ValueError("merge_commit_sha is required.")
+
+    manifest = _load_plan_manifest_if_multi_task(full_plan_path)
+    if manifest is not None:
+        ineligible_reason = _check_parallel_eligibility(manifest, max_parallel)
+        if ineligible_reason is not None:
+            print(
+                f"[trigger-coder] Falling back to single-agent dispatch ({ineligible_reason})."
+            )
+            manifest = None
+
+    if manifest is not None:
+        wave1_tasks = manifest.ready_tasks(set())
+        if dry_run:
+            return TriggerCoderResult(
+                plan_id=plan_id,
+                slug=slug,
+                plan_path=rel_plan_path,
+                branch_name=None,
+                merge_commit_sha=merge_sha,
+                cursor_agent_id=None,
+                cursor_run_id=None,
+                cursor_tracking_url=None,
+                dispatched_tasks=[
+                    {
+                        "task_id": t.id,
+                        "cursor_agent_id": None,
+                        "cursor_run_id": None,
+                        "cursor_tracking_url": None,
+                        "branch_name": None,
+                    }
+                    for t in wave1_tasks
+                ],
+            )
+
+        client = CursorClient(
+            api_key=cursor_api_key,
+            timeout_sec=timeout_sec,
+            http_client=http_client,
+            base_url=CURSOR_AGENTS_URL,
+        )
+        dispatched: list[dict[str, str | None]] = []
+        for task in wave1_tasks:
+            task_slug = f"{slug}-{task.id}"[:40]
+            task_prompt = build_coder_prompt(
+                plan_id=plan_id,
+                plan_path=rel_plan_path,
+                merge_commit_sha=merge_sha,
+                base_branch=base_branch,
+                config=config,
+                factory_dir=factory_path,
+                task=task,
+            )
+            try:
+                launch = client.launch_feature_agent(
+                    name=f"Implement {plan_id} [{task.id}]",
+                    prompt=task_prompt,
+                    repo_url=repo_url,
+                    starting_ref=merge_sha,
+                    model=cursor_model or None,
+                    auto_create_pr=True,
+                )
+            except CursorClientError as exc:
+                err_msg = str(exc)
+                _send_coding_callback(
+                    repo=repo,
+                    slug=task_slug,
+                    status="FAILED",
+                    plan_path=rel_plan_path,
+                    merge_commit_sha=merge_sha,
+                    requirement_id=requirement_id,
+                    gh_run_id=gh_run_id,
+                    gh_run_url=run_url or None,
+                    failure_reason=err_msg,
+                )
+                raise CoderTriggerError(err_msg) from exc
+
+            _send_coding_callback(
+                repo=repo,
+                slug=task_slug,
+                status="RUNNING",
+                plan_path=rel_plan_path,
+                feature_branch=launch.branch_name,
+                merge_commit_sha=merge_sha,
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                gh_run_url=run_url or None,
+                cursor_agent_id=launch.agent_id,
+                cursor_run_id=launch.run_id,
+                cursor_tracking_url=launch.tracking_url,
+            )
+            dispatched.append(
+                {
+                    "task_id": task.id,
+                    "cursor_agent_id": launch.agent_id,
+                    "cursor_run_id": launch.run_id,
+                    "cursor_tracking_url": launch.tracking_url,
+                    "branch_name": launch.branch_name,
+                }
+            )
+
+        first = dispatched[0] if dispatched else {}
+        return TriggerCoderResult(
+            plan_id=plan_id,
+            slug=slug,
+            plan_path=rel_plan_path,
+            branch_name=first.get("branch_name"),
+            merge_commit_sha=merge_sha,
+            cursor_agent_id=first.get("cursor_agent_id"),
+            cursor_run_id=first.get("cursor_run_id"),
+            cursor_tracking_url=first.get("cursor_tracking_url"),
+            dispatched_tasks=dispatched,
+        )
 
     prompt_text = build_coder_prompt(
         plan_id=plan_id,

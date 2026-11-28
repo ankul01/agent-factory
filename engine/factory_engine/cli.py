@@ -162,6 +162,12 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Build prompt without calling Cursor API or callback.",
             )
+            sub.add_argument(
+                "--max-parallel",
+                type=int,
+                default=3,
+                help="Maximum Wave-1 tasks to dispatch in parallel (default: 3).",
+            )
         elif name == "review":
             sub.add_argument(
                 "--pr-number",
@@ -354,6 +360,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_url=args.run_url or os.environ.get("RUN_URL", ""),
             gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
             dry_run=args.dry_run,
+            max_parallel=args.max_parallel,
         )
         print(
             f"[factory-engine] trigger-coder complete: plan_id={result.plan_id} "

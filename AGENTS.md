@@ -85,7 +85,7 @@ Focus exclusively on high-signal `[P0]` blockers and `[P1]` correctness, securit
   - **Safe path:** Configured `RouteConfig` timeouts bounded by `global_timeout_sec` (Python) or `AbortController` timeouts cleaned up in `finally` (Next.js).
 
 - **[P1] Language-Agnostic Engine Defaults & Protected-Path Enforcement**
-  - **Invariant:** `FactoryConfig` defaults in `engine/factory_engine/config.py` must remain language-agnostic (`archetype="general"`, optional `deploy_lane`/`health_path`/`test_command`) and protect `.github/workflows/**` by default.
+  - **Invariant:** `FactoryConfig` defaults in `engine/factory_engine/config.py` must remain language-agnostic (`archetype="general"`, optional `deploy_lane`/`health_path`/`test_command`) and protect `.github/workflows/**` by default. Protected-path checks must evaluate from the trusted base ref + immutable baselines (`.github/workflows/**`, `.agent-factory.yml`) across both `a/` and `b/` rename paths, and sidecar files (`.plan.json`) plus callback/branch keys (`featureSlug`, `matchFeatureBranch`) must stay in sync across `planner`, `planner_revise`, `trigger_coder`, and `src/lib/`.
   - **Why:** Target repositories span Java, Next.js, and Python; Java-specific defaults break non-Java repos and self-hosting of `ankul01/agent-factory`.
   - **Safe path:** Target-specific overrides declared inside each target repo's `.agent-factory.yml` or passed via workflow inputs.
 

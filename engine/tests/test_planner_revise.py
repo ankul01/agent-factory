@@ -334,3 +334,98 @@ def test_run_revise_commits_only_plan_file_ignoring_prestaged(
     ).stdout.splitlines()
     assert committed_files == [result.plan_path]
     assert "unrelated_staged.txt" not in committed_files
+
+
+@respx.mock
+def test_run_revise_syncs_and_removes_plan_json_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+
+    plan_id = "20261128-120000-sidecar-sync"
+    head_ref = f"plan/{plan_id}"
+    subprocess.run(
+        ["git", "checkout", "-b", head_ref], cwd=target_dir, check=True, capture_output=True
+    )
+    plan_file = target_dir / "docs" / "plans" / f"{plan_id}.md"
+    sidecar_file = target_dir / "docs" / "plans" / f"{plan_id}.plan.json"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Old\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", f"docs/plans/{plan_id}.md"], cwd=target_dir, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "draft"], cwd=target_dir, check=True, capture_output=True
+    )
+
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    revised_with_manifest = (
+        "# Revised\n\n"
+        "```json plan-manifest\n"
+        "{\n"
+        '  "tasks": [\n'
+        '    {"id": "t1", "title": "Task 1", "type": "api", "description": "D1", '
+        '"depends_on": [], "owned_paths": ["src/api/"], "skills": [], "acceptance_criteria": []}\n'
+        "  ]\n"
+        "}\n"
+        "```\n"
+    )
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": revised_with_manifest}]}}]},
+            ),
+            httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "# Revised Plain\n"}]}}]},
+            ),
+        ]
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment/1"}
+
+    original_run = subprocess.run
+
+    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        if cmd[:2] == ["git", "push"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    run_revise(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=15,
+        head_ref=head_ref,
+        comment_body="/revise Add manifest",
+        github_client=gh,
+        llm_client=_planner_llm_client(),
+    )
+    assert sidecar_file.is_file()
+    assert '"t1"' in sidecar_file.read_text(encoding="utf-8")
+
+    run_revise(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=15,
+        head_ref=head_ref,
+        comment_body="/revise Remove manifest",
+        github_client=gh,
+        llm_client=_planner_llm_client(),
+    )
+    assert not sidecar_file.exists()

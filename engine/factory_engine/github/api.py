@@ -79,6 +79,19 @@ class GitHubClient:
             resp.raise_for_status()
             return resp.json()
 
+    def list_pr_comments(self, pr_number: int, per_page: int = 100) -> list[dict[str, Any]]:
+        """List issue comments on a pull request."""
+        url = f"{self.base_url}/repos/{self.repo}/issues/{pr_number}/comments"
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
+            resp = client.get(
+                url,
+                params={"per_page": per_page},
+                headers=self._headers(),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return data if isinstance(data, list) else []
+
     def run_gh(
         self,
         args: list[str],

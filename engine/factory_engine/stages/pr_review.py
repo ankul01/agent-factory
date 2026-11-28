@@ -71,6 +71,7 @@ class PRReviewResult:
     model_used: str | None
     route_name: str | None
     plan_path: str | None
+    needs_fix: bool = False
 
 
 def extract_plan_reference(
@@ -204,6 +205,7 @@ def run_pr_review(
     github_client: GitHubClient | None = None,
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
+    summary_out: Path | None = None,
 ) -> PRReviewResult:
     """Execute the automated PR review stage for `pr_number`."""
     target_path = Path(target_dir).resolve()
@@ -291,6 +293,15 @@ def run_pr_review(
         )
         comment_body = warning_note + comment_body
 
+    needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
+    if summary_out is not None and needs_fix:
+        summary_path = Path(summary_out)
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_path.write_text(
+            f"Test Status: {normalized_test_status}\n\n{comment_body}",
+            encoding="utf-8",
+        )
+
     comment_url: str | None = None
     if not dry_run:
         created = gh.comment_on_pr(pr_number, comment_body)
@@ -318,6 +329,7 @@ def run_pr_review(
         model_used=model_used,
         route_name=route_name,
         plan_path=plan_path,
+        needs_fix=needs_fix,
     )
 
 

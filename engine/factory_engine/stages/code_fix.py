@@ -1,0 +1,342 @@
+"""Automated and manual PR code-fix stage (`factory-engine fix-pr`)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+
+from factory_engine.config import FactoryConfig, load_config
+from factory_engine.cursor.client import CursorClient, CursorClientError
+from factory_engine.github.api import GitHubClient
+from factory_engine.github.callback import CallbackPayload, post_workflow_callback
+from factory_engine.prompts.loader import load_prompts
+from factory_engine.stages.planner_revise import extract_slug_from_plan_id
+
+TriggerSource = Literal["auto", "manual"]
+_AUTOFIX_MARKER_RE = re.compile(r"<!--\s*factory-autofix-attempt:\s*(\d+)\s*-->")
+
+
+class CodeFixError(RuntimeError):
+    """Raised when dispatching a PR code-fix agent fails."""
+
+
+@dataclass(frozen=True)
+class CodeFixResult:
+    """Outcome of executing the `code_fix` stage."""
+
+    pr_number: int
+    head_ref: str
+    slug: str
+    trigger_source: TriggerSource
+    attempt_number: int
+    max_retries: int
+    dispatched: bool
+    limit_reached: bool
+    cursor_agent_id: str | None
+    cursor_run_id: str | None
+    cursor_tracking_url: str | None
+    comment_url: str | None
+
+
+def count_autofix_attempts(comments: list[dict[str, Any]]) -> int:
+    """Count prior automatic fix attempts from PR issue comments."""
+    max_marker = 0
+    marker_hits = 0
+    for comment in comments:
+        body = comment.get("body") or ""
+        for raw_num in _AUTOFIX_MARKER_RE.findall(body):
+            marker_hits += 1
+            max_marker = max(max_marker, int(raw_num))
+    return max(max_marker, marker_hits)
+
+
+def extract_fix_feedback(raw_feedback: str) -> str:
+    """Normalize `/fix` comment text or automated review/test summary."""
+    text = raw_feedback.strip()
+    if text.startswith("/fix"):
+        text = text[len("/fix"):].strip()
+    return text or "Address the blocking review findings and failing checks on this PR."
+
+
+def build_code_fix_prompt(
+    pr_number: int,
+    head_ref: str,
+    feedback: str,
+    config: FactoryConfig,
+    factory_dir: Path,
+) -> str:
+    """Construct the Cursor Cloud Agent prompt for fixing an existing PR."""
+    bundle = load_prompts(factory_dir, config.archetype, "coder")
+    test_rule = (
+        f"run `{config.test_command}` until all checks pass"
+        if config.test_command
+        else "verify all relevant tests and checks pass"
+    )
+    protected = ", ".join(config.protected_paths)
+
+    parts = [
+        bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
+        (
+            f"Fix Pull Request #{pr_number} directly on its existing branch `{head_ref}`.\n"
+            f"Do NOT open a new Pull Request; push your fix commits to `{head_ref}`."
+        ),
+        (
+            "Rules:\n"
+            f"1. Resolve every issue described in the feedback below and {test_rule}.\n"
+            f"2. Do NOT modify protected paths: {protected}.\n"
+            "3. Keep changes tightly scoped to the reported failures or requested fixes."
+        ),
+        f"### Feedback / Failures to Fix\n{feedback}",
+    ]
+    if bundle.archetype_skill:
+        parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
+
+    return "\n\n".join(parts)
+
+
+def _format_dispatch_comment(
+    trigger_source: TriggerSource,
+    attempt_number: int,
+    max_retries: int,
+    tracking_url: str | None,
+) -> str:
+    tracking_line = (
+        f"- **Cursor Agent:** [Track progress]({tracking_url})"
+        if tracking_url
+        else "- **Cursor Agent:** Dispatched"
+    )
+    if trigger_source == "auto":
+        return (
+            f"<!-- factory-autofix-attempt: {attempt_number} -->\n"
+            f"## Automated PR Fix Dispatched (Attempt {attempt_number}/{max_retries})\n\n"
+            "Blocking CI or `[P0]` review issues were detected. "
+            "A Cursor Cloud Agent has been dispatched to push fixes to this branch.\n\n"
+            f"{tracking_line}\n"
+        )
+    return (
+        "## Manual `/fix` Dispatched\n\n"
+        "A Cursor Cloud Agent has been dispatched from your `/fix` comment "
+        "to push updates to this branch.\n\n"
+        f"{tracking_line}\n"
+    )
+
+
+def _format_escalation_comment(max_retries: int, feedback: str) -> str:
+    snippet = feedback.strip()[:1500]
+    return (
+        "## Automated Fix Limit Reached — Human Review Required\n\n"
+        f"The automated fix loop has reached the maximum of **{max_retries}** automatic retries "
+        "without resolving all blocking issues.\n\n"
+        "### Remaining Blockers\n"
+        f"{snippet}\n\n"
+        "Push a manual fix or comment `/fix <instructions>` to trigger a manual override.\n"
+    )
+
+
+def run_code_fix(
+    target_dir: Path,
+    factory_dir: Path,
+    cursor_api_key: str,
+    repo: str,
+    pr_number: int,
+    head_ref: str,
+    trigger_source: TriggerSource = "manual",
+    feedback: str = "",
+    max_retries: int = 2,
+    pr_url: str = "",
+    cursor_model: str = "",
+    requirement_id: str | None = None,
+    run_url: str = "",
+    gh_run_id: str | None = None,
+    timeout_sec: float = 60.0,
+    github_client: GitHubClient | None = None,
+    cursor_client: CursorClient | None = None,
+    http_client: httpx.Client | None = None,
+    dry_run: bool = False,
+) -> CodeFixResult:
+    """Dispatch a Cursor Cloud Agent to fix an open PR, enforcing auto-fix retry caps."""
+    if max_retries < 0:
+        raise ValueError("max_retries must be non-negative.")
+
+    target_path = Path(target_dir).resolve()
+    factory_path = Path(factory_dir).resolve()
+    config = load_config(target_path)
+
+    raw_tail = head_ref.split("/", 1)[-1]
+    slug = extract_slug_from_plan_id(raw_tail) if raw_tail else f"pr-{pr_number}"
+    normalized_feedback = extract_fix_feedback(feedback)
+    effective_pr_url = pr_url.strip() or (
+        f"https://github.com/{repo}/pull/{pr_number}" if repo else ""
+    )
+
+    gh = github_client or GitHubClient(repo=repo or None)
+
+    attempt_count = 0
+    if not dry_run:
+        comments = gh.list_pr_comments(pr_number)
+        attempt_count = count_autofix_attempts(comments)
+
+    if trigger_source == "auto" and attempt_count >= max_retries:
+        comment_url: str | None = None
+        if not dry_run:
+            esc_body = _format_escalation_comment(max_retries, normalized_feedback)
+            created = gh.comment_on_pr(pr_number, esc_body)
+            comment_url = created.get("html_url")
+            _send_fix_callback(
+                repo=repo,
+                slug=slug,
+                status="NEEDS_HUMAN",
+                pr_number=pr_number,
+                branch_name=head_ref,
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                gh_run_url=run_url or None,
+                failure_reason=f"Auto-fix limit ({max_retries}) reached.",
+            )
+        return CodeFixResult(
+            pr_number=pr_number,
+            head_ref=head_ref,
+            slug=slug,
+            trigger_source=trigger_source,
+            attempt_number=attempt_count,
+            max_retries=max_retries,
+            dispatched=False,
+            limit_reached=True,
+            cursor_agent_id=None,
+            cursor_run_id=None,
+            cursor_tracking_url=None,
+            comment_url=comment_url,
+        )
+
+    prompt_text = build_code_fix_prompt(
+        pr_number=pr_number,
+        head_ref=head_ref,
+        feedback=normalized_feedback,
+        config=config,
+        factory_dir=factory_path,
+    )
+
+    if dry_run:
+        return CodeFixResult(
+            pr_number=pr_number,
+            head_ref=head_ref,
+            slug=slug,
+            trigger_source=trigger_source,
+            attempt_number=attempt_count + (1 if trigger_source == "auto" else 0),
+            max_retries=max_retries,
+            dispatched=False,
+            limit_reached=False,
+            cursor_agent_id=None,
+            cursor_run_id=None,
+            cursor_tracking_url=None,
+            comment_url=None,
+        )
+
+    client = cursor_client or CursorClient(
+        api_key=cursor_api_key,
+        timeout_sec=timeout_sec,
+        http_client=http_client,
+    )
+    try:
+        launch = client.launch_pr_fix_agent(
+            name=f"Fix PR #{pr_number} ({slug})",
+            pr_url=effective_pr_url,
+            prompt=prompt_text,
+            model=cursor_model or None,
+        )
+    except CursorClientError as exc:
+        err_msg = str(exc)
+        _send_fix_callback(
+            repo=repo,
+            slug=slug,
+            status="FAILED",
+            pr_number=pr_number,
+            branch_name=head_ref,
+            requirement_id=requirement_id,
+            gh_run_id=gh_run_id,
+            gh_run_url=run_url or None,
+            failure_reason=err_msg,
+        )
+        raise CodeFixError(err_msg) from exc
+
+    next_attempt = attempt_count + 1 if trigger_source == "auto" else attempt_count
+    ack_body = _format_dispatch_comment(
+        trigger_source=trigger_source,
+        attempt_number=next_attempt,
+        max_retries=max_retries,
+        tracking_url=launch.tracking_url,
+    )
+    created_comment = gh.comment_on_pr(pr_number, ack_body)
+    comment_url = created_comment.get("html_url")
+
+    _send_fix_callback(
+        repo=repo,
+        slug=slug,
+        status="RUNNING",
+        pr_number=pr_number,
+        branch_name=head_ref,
+        requirement_id=requirement_id,
+        gh_run_id=gh_run_id,
+        gh_run_url=run_url or None,
+        cursor_agent_id=launch.agent_id,
+        cursor_run_id=launch.run_id,
+        cursor_tracking_url=launch.tracking_url,
+    )
+
+    return CodeFixResult(
+        pr_number=pr_number,
+        head_ref=head_ref,
+        slug=slug,
+        trigger_source=trigger_source,
+        attempt_number=next_attempt,
+        max_retries=max_retries,
+        dispatched=True,
+        limit_reached=False,
+        cursor_agent_id=launch.agent_id,
+        cursor_run_id=launch.run_id,
+        cursor_tracking_url=launch.tracking_url,
+        comment_url=comment_url,
+    )
+
+
+def _send_fix_callback(
+    repo: str,
+    slug: str,
+    status: str,
+    pr_number: int,
+    branch_name: str,
+    requirement_id: str | None = None,
+    gh_run_id: str | None = None,
+    gh_run_url: str | None = None,
+    cursor_agent_id: str | None = None,
+    cursor_run_id: str | None = None,
+    cursor_tracking_url: str | None = None,
+    failure_reason: str | None = None,
+) -> None:
+    if "/" not in repo:
+        return
+    owner, repo_name = repo.split("/", 1)
+    payload = CallbackPayload(
+        repoOwner=owner,
+        repoName=repo_name,
+        slug=slug[:40],
+        requirementId=requirement_id or None,
+        stage="coding",
+        status=status,
+        prNumber=pr_number,
+        branchName=branch_name,
+        ghRunId=gh_run_id,
+        ghRunUrl=gh_run_url,
+        cursorAgentId=cursor_agent_id,
+        cursorRunId=cursor_run_id,
+        cursorTrackingUrl=cursor_tracking_url,
+        failureReason=failure_reason,
+    )
+    try:
+        post_workflow_callback(payload)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[code-fix] Warning: callback failed: {exc}")

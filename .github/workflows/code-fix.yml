@@ -1,0 +1,22 @@
+name: Fix PR from /fix Comment
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  code-fix:
+    if: >-
+      github.event.issue.pull_request &&
+      github.actor == github.repository_owner &&
+      startsWith(github.event.comment.body, '/fix')
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@main
+    with:
+      pr_number: "${{ github.event.issue.number }}"
+      comment_body: ${{ github.event.comment.body }}
+      cursor_model: ${{ vars.CURSOR_MODEL }}
+    secrets: inherit

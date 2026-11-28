@@ -1,0 +1,37 @@
+name: Plan a Requirement
+
+on:
+  workflow_dispatch:
+    inputs:
+      requirement:
+        description: "A small, non-sensitive product requirement"
+        required: true
+        type: string
+      slug:
+        description: "Short filename label (optional, e.g. add-due-dates)"
+        required: false
+        type: string
+        default: ""
+      model:
+        description: "Optional model override (e.g. gemini-3.8-flash)"
+        required: false
+        type: string
+        default: ""
+      requirement_id:
+        description: "Optional orchestrator requirement UUID"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  plan:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@main
+    with:
+      requirement: ${{ inputs.requirement }}
+      slug: ${{ inputs.slug }}
+      model: ${{ inputs.model }}
+      requirement_id: ${{ inputs.requirement_id }}
+    secrets: inherit

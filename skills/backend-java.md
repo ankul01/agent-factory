@@ -1,10 +1,26 @@
-# Skill: Backend Java 21 Spring Boot (Lane A — Render Free + GHCR)
+# Skill: Backend Java 21 & Spring Boot 3 (`backend-java`)
 
-Use this skill when building or containerizing a Java 21 Spring Boot service for deployment to Render Free (512 MB RAM) via GitHub Container Registry (`ghcr.io`).
+Use this skill when planning, implementing, or reviewing a Java 21 + Spring Boot 3 REST service deployed to Render Free (512 MB RAM) via GitHub Container Registry (`ghcr.io`).
 
-## 1. Multi-Stage `Dockerfile` (Repo Root)
+## 1. Spring Boot 3 & Java 21 Architecture
+- **Constructor injection only** (never field `@Autowired`).
+- Use **immutable Java `record` DTOs** for API requests and responses.
+- Validate all incoming payloads with **Jakarta Bean Validation** (`@Valid`, `@NotBlank`, `@NotNull`, `@Size`).
+- Centralize error handling in a `@RestControllerAdvice` returning **RFC 7807 `ProblemDetail`** responses without leaking stack traces or internal details.
 
-Always build `linux/amd64` images with a non-root runtime user and memory flags tuned for Render's 512 MB RAM ceiling:
+## 2. API & Persistence Layering
+- Maintain strict **Controller -> Service -> Repository** layering.
+- Never expose JPA `@Entity` classes directly in REST controller signatures or responses; map explicitly to/from `record` DTOs.
+- Define explicit transaction boundaries (`@Transactional` on mutating service methods; `@Transactional(readOnly = true)` for reads).
+
+## 3. Security, Ops & Render Free Containerization
+- Exclude `/actuator/**` from public OpenAPI/Swagger specs.
+- Set `server.forward-headers-strategy=framework` when running behind TLS-terminating reverse proxies.
+- Zero hardcoded secrets or credentials in source or config files; inject via environment variables.
+- Expose a fast, zero-DB health endpoint (e.g. `GET /api/ping` or `GET /actuator/health`) responding `< 50ms`, and bind `${PORT:8080}`.
+
+### Multi-Stage `Dockerfile` (Repo Root)
+Build `linux/amd64` images with a non-root user and memory flags tuned for Render's 512 MB RAM ceiling:
 
 ```dockerfile
 FROM --platform=linux/amd64 maven:3.9-eclipse-temurin-21-alpine AS builder
@@ -25,8 +41,7 @@ EXPOSE 8080
 ENTRYPOINT ["sh", "-c", "exec java -Dserver.port=${PORT:-8080} -jar /app/app.jar"]
 ```
 
-## 2. Root `render.yaml` Blueprint
-
+### Root `render.yaml` Blueprint
 ```yaml
 services:
   - type: web
@@ -38,7 +53,6 @@ services:
     healthCheckPath: <health_path>
 ```
 
-## 3. Health Endpoint Contract
-
-- Expose a fast, zero-DB HTTP `200` endpoint (e.g. `GET /api/ping` or `GET /actuator/health`) that responds in `< 50ms` without waiting on external database connections.
-- Bind Spring Boot to `${PORT:8080}` so Render's dynamic port injection works out of the box.
+## 4. Testing & Verification Gate
+- Write **JUnit 5** + `MockMvc` / `@WebMvcTest` tests for controllers and unit tests for services.
+- Must pass `mvn -B test` cleanly before opening a PR.

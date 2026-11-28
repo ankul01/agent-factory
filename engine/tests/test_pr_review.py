@@ -404,3 +404,60 @@ def test_run_pr_review_blocks_protected_path_violations_and_disables_autofix(
     assert "### Protected Path Violation ([P0] — Human Approval Required)" in result.comment_body
     assert "`.github/workflows/ci.yml`" in result.comment_body
     assert "`src/proxy.ts`" in result.comment_body
+
+
+@respx.mock
+def test_run_pr_review_catches_protected_rename_and_ignores_weakened_pr_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    # PR attempts to weaken protected_paths to [] in .agent-factory.yml
+    (tmp_path / ".agent-factory.yml").write_text("protected_paths: []\n", encoding="utf-8")
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / "general.md").write_text("General rules.", encoding="utf-8")
+
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    # Rename protected .github/workflows/ci.yml -> ci.yml + edit .agent-factory.yml
+    gh.get_pr_diff.return_value = (
+        "diff --git a/.github/workflows/ci.yml b/ci.yml\n"
+        "similarity index 100%\n"
+        "rename from .github/workflows/ci.yml\n"
+        "rename to ci.yml\n"
+        "diff --git a/.agent-factory.yml b/.agent-factory.yml\n"
+        "+protected_paths: []\n"
+    )
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {
+        "html_url": "https://github.com/ankul01/agent-factory/pull/11#issuecomment-1"
+    }
+
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "- **Verdict:** `APPROVED`"}]}}
+                ]
+            },
+        )
+    )
+
+    result = run_pr_review(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=11,
+        github_client=gh,
+        llm_client=_reviewer_client(),
+    )
+
+    assert result.protected_violations == [".github/workflows/ci.yml", ".agent-factory.yml"]
+    assert result.verdict == "CHANGES_REQUESTED"
+    assert result.p0_count == 2
+    assert result.needs_fix is False

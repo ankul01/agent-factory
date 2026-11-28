@@ -151,6 +151,25 @@ def _load_plan_manifest_if_multi_task(full_plan_path: Path) -> PlanManifest | No
     return manifest
 
 
+def _check_parallel_eligibility(manifest: PlanManifest, max_parallel: int) -> str | None:
+    """
+    Verify all tasks can be safely fanned out in parallel without dropping or colliding.
+
+    Returns `None` when eligible, or a human-readable reason to fall back to single-agent.
+    """
+    wave1_tasks = manifest.ready_tasks(set())
+    if len(wave1_tasks) != len(manifest.tasks):
+        return "manifest contains dependent Wave-2+ tasks"
+    if len(manifest.tasks) > max_parallel:
+        return f"task count ({len(manifest.tasks)}) exceeds max_parallel ({max_parallel})"
+    if any(not task.owned_paths for task in manifest.tasks):
+        return "one or more tasks omit owned_paths"
+    overlaps = PlanManifest.find_overlapping_paths(manifest.tasks)
+    if overlaps:
+        return f"overlapping owned_paths detected: {overlaps}"
+    return None
+
+
 def run_trigger_coder(
     target_dir: Path,
     factory_dir: Path,
@@ -189,7 +208,15 @@ def run_trigger_coder(
 
     manifest = _load_plan_manifest_if_multi_task(full_plan_path)
     if manifest is not None:
-        wave1_tasks = manifest.ready_tasks(set())[:max_parallel]
+        ineligible_reason = _check_parallel_eligibility(manifest, max_parallel)
+        if ineligible_reason is not None:
+            print(
+                f"[trigger-coder] Falling back to single-agent dispatch ({ineligible_reason})."
+            )
+            manifest = None
+
+    if manifest is not None:
+        wave1_tasks = manifest.ready_tasks(set())
         if dry_run:
             return TriggerCoderResult(
                 plan_id=plan_id,
@@ -220,6 +247,7 @@ def run_trigger_coder(
         )
         dispatched: list[dict[str, str | None]] = []
         for task in wave1_tasks:
+            task_slug = f"{slug}-{task.id}"[:40]
             task_prompt = build_coder_prompt(
                 plan_id=plan_id,
                 plan_path=rel_plan_path,
@@ -242,7 +270,7 @@ def run_trigger_coder(
                 err_msg = str(exc)
                 _send_coding_callback(
                     repo=repo,
-                    slug=slug,
+                    slug=task_slug,
                     status="FAILED",
                     plan_path=rel_plan_path,
                     merge_commit_sha=merge_sha,
@@ -255,7 +283,7 @@ def run_trigger_coder(
 
             _send_coding_callback(
                 repo=repo,
-                slug=slug,
+                slug=task_slug,
                 status="RUNNING",
                 plan_path=rel_plan_path,
                 feature_branch=launch.branch_name,

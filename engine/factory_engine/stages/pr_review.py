@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+import yaml
 
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
@@ -81,19 +84,66 @@ _DIFF_GIT_HEADER_RE = re.compile(
 
 
 def extract_changed_files_from_diff(diff_text: str) -> list[str]:
-    """Extract unique changed file paths (in order) from `diff --git` headers."""
+    """Extract unique changed file paths (both `a/` and `b/`, in order) from `diff --git`."""
     files: list[str] = []
     seen: set[str] = set()
     for line in diff_text.splitlines():
         match = _DIFF_GIT_HEADER_RE.match(line)
         if not match:
             continue
-        raw_path = match.group(3) or match.group(4) or match.group(1) or match.group(2) or ""
-        norm = raw_path.replace("\\", "/").removeprefix("./")
-        if norm and norm not in seen:
-            seen.add(norm)
-            files.append(norm)
+        src_path = match.group(1) or match.group(2) or ""
+        dst_path = match.group(3) or match.group(4) or ""
+        for raw_path in (src_path, dst_path):
+            norm = raw_path.replace("\\", "/").removeprefix("./")
+            if norm and norm not in seen:
+                seen.add(norm)
+                files.append(norm)
     return files
+
+
+_IMMUTABLE_PROTECTED_PATHS: tuple[str, ...] = (
+    ".github/workflows/**",
+    ".agent-factory.yml",
+)
+
+
+def _load_trusted_protected_paths(
+    target_path: Path,
+    pr_config: FactoryConfig,
+    base_ref: str | None = None,
+) -> list[str]:
+    """
+    Build the protected-path list from immutable baselines, the trusted base ref's
+    `.agent-factory.yml` (when available), and `pr_config.protected_paths`.
+    """
+    base_paths: list[str] = []
+    refs_to_try: list[str] = []
+    if base_ref and base_ref.strip():
+        clean_ref = base_ref.strip()
+        refs_to_try.extend(
+            [f"origin/{clean_ref}:.agent-factory.yml", f"{clean_ref}:.agent-factory.yml"]
+        )
+    refs_to_try.extend(["origin/main:.agent-factory.yml", "HEAD:.agent-factory.yml"])
+
+    for git_spec in refs_to_try:
+        try:
+            proc = subprocess.run(
+                ["git", "show", git_spec],
+                cwd=target_path,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            data = yaml.safe_load(proc.stdout)
+            if isinstance(data, dict):
+                base_paths = FactoryConfig.model_validate(data).protected_paths
+            break
+        except (subprocess.SubprocessError, ValueError, OSError):
+            continue
+
+    return list(
+        dict.fromkeys([*_IMMUTABLE_PROTECTED_PATHS, *base_paths, *pr_config.protected_paths])
+    )
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
@@ -271,6 +321,7 @@ def run_pr_review(
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
     summary_out: Path | None = None,
+    base_ref: str | None = None,
 ) -> PRReviewResult:
     """Execute the automated PR review stage for `pr_number`."""
     target_path = Path(target_dir).resolve()
@@ -371,7 +422,12 @@ def run_pr_review(
         comment_body = warning_note + comment_body
 
     changed_files = extract_changed_files_from_diff(diff_text)
-    violations = find_protected_path_violations(changed_files, config.protected_paths)
+    trusted_protected_paths = _load_trusted_protected_paths(
+        target_path=target_path,
+        pr_config=config,
+        base_ref=base_ref,
+    )
+    violations = find_protected_path_violations(changed_files, trusted_protected_paths)
     if violations:
         violation_lines = "\n".join(f"- `{path}`" for path in violations)
         violation_block = (

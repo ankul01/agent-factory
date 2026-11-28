@@ -110,13 +110,16 @@ export function matchFeatureBranch(
     return false;
   }
 
-  if (planId && branchName === `feat/${planId}`) {
+  if (
+    planId &&
+    (branchName === `feat/${planId}` || branchName.startsWith(`feat/${planId}-`))
+  ) {
     return true;
   }
 
   const escaped = escapeRegExp(slug);
   const re = new RegExp(
-    `^(?:cursor|feat|feature|fix)/(?:implement-)?(?:\\d{8}-\\d{6}-)?${escaped}(?:-[a-f0-9]{4,8})?$`,
+    `^(?:cursor|feat|feature|fix)/(?:implement-)?(?:\\d{8}-\\d{6}-)?${escaped}(?:-task-[a-z0-9_-]+)?(?:-[a-f0-9]{4,8})?$`,
   );
   return re.test(branchName);
 }

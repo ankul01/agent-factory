@@ -23,6 +23,15 @@ Use this skill when planning, implementing, or reviewing changes in a Next.js 16
 - **Python `engine/`:** Target Python 3.12 + `uv`, `pydantic` models, and explicit `httpx.Timeout`. Keep `stages/*.py` free of `os.environ` reads (pass config/clients explicitly), write 100% offline unit tests using `respx` + `tmp_path`, and keep `ruff` clean.
 - **GitHub Actions:** Bind all untrusted inputs (`inputs.*`, `github.event.*`, `github.head_ref`) through step `env:` variables and double-quote `"$VAR"` in `run:` scripts—never interpolate `${{ ... }}` directly inside `run:`.
 
+### Recurring Engineering Guardrails
+- **Fail-Closed on Partial/Skipped State:** Never map skipped tests to `PASSED` or approve truncated diffs; downgrade to `PENDING` or block.
+- **Paginate State-Bearing REST APIs:** Paginate all list endpoints used to enforce caps/counts (with bounded `max_pages` and safe `params is not None` termination).
+- **Strict Workspace Path Containment:** Every file write in `stages/*.py` must resolve and assert `is_relative_to(target_dir)`.
+- **Trusted Policy Evaluation & Rename Coverage:** Evaluate security/protection configs from the trusted base ref + immutable defaults (never trust PR-edited config alone), and inspect both `a/` and `b/` paths in `diff --git` renames.
+- **Cross-Stage & Sidecar Parity:** Any sidecar file (`.plan.json`), branch naming format, or callback upsert key must stay in sync across all sibling stages (`planner` + `planner_revise`) and TypeScript webhook consumers (`matchFeatureBranch`, Drizzle upserts).
+- **No Unwired Validators or Silent Task Drops:** Every safety validator must be called in the runtime path; never truncate or drop remaining DAG tasks silently—fall back cleanly or schedule all tasks.
+- **Reusable Workflow Contracts:** Always declare optional `on.workflow_call.secrets`, quote numeric values passed to `type: string` inputs, and keep `requirements.txt` fallback for non-`uv` runners.
+
 ## 5. Verification Gate
 - Control plane changes: `npx tsc --noEmit && npm run build` (plus `npm run lint` when touching `src/`).
 - If `engine/` changed: `cd engine && uv run ruff check . && uv run pytest -v`.

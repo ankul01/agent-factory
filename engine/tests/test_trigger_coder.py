@@ -315,7 +315,7 @@ def test_run_trigger_coder_omits_branch_when_not_in_cursor_response(
 
 
 @respx.mock
-def test_run_trigger_coder_multi_task_dispatches_wave1_with_max_parallel_and_ui_skill(
+def test_run_trigger_coder_multi_task_dispatches_wave1_with_task_slugs_and_ui_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -359,26 +359,6 @@ def test_run_trigger_coder_multi_task_dispatches_wave1_with_max_parallel_and_ui_
                         "owned_paths": ["src/app/api/card/route.ts"],
                         "skills": [],
                         "acceptance_criteria": ["Returns 200 JSON."],
-                    },
-                    {
-                        "id": "task-engine",
-                        "title": "Third wave-1 task",
-                        "type": "engine",
-                        "description": "Should be capped by max_parallel=2.",
-                        "depends_on": [],
-                        "owned_paths": ["engine/extra.py"],
-                        "skills": [],
-                        "acceptance_criteria": ["Runs cleanly."],
-                    },
-                    {
-                        "id": "task-wave2",
-                        "title": "Wave 2 integration",
-                        "type": "general",
-                        "description": "Depends on task-api.",
-                        "depends_on": ["task-api"],
-                        "owned_paths": ["src/app/page.tsx"],
-                        "skills": [],
-                        "acceptance_criteria": ["Integrates API."],
                     },
                 ],
             }
@@ -450,6 +430,169 @@ def test_run_trigger_coder_multi_task_dispatches_wave1_with_max_parallel_and_ui_
     assert "Frontend UI accessibility and Tailwind v4 rules." not in api_payload["prompt"]["text"]
     assert "Only modify files under: src/app/api/card/route.ts" in api_payload["prompt"]["text"]
 
+    cb_slugs = [json.loads(c.request.content.decode("utf-8"))["slug"] for c in cb_route.calls]
+    assert cb_slugs == ["multi-wave-task-ui", "multi-wave-task-api"]
+
     assert result.cursor_agent_id == "bc_ui"
     assert len(result.dispatched_tasks) == 2
     assert [d["task_id"] for d in result.dispatched_tasks] == ["task-ui", "task-api"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("tasks", "max_parallel"),
+    [
+        # (a) Task omits owned_paths
+        (
+            [
+                {
+                    "id": "t1",
+                    "title": "T1",
+                    "type": "ui",
+                    "description": "D1",
+                    "depends_on": [],
+                    "owned_paths": [],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+                {
+                    "id": "t2",
+                    "title": "T2",
+                    "type": "api",
+                    "description": "D2",
+                    "depends_on": [],
+                    "owned_paths": ["src/api/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+            ],
+            3,
+        ),
+        # (b) Overlapping owned_paths
+        (
+            [
+                {
+                    "id": "t1",
+                    "title": "T1",
+                    "type": "ui",
+                    "description": "D1",
+                    "depends_on": [],
+                    "owned_paths": ["src/app"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+                {
+                    "id": "t2",
+                    "title": "T2",
+                    "type": "api",
+                    "description": "D2",
+                    "depends_on": [],
+                    "owned_paths": ["src/app/api/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+            ],
+            3,
+        ),
+        # (c) Dependent Wave-2 task or exceeds max_parallel
+        (
+            [
+                {
+                    "id": "t1",
+                    "title": "T1",
+                    "type": "ui",
+                    "description": "D1",
+                    "depends_on": [],
+                    "owned_paths": ["src/ui/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+                {
+                    "id": "t2",
+                    "title": "T2",
+                    "type": "api",
+                    "description": "D2",
+                    "depends_on": ["t1"],
+                    "owned_paths": ["src/api/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+            ],
+            3,
+        ),
+        (
+            [
+                {
+                    "id": "t1",
+                    "title": "T1",
+                    "type": "ui",
+                    "description": "D1",
+                    "depends_on": [],
+                    "owned_paths": ["src/ui/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+                {
+                    "id": "t2",
+                    "title": "T2",
+                    "type": "api",
+                    "description": "D2",
+                    "depends_on": [],
+                    "owned_paths": ["src/api/"],
+                    "skills": [],
+                    "acceptance_criteria": [],
+                },
+            ],
+            1,
+        ),
+    ],
+)
+def test_run_trigger_coder_falls_back_to_single_agent_on_ineligible_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tasks: list[dict[str, object]],
+    max_parallel: int,
+) -> None:
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    plan_id = "20261128-120000-fallback"
+    (plan_dir / f"{plan_id}.md").write_text("# Plan\n", encoding="utf-8")
+    (plan_dir / f"{plan_id}.plan.json").write_text(
+        json.dumps(
+            {
+                "plan_id": plan_id,
+                "slug": "fallback",
+                "requirement": "Fallback test",
+                "tasks": tasks,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_single"}, "run": {"id": "run_single"}},
+        )
+    )
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="deadbeef",
+        head_ref=f"plan/{plan_id}",
+        max_parallel=max_parallel,
+    )
+
+    assert cursor_route.call_count == 1
+    payload = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
+    assert payload["name"] == f"Implement {plan_id}"
+    assert result.cursor_agent_id == "bc_single"
+    assert result.dispatched_tasks == []

@@ -12,6 +12,7 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.client import LLMClient, strip_code_fences
+from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner import count_open_questions, resolve_plan_path
 
@@ -200,15 +201,39 @@ def run_revise(
     open_questions = count_open_questions(revised_text)
     full_plan_path.write_text(revised_text + "\n", encoding="utf-8")
 
+    rel_manifest_path = f"{rel_plan_path[:-3]}.plan.json"
+    full_manifest_path = full_plan_path.with_suffix(".plan.json")
+    manifest: PlanManifest | None = None
+    try:
+        manifest = extract_plan_manifest(
+            revised_text,
+            plan_id=plan_id,
+            slug=slug,
+            requirement=slug,
+        )
+    except ValueError as exc:
+        print(f"[planner-revise] Warning: ignoring invalid plan-manifest block: {exc}")
+
+    files_to_stage = [rel_plan_path]
+    if manifest is not None:
+        full_manifest_path.write_text(
+            manifest.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
+        )
+        files_to_stage.append(rel_manifest_path)
+    elif full_manifest_path.exists():
+        full_manifest_path.unlink()
+        files_to_stage.append(rel_manifest_path)
+
     commit_sha: str | None = None
     comment_url: str | None = None
 
     if not dry_run:
         _run_git(["config", "user.name", _BOT_NAME], cwd=target_path)
         _run_git(["config", "user.email", _BOT_EMAIL], cwd=target_path)
-        _run_git(["add", "--", rel_plan_path], cwd=target_path)
+        _run_git(["add", "-A", "--", *files_to_stage], cwd=target_path)
         diff_check = subprocess.run(
-            ["git", "diff", "--cached", "--quiet", "--", rel_plan_path],
+            ["git", "diff", "--cached", "--quiet", "--", *files_to_stage],
             cwd=target_path,
             check=False,
         )
@@ -218,7 +243,7 @@ def run_revise(
                 [
                     "commit",
                     "--only",
-                    rel_plan_path,
+                    *files_to_stage,
                     "-m",
                     f"plan: revise {plan_id} from PR feedback",
                 ],

@@ -315,6 +315,55 @@ def test_run_trigger_coder_omits_branch_when_not_in_cursor_response(
 
 
 @respx.mock
+def test_run_trigger_coder_comments_tracking_url_on_plan_pr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    plan_file = target_dir / "docs" / "plans" / "20261127-190000-add-tags.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "agent": {
+                    "id": "bc_999",
+                    "url": "https://cursor.com/agents/bc_999",
+                }
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.token = "ghs_test_token"
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/task-manager",
+        repo_url="https://github.com/ankul01/task-manager",
+        merge_commit_sha="deadbeef",
+        head_ref="plan/20261127-190000-add-tags",
+        pr_number=11,
+        github_client=gh,
+    )
+
+    assert result.cursor_tracking_url == "https://cursor.com/agents/bc_999"
+    gh.comment_on_pr.assert_called_once_with(
+        11,
+        "Cursor Cloud Agent started: https://cursor.com/agents/bc_999",
+    )
+
+
+@respx.mock
 def test_run_trigger_coder_multi_task_dispatches_wave1_with_task_slugs_and_ui_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -14,6 +14,7 @@ from factory_engine.cursor.client import (
     CursorClient,
     CursorClientError,
 )
+from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.planning.dag import PlanManifest, PlanTask
 from factory_engine.prompts.loader import load_prompts, load_skill
@@ -186,6 +187,7 @@ def run_trigger_coder(
     run_url: str = "",
     gh_run_id: str | None = None,
     timeout_sec: float = 60.0,
+    github_client: GitHubClient | None = None,
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
     max_parallel: int = 3,
@@ -368,6 +370,17 @@ def run_trigger_coder(
             failure_reason=err_msg,
         )
         raise CoderTriggerError(err_msg) from exc
+
+    if pr_number is not None and launch.tracking_url:
+        gh = github_client or GitHubClient(repo=repo)
+        if github_client is not None or gh.token:
+            try:
+                gh.comment_on_pr(
+                    pr_number,
+                    f"Cursor Cloud Agent started: {launch.tracking_url}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"[trigger-coder] Warning: PR comment failed: {exc}")
 
     _send_coding_callback(
         repo=repo,

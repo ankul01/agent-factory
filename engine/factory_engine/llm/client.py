@@ -221,10 +221,12 @@ class LLMClient:
         if profile not in self._config.profiles:
             available = list(self._config.profiles.keys())
             raise LLMError(f"Profile '{profile}' not found. Available: {available}")
-        routes = list(self._config.profiles[profile].routes)
+        profile_cfg = self._config.profiles[profile]
+        routes = list(profile_cfg.routes)
         if not routes:
             raise LLMError(f"Profile '{profile}' has no routes configured.")
-        return routes, self._config.global_timeout_sec
+        timeout = profile_cfg.global_timeout_sec or self._config.global_timeout_sec
+        return routes, timeout
 
     @staticmethod
     def _build_override_route(
@@ -353,6 +355,11 @@ class LLMClient:
                     break
 
                 effective_timeout = min(route.timeout_sec, remaining)
+                print(
+                    f"[llm] profile={profile} trying route={route.name} "
+                    f"model={route.model} attempt={attempts}/{route.retries + 1}",
+                    flush=True,
+                )
                 try:
                     text = adapter.invoke(
                         client=client,

@@ -238,3 +238,22 @@ def test_model_override_defaults_to_first_route_adapter(monkeypatch: pytest.Monk
     assert resp.adapter == "openai_compat"
     assert resp.model == "custom/unlisted-model"
     assert resp.text == "Override ok"
+
+
+def test_default_routes_order_and_reviewer_timeout() -> None:
+    client = LLMClient()
+    planner_routes, planner_timeout = client._get_routes("planner")
+    reviewer_routes, reviewer_timeout = client._get_routes("reviewer")
+
+    assert planner_timeout == 540.0
+    assert reviewer_timeout == 180.0
+    assert [r.name for r in planner_routes[:5]] == [
+        "gemini-hydrogen",
+        "gemini-flash",
+        "nvidia-glm",
+        "nvidia-minimax",
+        "nvidia-nemotron",
+    ]
+    for nvidia_route in reviewer_routes[2:5]:
+        assert nvidia_route.retries == 0
+        assert nvidia_route.timeout_sec == 45.0

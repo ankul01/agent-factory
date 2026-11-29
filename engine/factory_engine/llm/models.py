@@ -40,6 +40,7 @@ class ProfileRoutes(BaseModel):
     """Wrapper matching `llm_profiles.json` profile structure."""
 
     routes: list[RouteConfig]
+    global_timeout_sec: float | None = Field(default=None, gt=0)
 
 
 class LLMProfilesConfig(BaseModel):
@@ -63,14 +64,25 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             backoff_sec=15.0,
         ),
         RouteConfig(
+            name="gemini-flash",
+            adapter="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model="gemini-3.8-flash",
+            api_key_env="GEMINI_API_KEY",
+            max_tokens=max_tokens,
+            timeout_sec=120.0,
+            retries=1,
+            backoff_sec=10.0,
+        ),
+        RouteConfig(
             name="nvidia-glm",
             adapter="openai_compat",
             base_url="https://integrate.api.nvidia.com/v1",
             model="z-ai/glm-5.3-flash",
             api_key_env="NVIDIA_API_KEY",
             max_tokens=max_tokens,
-            timeout_sec=90.0,
-            retries=1,
+            timeout_sec=45.0,
+            retries=0,
             backoff_sec=10.0,
         ),
         RouteConfig(
@@ -80,8 +92,8 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             model="minimaxai/minimax-m3.1-flash",
             api_key_env="NVIDIA_API_KEY",
             max_tokens=max_tokens,
-            timeout_sec=90.0,
-            retries=1,
+            timeout_sec=45.0,
+            retries=0,
             backoff_sec=10.0,
         ),
         RouteConfig(
@@ -91,19 +103,8 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             model="nvidia/nemotron-3-ultra-550b-a55b",
             api_key_env="NVIDIA_API_KEY",
             max_tokens=max_tokens,
-            timeout_sec=90.0,
-            retries=1,
-            backoff_sec=10.0,
-        ),
-        RouteConfig(
-            name="gemini-flash",
-            adapter="gemini",
-            base_url="https://generativelanguage.googleapis.com/v1beta",
-            model="gemini-3.8-flash",
-            api_key_env="GEMINI_API_KEY",
-            max_tokens=max_tokens,
-            timeout_sec=120.0,
-            retries=1,
+            timeout_sec=45.0,
+            retries=0,
             backoff_sec=10.0,
         ),
         RouteConfig(
@@ -136,7 +137,7 @@ DEFAULT_PROFILES_CONFIG = LLMProfilesConfig(
     global_timeout_sec=540.0,
     profiles={
         "planner": ProfileRoutes(routes=_default_routes(8192)),
-        "reviewer": ProfileRoutes(routes=_default_routes(4096)),
+        "reviewer": ProfileRoutes(routes=_default_routes(4096), global_timeout_sec=180.0),
         "default": ProfileRoutes(routes=_default_routes(8192)),
     },
 )

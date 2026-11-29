@@ -114,6 +114,24 @@ export const releaseWebhookSchema = z.object({
   }),
 });
 
+export const deploymentStatusWebhookSchema = z.object({
+  repository: repoSchema,
+  deployment: z.object({
+    id: z.union([z.number(), z.string()]),
+    sha: z.string().min(1),
+    ref: z.string().optional(),
+    environment: z.string().optional(),
+    production_environment: z.boolean().optional(),
+  }),
+  deployment_status: z.object({
+    state: z.string().min(1),
+    environment_url: z.string().nullable().optional(),
+    target_url: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    log_url: z.string().nullable().optional(),
+  }),
+});
+
 async function findProject(db: AppDb, owner: string, repo: string) {
   const [project] = await db
     .select()
@@ -839,4 +857,137 @@ export async function handleReleaseWebhook(db: AppDb, payload: unknown): Promise
 
   await updateRequirementStatus(db, targetReq, "DEPLOYED", null);
   return `recorded release ${release.tag_name} for ${targetReq.slug}`;
+}
+
+export interface MappedDeploymentStatus {
+  deployStatus: "deploying" | "live" | "failed";
+  smokeTestStatus: "PENDING" | "PASSED" | "FAILED";
+  reqCandidate: RequirementStatus;
+}
+
+export function mapDeploymentStatusState(state: string): MappedDeploymentStatus | null {
+  const normalized = state.trim().toLowerCase();
+  if (normalized === "pending" || normalized === "queued" || normalized === "in_progress") {
+    return {
+      deployStatus: "deploying",
+      smokeTestStatus: "PENDING",
+      reqCandidate: "DEPLOYING",
+    };
+  }
+  if (normalized === "success") {
+    return {
+      deployStatus: "live",
+      smokeTestStatus: "PASSED",
+      reqCandidate: "DEPLOYED",
+    };
+  }
+  if (normalized === "failure" || normalized === "error") {
+    return {
+      deployStatus: "failed",
+      smokeTestStatus: "FAILED",
+      reqCandidate: "FAILED",
+    };
+  }
+  return null;
+}
+
+export async function handleDeploymentStatusWebhook(
+  db: AppDb,
+  payload: unknown,
+): Promise<string> {
+  const parsed = deploymentStatusWebhookSchema.safeParse(payload);
+  if (!parsed.success) {
+    return "ignored: invalid deployment_status payload";
+  }
+
+  const { repository, deployment, deployment_status: depStatus } = parsed.data;
+  const isProduction =
+    deployment.production_environment === true ||
+    (deployment.environment ?? "").trim().toLowerCase() === "production";
+  if (!isProduction) {
+    return "ignored: non-production deployment";
+  }
+
+  const mapped = mapDeploymentStatusState(depStatus.state);
+  if (!mapped) {
+    return `ignored: deployment_status state ${depStatus.state}`;
+  }
+
+  const project = await findProject(db, repository.owner.login, repository.name);
+  if (!project) {
+    return "ignored: unknown repository";
+  }
+
+  const reqs = await getProjectRequirements(db, project.id);
+  let targetReq: RequirementRow | null = null;
+  let targetTask: CodingTaskRow | null = null;
+
+  for (const req of reqs) {
+    const task = await getPrimaryCodingTask(db, req.id);
+    if (task?.mergeCommitSha && task.mergeCommitSha === deployment.sha) {
+      targetReq = req;
+      targetTask = task;
+      break;
+    }
+  }
+
+  if (!targetReq) {
+    const fallback = reqs.find((r) =>
+      ["DEPLOYING", "IN_REVIEW"].includes(r.status),
+    );
+    if (fallback) {
+      targetReq = fallback;
+      targetTask = await getPrimaryCodingTask(db, fallback.id);
+    }
+  }
+
+  if (!targetReq) {
+    return `ignored: no matching requirement for deployment ${deployment.id}`;
+  }
+
+  const ghRunId = `gh-deploy-${deployment.id}`;
+  const liveUrl = depStatus.environment_url || depStatus.target_url || null;
+  const runUrl = depStatus.log_url || depStatus.target_url || null;
+  const deployedAt = mapped.deployStatus === "live" ? new Date() : null;
+
+  await db
+    .insert(deployments)
+    .values({
+      requirementId: targetReq.id,
+      codingTaskId: targetTask?.id ?? null,
+      commitSha: deployment.sha,
+      ghRunId,
+      ghRunUrl: runUrl,
+      deployProvider: "vercel",
+      deployEnvironment: "production",
+      stagingUrl: liveUrl,
+      deployStatus: mapped.deployStatus,
+      smokeTestStatus: mapped.smokeTestStatus,
+      deployRunUrl: runUrl,
+      deployedAt,
+    })
+    .onConflictDoUpdate({
+      target: [deployments.requirementId, deployments.ghRunId],
+      set: {
+        ...(targetTask?.id ? { codingTaskId: targetTask.id } : {}),
+        commitSha: deployment.sha,
+        ...(runUrl ? { ghRunUrl: runUrl, deployRunUrl: runUrl } : {}),
+        deployProvider: "vercel",
+        deployEnvironment: "production",
+        ...(liveUrl ? { stagingUrl: liveUrl } : {}),
+        deployStatus: mapped.deployStatus,
+        smokeTestStatus: mapped.smokeTestStatus,
+        ...(deployedAt ? { deployedAt } : {}),
+      },
+    });
+
+  const failureMsg =
+    mapped.reqCandidate === "FAILED"
+      ? (depStatus.description ?? `Production deployment ${depStatus.state}`).slice(0, 300)
+      : mapped.reqCandidate === "DEPLOYED"
+        ? null
+        : undefined;
+  await updateRequirementStatus(db, targetReq, mapped.reqCandidate, failureMsg);
+
+  return `recorded production deployment ${deployment.id} (${mapped.deployStatus}) for ${targetReq.slug}`;
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import {
+  handleDeploymentStatusWebhook,
   handleIssueCommentWebhook,
   handlePullRequestWebhook,
   handleReleaseWebhook,
@@ -52,6 +53,9 @@ export async function POST(request: Request) {
       break;
     case "release":
       result = await handleReleaseWebhook(db, payload);
+      break;
+    case "deployment_status":
+      result = await handleDeploymentStatusWebhook(db, payload);
       break;
     case "ping":
       result = "pong";

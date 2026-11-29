@@ -13,8 +13,10 @@ import {
   slugifyTitle,
 } from "./status";
 import {
+  handleDeploymentStatusWebhook,
   handleWorkflowRunWebhook,
   isSkippedWorkflowRunPayload,
+  mapDeploymentStatusState,
   verifyGitHubWebhookSignature,
 } from "./webhook";
 
@@ -148,4 +150,213 @@ test("isSkippedWorkflowRunPayload and handleWorkflowRunWebhook short-circuit ski
     await handleWorkflowRunWebhook(unusedDb, neutralPayload),
     "ignored: skipped_workflow_run",
   );
+});
+
+test("handleDeploymentStatusWebhook ignores preview deployments and tracks production states", async () => {
+  const unusedDb = {} as Parameters<typeof handleDeploymentStatusWebhook>[0];
+  const previewResult = await handleDeploymentStatusWebhook(unusedDb, {
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    deployment: {
+      id: 1001,
+      sha: "abc123",
+      environment: "Preview",
+      production_environment: false,
+    },
+    deployment_status: {
+      state: "success",
+      environment_url: "https://preview.vercel.app",
+    },
+  });
+  assert.equal(previewResult, "ignored: non-production deployment");
+
+  assert.deepEqual(mapDeploymentStatusState("in_progress"), {
+    deployStatus: "deploying",
+    smokeTestStatus: "PENDING",
+    reqCandidate: "DEPLOYING",
+  });
+  assert.deepEqual(mapDeploymentStatusState("success"), {
+    deployStatus: "live",
+    smokeTestStatus: "PASSED",
+    reqCandidate: "DEPLOYED",
+  });
+  assert.deepEqual(mapDeploymentStatusState("failure"), {
+    deployStatus: "failed",
+    smokeTestStatus: "FAILED",
+    reqCandidate: "FAILED",
+  });
+  assert.equal(mapDeploymentStatusState("inactive"), null);
+
+  const insertedRows: Array<Record<string, unknown>> = [];
+  const updatedReqSets: Array<Record<string, unknown>> = [];
+  let selectCall = 0;
+
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      const chain = {
+        from() {
+          return chain;
+        },
+        where() {
+          return chain;
+        },
+        orderBy() {
+          return chain;
+        },
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "ankul01", repoName: "agent-factory" }]);
+          }
+          if (callIdx === 3) {
+            return Promise.resolve([{ id: "task-1", mergeCommitSha: "sha-prod-1" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([{ id: "req-1", projectId: 1, slug: "vercel-deploy", status: "IN_REVIEW" }]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      return {
+        values(row: Record<string, unknown>) {
+          insertedRows.push(row);
+          return {
+            onConflictDoUpdate() {
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+    update() {
+      return {
+        set(vals: Record<string, unknown>) {
+          updatedReqSets.push(vals);
+          return {
+            where() {
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof handleDeploymentStatusWebhook>[0];
+
+  const okRes = await handleDeploymentStatusWebhook(mockDb, {
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    deployment: {
+      id: 9001,
+      sha: "sha-prod-1",
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: {
+      state: "success",
+      environment_url: "https://agent-factory-weld.vercel.app",
+      target_url: "https://vercel.com/ankul4/agent-factory/123",
+      log_url: "https://vercel.com/ankul4/agent-factory/123/logs",
+    },
+  });
+
+  assert.equal(okRes, "recorded production deployment 9001 (live) for vercel-deploy");
+  assert.equal(insertedRows.length, 1);
+  assert.equal(insertedRows[0].ghRunId, "gh-deploy-9001");
+  assert.equal(insertedRows[0].stagingUrl, "https://agent-factory-weld.vercel.app");
+  assert.equal(insertedRows[0].deployStatus, "live");
+  assert.equal(insertedRows[0].smokeTestStatus, "PASSED");
+  assert.equal(updatedReqSets.length, 1);
+  assert.equal(updatedReqSets[0].status, "DEPLOYED");
+});
+
+test("handleDeploymentStatusWebhook does not match PLAN_APPROVED or CODING on fallback", async () => {
+  let insertCalled = false;
+  let updateCalled = false;
+  let selectCall = 0;
+
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      const chain = {
+        from() {
+          return chain;
+        },
+        where() {
+          return chain;
+        },
+        orderBy() {
+          return chain;
+        },
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "ankul01", repoName: "agent-factory" }]);
+          }
+          if (callIdx === 3 || callIdx === 4) {
+            return Promise.resolve([{ id: "task-1", mergeCommitSha: "other-sha" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([
+              { id: "req-1", projectId: 1, slug: "unmerged-1", status: "PLAN_APPROVED" },
+              { id: "req-2", projectId: 1, slug: "unmerged-2", status: "CODING" },
+            ]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      insertCalled = true;
+      return {
+        values() {
+          return {
+            onConflictDoUpdate() {
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+    update() {
+      updateCalled = true;
+      return {
+        set() {
+          return {
+            where() {
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof handleDeploymentStatusWebhook>[0];
+
+  const res = await handleDeploymentStatusWebhook(mockDb, {
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    deployment: {
+      id: 9002,
+      sha: "unrelated-main-sha",
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: {
+      state: "success",
+      environment_url: "https://agent-factory-weld.vercel.app",
+    },
+  });
+
+  assert.equal(res, "ignored: no matching requirement for deployment 9002");
+  assert.equal(insertCalled, false);
+  assert.equal(updateCalled, false);
 });

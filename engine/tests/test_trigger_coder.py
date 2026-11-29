@@ -364,6 +364,91 @@ def test_run_trigger_coder_comments_tracking_url_on_plan_pr(
 
 
 @respx.mock
+def test_run_trigger_coder_multi_task_comments_tracking_urls_on_plan_pr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    plan_file = target_dir / "docs" / "plans" / "20261129-040838-panel.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    plan_json = target_dir / "docs" / "plans" / "20261129-040838-panel.plan.json"
+    plan_json.write_text(
+        json.dumps(
+            {
+                "plan_id": "20261129-040838-panel",
+                "slug": "panel",
+                "requirement": "Add panel",
+                "tasks": [
+                    {
+                        "id": "task-api",
+                        "title": "API",
+                        "type": "api",
+                        "description": "Add API",
+                        "depends_on": [],
+                        "owned_paths": ["src/app/api/**"],
+                        "skills": ["fullstack-next"],
+                        "acceptance_criteria": ["Returns 200"],
+                    },
+                    {
+                        "id": "task-ui",
+                        "title": "UI",
+                        "type": "ui",
+                        "description": "Add UI",
+                        "depends_on": [],
+                        "owned_paths": ["src/components/**"],
+                        "skills": ["fullstack-next"],
+                        "acceptance_criteria": ["Renders panel"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    respx.post(CURSOR_AGENTS_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json={"agent": {"id": "bc_api", "url": "https://cursor.com/agents/bc_api"}},
+            ),
+            httpx.Response(
+                200,
+                json={"agent": {"id": "bc_ui", "url": "https://cursor.com/agents/bc_ui"}},
+            ),
+        ]
+    )
+
+    gh = MagicMock()
+    gh.token = "ghs_test_token"
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="deadbeef",
+        head_ref="plan/20261129-040838-panel",
+        pr_number=11,
+        github_client=gh,
+    )
+
+    assert len(result.dispatched_tasks) == 2
+    gh.comment_on_pr.assert_called_once_with(
+        11,
+        "Cursor Cloud Agents started:\n"
+        "- `task-api`: https://cursor.com/agents/bc_api\n"
+        "- `task-ui`: https://cursor.com/agents/bc_ui",
+    )
+
+
+@respx.mock
 def test_run_trigger_coder_multi_task_dispatches_wave1_with_task_slugs_and_ui_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -101,10 +101,25 @@ export function verifyAdminCredentials(username: string, password: string): bool
 /**
  * Reads and validates the af_session cookie from Next.js request cookies.
  */
-export async function requireAdminSession(): Promise<SessionPayload | null> {
+export async function requireAuthSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   return verifySessionToken(token, process.env.SESSION_SECRET);
+}
+
+/**
+ * Requires a valid session whose subject matches `ADMIN_USERNAME` (dashboard admin).
+ */
+export async function requireAdminSession(): Promise<SessionPayload | null> {
+  const session = await requireAuthSession();
+  if (!session) {
+    return null;
+  }
+  const expectedUser = process.env.ADMIN_USERNAME;
+  if (!expectedUser || !safeEqual(session.sub, expectedUser)) {
+    return null;
+  }
+  return session;
 }
 
 export function getSessionCookieOptions() {

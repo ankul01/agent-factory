@@ -1,67 +1,60 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
-import { requireAdminSession } from "@/lib/auth";
+import { requireAuthSession } from "@/lib/auth";
+import { fetchGithub } from "../_github";
 import {
-  deriveCompanionPlanJsonPath,
-  encodeRepoContentPath,
-  fetchGitHubWithTimeout,
-  GITHUB_API_BASE,
-  getGitHubPat,
-  githubRequestHeaders,
-  githubOwnerSchema,
-  githubRepoSchema,
-  gitRefSchema,
+  companionPlanJsonPath,
+  manifestQuerySchema,
   planManifestSchema,
-  planPathSchema,
-} from "../shared";
-
-const manifestQuerySchema = z.object({
-  owner: githubOwnerSchema,
-  repo: githubRepoSchema,
-  planPath: planPathSchema,
-  ref: gitRefSchema,
-});
+} from "../_schemas";
 
 export async function GET(request: Request) {
-  const session = await requireAdminSession();
+  const session = await requireAuthSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!getGitHubPat()) {
+  const pat = process.env.GITHUB_PAT;
+  if (!pat || pat.trim() === "") {
     return NextResponse.json(
-      { error: "GitHub integration is not configured." },
+      { error: "GitHub credentials are not configured" },
       { status: 500 },
     );
   }
 
   const url = new URL(request.url);
-  const parsed = manifestQuerySchema.safeParse({
+  const parsedQuery = manifestQuerySchema.safeParse({
     owner: url.searchParams.get("owner") ?? "",
     repo: url.searchParams.get("repo") ?? "",
     planPath: url.searchParams.get("planPath") ?? "",
     ref: url.searchParams.get("ref") ?? "",
   });
 
-  if (!parsed.success) {
+  if (!parsedQuery.success) {
     return NextResponse.json(
-      { error: "Invalid query parameters." },
+      { error: "Invalid query parameters", details: parsedQuery.error.flatten() },
       { status: 400 },
     );
   }
 
-  const { owner, repo, planPath, ref } = parsed.data;
-  const companionPath = deriveCompanionPlanJsonPath(planPath);
-  const encodedPath = encodeRepoContentPath(companionPath);
-  const githubUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
+  const { owner, repo, planPath, ref } = parsedQuery.data;
+  const manifestPath = companionPlanJsonPath(planPath);
+  const encodedPath = manifestPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
 
   try {
-    const response = await fetchGitHubWithTimeout(githubUrl, {
-      method: "GET",
-      headers: githubRequestHeaders({
-        Accept: "application/vnd.github.raw+json",
-      }),
-    });
+    const { response, timedOut } = await fetchGithub(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+      { method: "GET", accept: "application/vnd.github.raw+json" },
+    );
+
+    if (timedOut) {
+      return NextResponse.json(
+        { error: "GitHub request timed out" },
+        { status: 504 },
+      );
+    }
 
     if (response.status === 404) {
       return NextResponse.json({ manifest: null, available: false });
@@ -69,7 +62,7 @@ export async function GET(request: Request) {
 
     if (!response.ok) {
       return NextResponse.json(
-        { error: "Unable to load the plan manifest from GitHub." },
+        { error: "Failed to fetch plan manifest from GitHub" },
         { status: 502 },
       );
     }
@@ -80,38 +73,29 @@ export async function GET(request: Request) {
       json = JSON.parse(rawText) as unknown;
     } catch {
       return NextResponse.json(
-        { error: "The plan manifest file is not valid JSON." },
+        { error: "Plan manifest is not valid JSON" },
         { status: 422 },
       );
     }
 
-    const manifestResult = planManifestSchema.safeParse(json);
-    if (!manifestResult.success) {
+    const validated = planManifestSchema.safeParse(json);
+    if (!validated.success) {
       return NextResponse.json(
-        { error: "The plan manifest does not match the expected schema." },
+        {
+          error: "Plan manifest failed validation",
+          details: validated.error.flatten(),
+        },
         { status: 422 },
       );
     }
 
     return NextResponse.json({
-      manifest: manifestResult.data,
+      manifest: validated.data,
       available: true,
     });
-  } catch (err: unknown) {
-    if (err instanceof Error && err.message === "GITHUB_PAT_MISSING") {
-      return NextResponse.json(
-        { error: "GitHub integration is not configured." },
-        { status: 500 },
-      );
-    }
-    if (err instanceof Error && err.name === "AbortError") {
-      return NextResponse.json(
-        { error: "GitHub request timed out." },
-        { status: 504 },
-      );
-    }
+  } catch {
     return NextResponse.json(
-      { error: "Unable to load the plan manifest from GitHub." },
+      { error: "Failed to fetch plan manifest from GitHub" },
       { status: 502 },
     );
   }

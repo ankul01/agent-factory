@@ -425,17 +425,18 @@ export function PlanTaskPanel({
   const canFetch =
     Boolean(owner && repo && planPath && planPath.length > 0 && refName && refName.length > 0);
 
-  useEffect(() => {
-    if (!canFetch || !planPath || !refName) {
-      return;
-    }
+  const pathRefValid =
+    canFetch &&
+    planPath !== undefined &&
+    refName !== undefined &&
+    isValidPlanPath(planPath) &&
+    isValidRefName(refName);
 
-    if (!isValidPlanPath(planPath) || !isValidRefName(refName)) {
-      setManifest(null);
-      setManifestLoadState("error");
-      setFetchError(
-        "The plan path or branch name is invalid. Remove path traversal, leading slashes, or unsupported characters.",
-      );
+  const invalidPathOrRefMessage =
+    "The plan path or branch name is invalid. Remove path traversal, leading slashes, or unsupported characters.";
+
+  useEffect(() => {
+    if (!pathRefValid || !planPath || !refName) {
       return;
     }
 
@@ -519,7 +520,7 @@ export function PlanTaskPanel({
       clearTimeout(timeoutId);
       abortController.abort();
     };
-  }, [canFetch, owner, repo, planPath, refName, fetchGeneration]);
+  }, [pathRefValid, owner, repo, planPath, refName, fetchGeneration]);
 
   const handleRetry = () => {
     setFetchGeneration((g) => g + 1);
@@ -616,6 +617,9 @@ export function PlanTaskPanel({
   function renderManifestPanel() {
     if (!canFetch) {
       return <EmptyState />;
+    }
+    if (!pathRefValid) {
+      return <ErrorState message={invalidPathOrRefMessage} onRetry={handleRetry} />;
     }
     if (manifestLoadState === "loading") {
       return <LoadingSkeleton />;

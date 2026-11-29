@@ -58,8 +58,8 @@ type ActionErrorResponse = { error?: string };
 
 type ManifestLoadState = "loading" | "empty" | "error" | "loaded";
 
-const MANIFEST_FETCH_TIMEOUT_MS = 15_000;
-const ACTION_TIMEOUT_MS = 15_000;
+const MANIFEST_FETCH_TIMEOUT_MS = 10_000;
+const ACTION_TIMEOUT_MS = 10_000;
 
 const TASK_TYPE_STYLES: Record<PlanTaskType, string> = {
   ui: "bg-violet-100 text-violet-800 ring-violet-300",
@@ -69,6 +69,31 @@ const TASK_TYPE_STYLES: Record<PlanTaskType, string> = {
   infra: "bg-indigo-100 text-indigo-800 ring-indigo-300",
   general: "bg-slate-100 text-slate-700 ring-slate-300",
 };
+
+function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isValidPlanPath(planPath: string): boolean {
+  if (planPath.startsWith("/") || planPath.startsWith("\\")) {
+    return false;
+  }
+  const segments = planPath.split(/[/\\]/);
+  return !segments.some((segment) => segment === "..");
+}
+
+function isValidRefName(refName: string): boolean {
+  if (refName.includes("..") || refName.includes("?") || refName.includes("#")) {
+    return false;
+  }
+  return !hasControlCharacters(refName);
+}
 
 function isPlanTaskType(value: string): value is PlanTaskType {
   return (
@@ -402,6 +427,15 @@ export function PlanTaskPanel({
 
   useEffect(() => {
     if (!canFetch || !planPath || !refName) {
+      return;
+    }
+
+    if (!isValidPlanPath(planPath) || !isValidRefName(refName)) {
+      setManifest(null);
+      setManifestLoadState("error");
+      setFetchError(
+        "The plan path or branch name is invalid. Remove path traversal, leading slashes, or unsupported characters.",
+      );
       return;
     }
 

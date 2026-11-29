@@ -1,6 +1,7 @@
 const GITHUB_API_BASE = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 export const GITHUB_FETCH_TIMEOUT_MS = 10_000;
+const PAT_LOGIN_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function getGithubPat(): string | null {
   const pat = process.env.GITHUB_PAT;
@@ -74,27 +75,38 @@ interface GithubUserResponse {
 export interface GithubPatLoginResult {
   login: string | null;
   timedOut: boolean;
+  upstreamError?: boolean;
 }
+
+let patLoginCache: { login: string | null; expiresAt: number } | null = null;
 
 /**
  * Resolves the GitHub login for the configured PAT (used as issue-comment author).
+ * Result is cached briefly because the PAT does not change at runtime.
  */
 export async function fetchGithubPatLogin(): Promise<GithubPatLoginResult> {
+  const now = Date.now();
+  if (patLoginCache && patLoginCache.expiresAt > now) {
+    return { login: patLoginCache.login, timedOut: false };
+  }
+
   const { response, timedOut } = await fetchGithub("/user", { method: "GET" });
   if (timedOut) {
     return { login: null, timedOut: true };
   }
   if (!response.ok) {
-    return { login: null, timedOut: false };
+    return { login: null, timedOut: false, upstreamError: true };
   }
   try {
     const data = (await response.json()) as GithubUserResponse;
-    const login = typeof data.login === "string" && data.login.trim() !== ""
-      ? data.login
-      : null;
+    const login =
+      typeof data.login === "string" && data.login.trim() !== ""
+        ? data.login
+        : null;
+    patLoginCache = { login, expiresAt: now + PAT_LOGIN_CACHE_TTL_MS };
     return { login, timedOut: false };
   } catch {
-    return { login: null, timedOut: false };
+    return { login: null, timedOut: false, upstreamError: true };
   }
 }
 

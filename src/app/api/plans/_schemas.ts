@@ -34,7 +34,10 @@ const planPathSchema = z
   .refine(
     (planPath) => {
       const normalized = planPath.replace(/\\/g, "/");
-      if (normalized.startsWith("/")) {
+      if (normalized.startsWith("/") || normalized.startsWith("~")) {
+        return false;
+      }
+      if (/^[A-Za-z]:/.test(normalized)) {
         return false;
       }
       const segments = normalized.split("/");

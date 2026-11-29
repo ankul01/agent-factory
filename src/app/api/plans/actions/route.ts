@@ -57,6 +57,12 @@ export async function POST(request: Request) {
           { status: 504 },
         );
       }
+      if (patLoginResult.upstreamError) {
+        return NextResponse.json(
+          { error: "Failed to verify GitHub credentials" },
+          { status: 502 },
+        );
+      }
       if (
         !patLoginResult.login ||
         !patLoginTriggersPlanCommentWorkflows(patLoginResult.login, owner)
@@ -109,6 +115,7 @@ export async function POST(request: Request) {
         method: "PUT",
         accept: "application/vnd.github+json",
         headers: { "Content-Type": "application/json" },
+        // Empty body: use repository default merge method (no disallowed method hardcoded).
         body: JSON.stringify({}),
       },
     );

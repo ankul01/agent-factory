@@ -11,6 +11,7 @@ import {
   reviewRuns,
 } from "@/db/schema";
 import { safeEqual } from "@/lib/crypto";
+import { resolveCallbackCursorFields } from "@/lib/cursor";
 import {
   isRequirementStatus,
   nextRequirementStatus,
@@ -170,6 +171,12 @@ export async function POST(request: Request) {
       candidateStatus = "PLANNING";
     }
   } else if (data.stage === "coding") {
+    const cursorFields = resolveCallbackCursorFields({
+      cursorTrackingUrl: data.cursorTrackingUrl,
+      cursorAgentId: data.cursorAgentId,
+      cursorRunId: data.cursorRunId,
+    });
+
     await db
       .insert(codingTasks)
       .values({
@@ -178,9 +185,9 @@ export async function POST(request: Request) {
         branchName: data.branchName ?? null,
         ghRunId: data.ghRunId ?? null,
         ghRunUrl: data.ghRunUrl ?? null,
-        cursorAgentId: data.cursorAgentId ?? null,
-        cursorRunId: data.cursorRunId ?? null,
-        cursorTrackingUrl: data.cursorTrackingUrl ?? null,
+        cursorAgentId: cursorFields.cursorAgentId ?? null,
+        cursorRunId: cursorFields.cursorRunId ?? null,
+        cursorTrackingUrl: cursorFields.cursorTrackingUrl ?? null,
         prNumber: data.prNumber ?? null,
         prUrl: data.prUrl ?? null,
         mergeCommitSha: data.mergeCommitSha ?? null,
@@ -193,11 +200,7 @@ export async function POST(request: Request) {
           ...(data.branchName !== undefined ? { branchName: data.branchName } : {}),
           ...(data.ghRunId !== undefined ? { ghRunId: data.ghRunId } : {}),
           ...(data.ghRunUrl !== undefined ? { ghRunUrl: data.ghRunUrl } : {}),
-          ...(data.cursorAgentId !== undefined ? { cursorAgentId: data.cursorAgentId } : {}),
-          ...(data.cursorRunId !== undefined ? { cursorRunId: data.cursorRunId } : {}),
-          ...(data.cursorTrackingUrl !== undefined
-            ? { cursorTrackingUrl: data.cursorTrackingUrl }
-            : {}),
+          ...cursorFields,
           ...(data.prNumber !== undefined ? { prNumber: data.prNumber } : {}),
           ...(data.prUrl !== undefined ? { prUrl: data.prUrl } : {}),
           ...(data.mergeCommitSha !== undefined ? { mergeCommitSha: data.mergeCommitSha } : {}),

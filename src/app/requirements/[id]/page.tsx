@@ -5,6 +5,7 @@ import { SyncRequirementButton } from "@/components/RequirementsTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getRequirementDetail } from "@/db";
 import { requireAdminSession } from "@/lib/auth";
+import { getSafeCursorUrl } from "@/lib/cursor";
 
 export const dynamic = "force-dynamic";
 
@@ -178,7 +179,9 @@ export default async function RequirementDetailPage({
                     </td>
                   </tr>
                 ) : (
-                  detail.codingTasks.map((task) => (
+                  detail.codingTasks.map((task) => {
+                    const cursorUrl = getSafeCursorUrl(task.cursorTrackingUrl, task.cursorAgentId);
+                    return (
                     <tr key={task.id}>
                       <td className="px-4 py-3 font-mono text-slate-800">
                         {task.featureSlug}
@@ -190,14 +193,15 @@ export default async function RequirementDetailPage({
                         {task.branchName ?? "—"}
                       </td>
                       <td className="px-4 py-3 space-x-3">
-                        {task.cursorTrackingUrl && (
+                        {cursorUrl && (
                           <a
-                            href={task.cursorTrackingUrl}
+                            href={cursorUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-medium text-violet-700 hover:underline"
+                            aria-label={`Open Cursor Cloud Agent progress for ${task.featureSlug}`}
+                            className="rounded-sm font-medium text-violet-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
                           >
-                            Cursor Agent
+                            Track Cursor Agent ↗
                           </a>
                         )}
                         {task.prUrl && (
@@ -225,7 +229,8 @@ export default async function RequirementDetailPage({
                         {task.updatedAt.toLocaleString()}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>

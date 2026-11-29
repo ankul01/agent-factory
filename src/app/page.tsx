@@ -157,6 +157,7 @@ export default async function DashboardPage() {
       codingTasks: tasks.map((t) => ({
         id: t.id,
         status: t.status,
+        cursorAgentId: t.cursorAgentId,
         cursorTrackingUrl: t.cursorTrackingUrl,
         prNumber: t.prNumber,
         prUrl: t.prUrl,

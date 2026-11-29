@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { getSafeCursorUrl } from "@/lib/cursor";
 import { StatusBadge } from "./StatusBadge";
 
 export function SyncRequirementButton({ requirementId }: { requirementId: string }) {
@@ -71,6 +72,7 @@ export interface RequirementListItem {
   codingTasks: Array<{
     id: string;
     status: string;
+    cursorAgentId?: string | null;
     cursorTrackingUrl: string | null;
     prNumber: number | null;
     prUrl: string | null;
@@ -217,31 +219,42 @@ export function RequirementsTable({
 
                 <td className="px-4 py-3 align-top">
                   {primaryTask ? (
-                    <div className="space-y-1">
-                      <StatusBadge status={primaryTask.status} />
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {primaryTask.cursorTrackingUrl && (
-                          <a
-                            href={primaryTask.cursorTrackingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium text-violet-700 hover:underline"
-                          >
-                            Cursor Agent
-                          </a>
-                        )}
-                        {primaryTask.prUrl && (
-                          <a
-                            href={primaryTask.prUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium text-sky-700 hover:underline"
-                          >
-                            Code PR #{primaryTask.prNumber}
-                          </a>
-                        )}
-                      </div>
-                    </div>
+                    (() => {
+                      const cursorUrl = getSafeCursorUrl(
+                        primaryTask.cursorTrackingUrl,
+                        primaryTask.cursorAgentId,
+                      );
+                      return (
+                        <div className="space-y-1">
+                          <StatusBadge status={primaryTask.status} />
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {cursorUrl && (
+                              <a
+                                href={cursorUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={`Open Cursor Cloud Agent progress for ${req.title}`}
+                                className="rounded-sm font-medium text-violet-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
+                              >
+                                Track Cursor Agent ↗
+                              </a>
+                            )}
+                            {primaryTask.prUrl && (
+                              <a
+                                href={primaryTask.prUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="font-medium text-sky-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 rounded-sm"
+                              >
+                                Code PR #{primaryTask.prNumber}
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : (
                     <span className="text-xs text-slate-400">—</span>
                   )}

@@ -17,6 +17,7 @@ import {
   handleWorkflowRunWebhook,
   isSkippedWorkflowRunPayload,
   mapDeploymentStatusState,
+  sanitizeHttpUrl,
   verifyGitHubWebhookSignature,
 } from "./webhook";
 
@@ -176,7 +177,7 @@ test("handleDeploymentStatusWebhook ignores preview deployments and tracks produ
   });
   assert.deepEqual(mapDeploymentStatusState("success"), {
     deployStatus: "live",
-    smokeTestStatus: "PASSED",
+    smokeTestStatus: "SKIPPED",
     reqCandidate: "DEPLOYED",
   });
   assert.deepEqual(mapDeploymentStatusState("failure"), {
@@ -270,7 +271,7 @@ test("handleDeploymentStatusWebhook ignores preview deployments and tracks produ
   assert.equal(insertedRows[0].ghRunId, "gh-deploy-9001");
   assert.equal(insertedRows[0].stagingUrl, "https://agent-factory-weld.vercel.app");
   assert.equal(insertedRows[0].deployStatus, "live");
-  assert.equal(insertedRows[0].smokeTestStatus, "PASSED");
+  assert.equal(insertedRows[0].smokeTestStatus, "SKIPPED");
   assert.equal(updatedReqSets.length, 1);
   assert.equal(updatedReqSets[0].status, "DEPLOYED");
 });
@@ -359,4 +360,103 @@ test("handleDeploymentStatusWebhook does not match PLAN_APPROVED or CODING on fa
   assert.equal(res, "ignored: no matching requirement for deployment 9002");
   assert.equal(insertCalled, false);
   assert.equal(updateCalled, false);
+});
+
+test("sanitizeHttpUrl, ambiguous fallback rejection, and stale deployment_status guard", async () => {
+  assert.equal(sanitizeHttpUrl("https://app.vercel.app"), "https://app.vercel.app");
+  assert.equal(sanitizeHttpUrl("http://localhost:3000"), "http://localhost:3000");
+  assert.equal(sanitizeHttpUrl("javascript:alert(1)"), null);
+  assert.equal(sanitizeHttpUrl("data:text/html,hi"), null);
+  assert.equal(sanitizeHttpUrl("not-a-url"), null);
+
+  // Ambiguous fallback (2 IN_REVIEW/DEPLOYING requirements, no SHA match) must be ignored
+  let selectCall = 0;
+  let insertCalled = false;
+  const ambiguousDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      const chain = {
+        from: () => chain,
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "ankul01", repoName: "agent-factory" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([
+              { id: "req-1", projectId: 1, slug: "one", status: "IN_REVIEW" },
+              { id: "req-2", projectId: 1, slug: "two", status: "DEPLOYING" },
+            ]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      insertCalled = true;
+      return { values: () => ({ onConflictDoUpdate: () => Promise.resolve() }) };
+    },
+  } as unknown as Parameters<typeof handleDeploymentStatusWebhook>[0];
+
+  const ambiguousRes = await handleDeploymentStatusWebhook(ambiguousDb, {
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    deployment: { id: 9003, sha: "no-match", environment: "Production" },
+    deployment_status: { state: "success", environment_url: "https://app.vercel.app" },
+  });
+  assert.equal(ambiguousRes, "ignored: no matching requirement for deployment 9003");
+  assert.equal(insertCalled, false);
+
+  // Stale in_progress/failure after existing live deployment must be ignored
+  let staleSelect = 0;
+  let staleInsert = false;
+  const staleDb = {
+    select() {
+      staleSelect += 1;
+      const callIdx = staleSelect;
+      const chain = {
+        from: () => chain,
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "ankul01", repoName: "agent-factory" }]);
+          }
+          if (callIdx === 3) {
+            return Promise.resolve([{ id: "task-1", mergeCommitSha: "sha-live" }]);
+          }
+          if (callIdx === 4) {
+            return Promise.resolve([{ id: "dep-1", deployStatus: "live" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([{ id: "req-1", projectId: 1, slug: "one", status: "DEPLOYED" }]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      staleInsert = true;
+      return { values: () => ({ onConflictDoUpdate: () => Promise.resolve() }) };
+    },
+  } as unknown as Parameters<typeof handleDeploymentStatusWebhook>[0];
+
+  const staleRes = await handleDeploymentStatusWebhook(staleDb, {
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    deployment: { id: 9004, sha: "sha-live", environment: "Production" },
+    deployment_status: { state: "in_progress" },
+  });
+  assert.equal(staleRes, "ignored: stale deployment_status in_progress for deployment 9004");
+  assert.equal(staleInsert, false);
 });

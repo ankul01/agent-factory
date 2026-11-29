@@ -861,8 +861,24 @@ export async function handleReleaseWebhook(db: AppDb, payload: unknown): Promise
 
 export interface MappedDeploymentStatus {
   deployStatus: "deploying" | "live" | "failed";
-  smokeTestStatus: "PENDING" | "PASSED" | "FAILED";
+  smokeTestStatus: "PENDING" | "SKIPPED" | "FAILED";
   reqCandidate: RequirementStatus;
+}
+
+export function sanitizeHttpUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function mapDeploymentStatusState(state: string): MappedDeploymentStatus | null {
@@ -877,7 +893,7 @@ export function mapDeploymentStatusState(state: string): MappedDeploymentStatus 
   if (normalized === "success") {
     return {
       deployStatus: "live",
-      smokeTestStatus: "PASSED",
+      smokeTestStatus: "SKIPPED",
       reqCandidate: "DEPLOYED",
     };
   }
@@ -932,12 +948,10 @@ export async function handleDeploymentStatusWebhook(
   }
 
   if (!targetReq) {
-    const fallback = reqs.find((r) =>
-      ["DEPLOYING", "IN_REVIEW"].includes(r.status),
-    );
-    if (fallback) {
-      targetReq = fallback;
-      targetTask = await getPrimaryCodingTask(db, fallback.id);
+    const eligible = reqs.filter((r) => ["DEPLOYING", "IN_REVIEW"].includes(r.status));
+    if (eligible.length === 1) {
+      targetReq = eligible[0];
+      targetTask = await getPrimaryCodingTask(db, targetReq.id);
     }
   }
 
@@ -946,8 +960,25 @@ export async function handleDeploymentStatusWebhook(
   }
 
   const ghRunId = `gh-deploy-${deployment.id}`;
-  const liveUrl = depStatus.environment_url || depStatus.target_url || null;
-  const runUrl = depStatus.log_url || depStatus.target_url || null;
+  const [existingDep] = await db
+    .select()
+    .from(deployments)
+    .where(and(eq(deployments.requirementId, targetReq.id), eq(deployments.ghRunId, ghRunId)))
+    .limit(1);
+
+  if (existingDep) {
+    const isStale =
+      (existingDep.deployStatus === "live" && mapped.deployStatus !== "live") ||
+      (existingDep.deployStatus === "failed" && mapped.deployStatus === "deploying");
+    if (isStale) {
+      return `ignored: stale deployment_status ${depStatus.state} for deployment ${deployment.id}`;
+    }
+  }
+
+  const liveUrl =
+    sanitizeHttpUrl(depStatus.environment_url) ?? sanitizeHttpUrl(depStatus.target_url);
+  const runUrl =
+    sanitizeHttpUrl(depStatus.log_url) ?? sanitizeHttpUrl(depStatus.target_url);
   const deployedAt = mapped.deployStatus === "live" ? new Date() : null;
 
   await db

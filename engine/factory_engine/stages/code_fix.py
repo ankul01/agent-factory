@@ -57,8 +57,7 @@ def count_autofix_attempts(comments: list[dict[str, Any]]) -> int:
 def extract_fix_feedback(raw_feedback: str) -> str:
     """Normalize `/fix` comment text or automated review/test summary."""
     text = raw_feedback.strip()
-    if text.startswith("/fix"):
-        text = text[len("/fix"):].strip()
+    text = re.sub(r"^/fix(?=\s|$)", "", text, count=1, flags=re.IGNORECASE).strip()
     return text or "Address the blocking review findings and failing checks on this PR."
 
 

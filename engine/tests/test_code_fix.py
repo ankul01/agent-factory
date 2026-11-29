@@ -17,6 +17,7 @@ from factory_engine.llm.models import ProfileRoutes
 from factory_engine.stages.code_fix import (
     CodeFixError,
     count_autofix_attempts,
+    extract_fix_feedback,
     run_code_fix,
 )
 from factory_engine.stages.pr_review import MAX_DIFF_CHARS, run_pr_review
@@ -53,6 +54,14 @@ def test_count_autofix_attempts() -> None:
     ]
     assert count_autofix_attempts(comments) == 2
     assert count_autofix_attempts([]) == 0
+
+
+def test_extract_fix_feedback_case_insensitive() -> None:
+    assert extract_fix_feedback("  /fix update tests") == "update tests"
+    assert extract_fix_feedback("/Fix\r\nFix the orphaned label") == "Fix the orphaned label"
+    assert extract_fix_feedback("/FIX   handle null check") == "handle null check"
+    assert extract_fix_feedback("  /Fix  ").startswith("Address the blocking review findings")
+    assert extract_fix_feedback("/fixed-path should stay") == "/fixed-path should stay"
 
 
 @respx.mock

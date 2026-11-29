@@ -28,6 +28,10 @@ const planPathSchema = z
   .string()
   .min(1)
   .refine(
+    (planPath) => !/[\u0000-\u001f\u007f]/.test(planPath),
+    { message: "planPath contains invalid characters" },
+  )
+  .refine(
     (planPath) => {
       const normalized = planPath.replace(/\\/g, "/");
       if (normalized.startsWith("/")) {

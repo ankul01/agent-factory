@@ -100,11 +100,17 @@ export function verifyAdminCredentials(username: string, password: string): bool
 
 /**
  * Reads and validates the af_session cookie from Next.js request cookies.
+ * Any valid signed session is accepted (dashboard login is the only issuance path).
  */
-export async function requireAdminSession(): Promise<SessionPayload | null> {
+export async function requireAuthSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   return verifySessionToken(token, process.env.SESSION_SECRET);
+}
+
+/** @deprecated Prefer requireAuthSession — does not check an admin role, only session validity. */
+export async function requireAdminSession(): Promise<SessionPayload | null> {
+  return requireAuthSession();
 }
 
 export function getSessionCookieOptions() {

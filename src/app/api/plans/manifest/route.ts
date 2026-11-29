@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminSession } from "@/lib/auth";
+import { requireAuthSession } from "@/lib/auth";
 import { fetchGithub } from "../_github";
 import {
   companionPlanJsonPath,
@@ -8,7 +8,7 @@ import {
 } from "../_schemas";
 
 export async function GET(request: Request) {
-  const session = await requireAdminSession();
+  const session = await requireAuthSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

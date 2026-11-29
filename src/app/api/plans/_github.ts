@@ -66,3 +66,44 @@ export async function fetchGithub(
     clearTimeout(timeoutId);
   }
 }
+
+interface GithubUserResponse {
+  login?: string;
+}
+
+export interface GithubPatLoginResult {
+  login: string | null;
+  timedOut: boolean;
+}
+
+/**
+ * Resolves the GitHub login for the configured PAT (used as issue-comment author).
+ */
+export async function fetchGithubPatLogin(): Promise<GithubPatLoginResult> {
+  const { response, timedOut } = await fetchGithub("/user", { method: "GET" });
+  if (timedOut) {
+    return { login: null, timedOut: true };
+  }
+  if (!response.ok) {
+    return { login: null, timedOut: false };
+  }
+  try {
+    const data = (await response.json()) as GithubUserResponse;
+    const login = typeof data.login === "string" && data.login.trim() !== ""
+      ? data.login
+      : null;
+    return { login, timedOut: false };
+  } catch {
+    return { login: null, timedOut: false };
+  }
+}
+
+/**
+ * Target workflow issue_comment handlers require github.actor == github.repository_owner.
+ */
+export function patLoginTriggersPlanCommentWorkflows(
+  patLogin: string,
+  repositoryOwner: string,
+): boolean {
+  return patLogin.toLowerCase() === repositoryOwner.toLowerCase();
+}

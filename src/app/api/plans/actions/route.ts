@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireAdminSession } from "@/lib/auth";
-import { fetchGithub } from "../_github";
+import { requireAuthSession } from "@/lib/auth";
+import {
+  fetchGithub,
+  fetchGithubPatLogin,
+  patLoginTriggersPlanCommentWorkflows,
+} from "../_github";
 import { planActionSchema } from "../_schemas";
 
 interface IssueCommentResponse {
@@ -13,7 +17,7 @@ interface MergePullResponse {
 }
 
 export async function POST(request: Request) {
-  const session = await requireAdminSession();
+  const session = await requireAuthSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -46,6 +50,26 @@ export async function POST(request: Request) {
 
   try {
     if (action === "revise" || action === "fix") {
+      const patLoginResult = await fetchGithubPatLogin();
+      if (patLoginResult.timedOut) {
+        return NextResponse.json(
+          { error: "GitHub request timed out" },
+          { status: 504 },
+        );
+      }
+      if (
+        !patLoginResult.login ||
+        !patLoginTriggersPlanCommentWorkflows(patLoginResult.login, owner)
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "This repository is not supported for revise/fix actions. The server GitHub token must belong to the repository owner so target workflows accept the issue comment.",
+          },
+          { status: 422 },
+        );
+      }
+
       const { response, timedOut } = await fetchGithub(
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${prNumber}/comments`,
         {

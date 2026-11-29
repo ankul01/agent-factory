@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: write
 
     steps:
       - name: Checkout target repository
@@ -84,6 +85,7 @@ jobs:
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           HEAD_REF: ${{ inputs.head_ref }}

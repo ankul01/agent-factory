@@ -14,6 +14,7 @@ from factory_engine.cursor.client import (
     CursorClient,
     CursorClientError,
 )
+from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.planning.dag import PlanManifest, PlanTask
 from factory_engine.prompts.loader import load_prompts, load_skill
@@ -186,6 +187,7 @@ def run_trigger_coder(
     run_url: str = "",
     gh_run_id: str | None = None,
     timeout_sec: float = 60.0,
+    github_client: GitHubClient | None = None,
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
     max_parallel: int = 3,
@@ -305,6 +307,17 @@ def run_trigger_coder(
                 }
             )
 
+        _comment_tracking_urls_on_plan_pr(
+            pr_number=pr_number,
+            entries=[
+                (item.get("task_id"), item["cursor_tracking_url"])
+                for item in dispatched
+                if item.get("cursor_tracking_url")
+            ],
+            repo=repo,
+            github_client=github_client,
+        )
+
         first = dispatched[0] if dispatched else {}
         return TriggerCoderResult(
             plan_id=plan_id,
@@ -369,6 +382,14 @@ def run_trigger_coder(
         )
         raise CoderTriggerError(err_msg) from exc
 
+    if launch.tracking_url:
+        _comment_tracking_urls_on_plan_pr(
+            pr_number=pr_number,
+            entries=[(None, launch.tracking_url)],
+            repo=repo,
+            github_client=github_client,
+        )
+
     _send_coding_callback(
         repo=repo,
         slug=slug,
@@ -394,6 +415,33 @@ def run_trigger_coder(
         cursor_run_id=launch.run_id,
         cursor_tracking_url=launch.tracking_url,
     )
+
+
+def _comment_tracking_urls_on_plan_pr(
+    pr_number: int | None,
+    entries: list[tuple[str | None, str]],
+    repo: str,
+    github_client: GitHubClient | None,
+) -> None:
+    if pr_number is None or not entries:
+        return
+    gh = github_client or GitHubClient(repo=repo)
+    if github_client is None and not gh.token:
+        return
+
+    if len(entries) == 1 and entries[0][0] is None:
+        body = f"Cursor Cloud Agent started: {entries[0][1]}"
+    else:
+        lines = [
+            f"- `{task_id}`: {url}" if task_id else f"- {url}"
+            for task_id, url in entries
+        ]
+        body = "Cursor Cloud Agents started:\n" + "\n".join(lines)
+
+    try:
+        gh.comment_on_pr(pr_number, body)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[trigger-coder] Warning: PR comment failed: {exc}")
 
 
 def _send_coding_callback(

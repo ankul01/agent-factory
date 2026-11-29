@@ -6,7 +6,7 @@ on:
 
 jobs:
   pr-review:
-    if: "!startsWith(github.head_ref, 'plan/')"
+    if: "!startsWith(github.head_ref, 'plan/') && !github.event.pull_request.draft"
     permissions:
       contents: read
       pull-requests: write

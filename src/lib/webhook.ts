@@ -308,7 +308,23 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
   return `ignored: no matching requirement for PR #${pr.number}`;
 }
 
+export function isSkippedWorkflowRunPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") {
+    return false;
+  }
+  const run = (payload as { workflow_run?: unknown }).workflow_run;
+  if (!run || typeof run !== "object") {
+    return false;
+  }
+  const conclusion = (run as { conclusion?: unknown }).conclusion;
+  return conclusion === "skipped" || conclusion === "neutral";
+}
+
 export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Promise<string> {
+  if (isSkippedWorkflowRunPayload(payload)) {
+    return "ignored: skipped_workflow_run";
+  }
+
   const parsed = workflowRunWebhookSchema.safeParse(payload);
   if (!parsed.success) {
     return "ignored: invalid workflow_run payload";

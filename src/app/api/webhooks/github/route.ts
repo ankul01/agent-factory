@@ -5,6 +5,7 @@ import {
   handlePullRequestWebhook,
   handleReleaseWebhook,
   handleWorkflowRunWebhook,
+  isSkippedWorkflowRunPayload,
   verifyGitHubWebhookSignature,
 } from "@/lib/webhook";
 
@@ -32,6 +33,10 @@ export async function POST(request: Request) {
   }
 
   const event = request.headers.get("x-github-event") ?? "";
+  if (event === "workflow_run" && isSkippedWorkflowRunPayload(payload)) {
+    return NextResponse.json({ ignored: true, reason: "skipped_workflow_run" });
+  }
+
   const db = getDb();
 
   let result = `ignored: unsupported event ${event}`;

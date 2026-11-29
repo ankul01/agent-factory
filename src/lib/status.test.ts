@@ -12,7 +12,11 @@ import {
   SLUG_REGEX,
   slugifyTitle,
 } from "./status";
-import { verifyGitHubWebhookSignature } from "./webhook";
+import {
+  handleWorkflowRunWebhook,
+  isSkippedWorkflowRunPayload,
+  verifyGitHubWebhookSignature,
+} from "./webhook";
 
 test("SLUG_REGEX enforces <=40 char kebab-case and slugifyTitle truncates cleanly", () => {
   assert.equal(SLUG_REGEX.test("api-version-endpoint"), true);
@@ -112,4 +116,36 @@ test("verifyGitHubWebhookSignature validates HMAC-SHA256 and rejects malformed h
   assert.equal(verifyGitHubWebhookSignature(body, "invalid-prefix", secret), false);
   assert.equal(verifyGitHubWebhookSignature(body, sig, ""), false);
   assert.equal(verifyGitHubWebhookSignature(body, undefined, secret), false);
+});
+
+test("isSkippedWorkflowRunPayload and handleWorkflowRunWebhook short-circuit skipped runs", async () => {
+  const skippedPayload = {
+    action: "completed",
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    workflow_run: { id: 123, conclusion: "skipped" },
+  };
+  const neutralPayload = {
+    action: "completed",
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    workflow_run: { id: 124, conclusion: "neutral" },
+  };
+  const successPayload = {
+    action: "completed",
+    repository: { name: "agent-factory", owner: { login: "ankul01" } },
+    workflow_run: { id: 125, conclusion: "success" },
+  };
+
+  assert.equal(isSkippedWorkflowRunPayload(skippedPayload), true);
+  assert.equal(isSkippedWorkflowRunPayload(neutralPayload), true);
+  assert.equal(isSkippedWorkflowRunPayload(successPayload), false);
+
+  const unusedDb = {} as Parameters<typeof handleWorkflowRunWebhook>[0];
+  assert.equal(
+    await handleWorkflowRunWebhook(unusedDb, skippedPayload),
+    "ignored: skipped_workflow_run",
+  );
+  assert.equal(
+    await handleWorkflowRunWebhook(unusedDb, neutralPayload),
+    "ignored: skipped_workflow_run",
+  );
 });

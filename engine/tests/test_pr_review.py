@@ -20,6 +20,7 @@ from factory_engine.stages.pr_review import (
     find_protected_path_violations,
     format_review_comment,
     run_pr_review,
+    strip_lockfile_diffs,
     truncate_diff,
 )
 
@@ -57,6 +58,42 @@ def test_truncate_diff() -> None:
     truncated = truncate_diff(long_diff)
     assert len(truncated) < len(long_diff)
     assert truncated.endswith("... [DIFF TRUNCATED]")
+
+
+def test_strip_lockfile_diffs_and_build_prompts(tmp_path: Path) -> None:
+    from factory_engine.config import FactoryConfig
+    from factory_engine.stages.pr_review import build_review_prompts
+
+    diff = (
+        "diff --git a/src/app.py b/src/app.py\n"
+        "+print('hello')\n"
+        "diff --git a/package-lock.json b/package-lock.json\n"
+        "+{\"lockfileVersion\": 3}\n"
+        "diff --git a/engine/uv.lock b/engine/uv.lock\n"
+        "+version = 1\n"
+        "diff --git a/web/pnpm-lock.yaml b/web/pnpm-lock.yaml\n"
+        "+lockfileVersion: '9.0'\n"
+        "diff --git a/yarn.lock b/yarn.lock\n"
+        "+# yarn lockfile v1\n"
+        "diff --git a/README.md b/README.md\n"
+        "+Updated docs\n"
+    )
+    cleaned = strip_lockfile_diffs(diff)
+    assert "src/app.py" in cleaned
+    assert "README.md" in cleaned
+    for lockfile in ("package-lock.json", "uv.lock", "pnpm-lock.yaml", "yarn.lock"):
+        assert lockfile not in cleaned
+
+    _, user_prompt = build_review_prompts(
+        diff_text=diff,
+        plan_context="No plan",
+        config=FactoryConfig(),
+        factory_dir=tmp_path,
+    )
+    assert "src/app.py" in user_prompt
+    assert "README.md" in user_prompt
+    for lockfile in ("package-lock.json", "uv.lock", "pnpm-lock.yaml", "yarn.lock"):
+        assert lockfile not in user_prompt
 
 
 def test_extract_plan_reference(tmp_path: Path) -> None:

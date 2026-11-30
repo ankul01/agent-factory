@@ -2,6 +2,7 @@
 plan_id: 20261129-182649-pluggable-coder-router
 status: draft
 created_at: 2026-11-29T18:26:49Z
+revised_at: "2026-11-30T03:41:45Z"
 model: openai/gpt-oss-120b
 route_name: groq-oss
 workflow_run_url: https://github.com/ankul01/agent-factory/actions/runs/46295252629
@@ -68,15 +69,17 @@ requirement: "Implement a pluggable CoderRouter with headless fallback in `engin
    - Parses the JSON output into a `CoderResult`.
    - Creates a new git branch (`feature/<uuid>`), commits the generated files, pushes, and opens a PR via the GitHub API containing the original task metadata.
    - Returns a `CoderResult` identical in shape to the Cursor provider.
+   - **Validates `GITHUB_TOKEN` presence and `gemini` CLI availability at dispatch time (not import time)** so the module imports cleanly in offline unit tests.
 
 4. **Router Logic** – `engine/factory_engine/coders/router.py` exports `CoderRouter` with:
    - Constructor accepting `providers: List[CoderProvider]` (default order `["cursor", "gemini_cli"]`).
    - `def dispatch(self, task_context: dict) -> CoderResult` that iterates providers, invoking `dispatch`.  
    - Fallback occurs when the caught exception or returned `CoderResult` indicates HTTP 400, 429, any 5xx, or a `TimeoutError`.  
+   - **Catches `httpx.HTTPStatusError`, `httpx.TimeoutException`, `TimeoutError`, and any existing Cursor exception** (since `engine/` uses `httpx`, not `requests`).  
    - Logs (via standard logger) which provider succeeded or why each provider failed.  
    - Raises `RuntimeError` with a clear message if all providers fail.
 
-5. **Stage Wiring** – `engine/factory_engine/stages/trigger_coder.py` now imports `CoderRouter`, constructs it (using default order), and calls `router.dispatch(task_context)`. No change to the function signature or external inputs.
+5. **Stage Wiring** – `engine/factory_engine/stages/trigger_coder.py` now imports `CoderRouter`, constructs it (using default order), and calls `router.dispatch(task_context)`. **No `os.environ` reads**—any optional config (provider order, rollback flag) is passed in explicitly from the CLI/config layer. No change to the function signature or external inputs.
 
 6. **Unit Test Coverage** – `engine/tests/test_coder_router.py` includes three test functions:
    - `test_cursor_success` – mocks Cursor HTTP 200 response, asserts router returns the Cursor result, and that Gemini CLI is never called.
@@ -93,9 +96,9 @@ requirement: "Implement a pluggable CoderRouter with headless fallback in `engin
 |------|---------|--------|-------------------|
 | 1 | `engine/factory_engine/coders/base.py` | Create new module; import `Protocol` from `typing`. Define `CoderProvider` protocol and a `CoderResult` dataclass (if not already existing). | No side‑effects; only type definitions. |
 | 2 | `engine/factory_engine/coders/cursor.py` | - Import existing Cursor dispatch logic.<br>- Implement `class CursorCloudCoder(CoderProvider): ...` delegating to that logic.<br>- Ensure any exception is re‑raised unchanged (so router can inspect status). | Preserve original behavior; do not alter request timing or auth. |
-| 3 | `engine/factory_engine/coders/gemini_cli.py` | - Implement `class GeminiCliCoder(CoderProvider): ...`.<br>- Use `subprocess.run([...], capture_output=True, text=True, check=True, timeout=120)`.<br>- Parse JSON output.<br>- Use helper `git` wrapper (or subprocess) to: create branch, add files, commit, push.<br>- Use existing `github_client` (if present) to open PR with title/description containing task metadata. | All filesystem writes must be confined to a temporary directory; raise `RuntimeError` on any non‑zero exit code. |
-| 4 | `engine/factory_engine/coders/router.py` | - Define `DEFAULT_ORDER = ["cursor", "gemini_cli"]`.<br>- Map provider names to classes (`provider_registry`).<br>- Implement `CoderRouter` constructor that builds provider instances in order.<br>- Implement `dispatch` with try/except catching `requests.HTTPError`, `TimeoutError`, or custom `CursorError`.<br>- Helper `_is_fallback_error(exc)` returning `True` for 400, 429, 5xx, timeout. | Logging must use the repository’s standard logger (`import logging`). |
-| 5 | `engine/factory_engine/stages/trigger_coder.py` | - Replace direct import of old dispatch function with `from ..coders.router import CoderRouter`.<br>- Instantiate `router = CoderRouter()` at module load or inside the stage function.<br>- Call `result = router.dispatch(task_context)` and continue processing as before. | Do **not** modify any environment variable handling or workflow inputs. |
+| 3 | `engine/factory_engine/coders/gemini_cli.py` | - Implement `class GeminiCliCoder(CoderProvider): ...`.<br>- Use `subprocess.run([...], capture_output=True, text=True, check=True, timeout=120)`.<br>- Parse JSON output.<br>- Use helper `git` wrapper (or subprocess) to: create branch, add files, commit, push.<br>- Use existing `github_client` (if present) to open PR with title/description containing task metadata.<br>- **Move `GITHUB_TOKEN` validation and `shutil.which("gemini")` check into `dispatch()` method** so import succeeds without env/CLI. | All filesystem writes must be confined to a temporary directory; raise `RuntimeError` on any non‑zero exit code. |
+| 4 | `engine/factory_engine/coders/router.py` | - Define `DEFAULT_ORDER = ["cursor", "gemini_cli"]`.<br>- Map provider names to classes (`provider_registry`).<br>- Implement `CoderRouter` constructor that builds provider instances in order.<br>- Implement `dispatch` with try/except catching `httpx.HTTPStatusError`, `httpx.TimeoutException`, `TimeoutError`, or custom `CursorError`.<br>- Helper `_is_fallback_error(exc)` returning `True` for 400, 429, 5xx, timeout. | Logging must use the repository's standard logger (`import logging`). |
+| 5 | `engine/factory_engine/stages/trigger_coder.py` | - Replace direct import of old dispatch function with `from ..coders.router import CoderRouter`.<br>- Instantiate `router = CoderRouter()` at module load or inside the stage function (no `os.environ` reads).<br>- Call `result = router.dispatch(task_context)` and continue processing as before. | Do **not** read environment variables; config passed explicitly from caller. |
 | 6 | `engine/tests/test_coder_router.py` | - Add three test functions using `pytest` fixtures.<br>- Use `respx` to mock HTTP calls made by Cursor provider (status 200, 400, 500).<br>- Use `unittest.mock.patch` to mock `subprocess.run` for Gemini CLI, and git/PR helpers.<br>- Assert correct provider selection via logger capture (`caplog`). | All mocks must be scoped to the test; no real network or git operations. |
 | 7 | Update `engine/tests/__init__.py` (if needed) to expose any new fixtures or utilities. | No functional change. |
 | 8 | Run lint and tests locally: `uv run ruff check .` and `uv run pytest -q`. Fix any failures. | Ensure no new `any` types; strict typing enforced by ruff. |
@@ -114,13 +117,10 @@ requirement: "Implement a pluggable CoderRouter with headless fallback in `engin
 # 1. Lint
 uv run ruff check .
 
-# 2. Type‑check (if mypy is present in the repo)
-uv run mypy engine/factory_engine/coders/
-
-# 3. Unit tests
+# 2. Unit tests
 uv run pytest -q engine/tests/test_coder_router.py
 
-# 4. Full test suite (ensure nothing else broke)
+# 3. Full test suite (ensure nothing else broke)
 uv run pytest -q
 ```
 
@@ -130,17 +130,17 @@ All commands must exit with status 0 and no warnings.
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| **Authentication/Authorization** – Gemini CLI may need GitHub token for PR creation. | PR creation fails, causing router to treat Gemini as failed. | Use the same token mechanism already used elsewhere (e.g., `GITHUB_TOKEN` env var). Validate its presence at import time; raise a clear error if missing. |
+| **Authentication/Authorization** – Gemini CLI may need GitHub token for PR creation. | PR creation fails, causing router to treat Gemini as failed. | Use the same token mechanism already used elsewhere (e.g., `GITHUB_TOKEN` env var). **Validate its presence at dispatch time (not import time)**; raise a clear error if missing. |
 | **Git state contamination** – Running git commands in the repository could affect the working tree. | Unintended commits/pushes in CI. | Perform all git work in a fresh temporary clone (`git clone --depth 1 <repo> <tmpdir>`), or use `git worktree add`. Clean up after operation. |
 | **Timeouts / Subprocess hangs** – Gemini CLI may block. | Router stalls, causing CI timeout. | Enforce a subprocess timeout (e.g., 120 s). Treat timeout as fallback‑eligible error. |
 | **Schema/metadata mismatches** – PR metadata may not match expected format, breaking downstream consumers. | Downstream stages error. | Re‑use existing helper that builds PR description from `task_context`; unit test ensures format. |
-| **Dependency on external CLI** – Gemini CLI not installed in some environments. | Router fails early. | Detect `shutil.which("gemini")` at import; if missing, register Gemini provider but mark it as unavailable, causing immediate fallback to next provider (or final failure). |
+| **Dependency on external CLI** – Gemini CLI not installed in some environments. | Router fails early. | Detect `shutil.which("gemini")` **at dispatch time**; if missing, register Gemini provider but mark it as unavailable, causing immediate fallback to next provider (or final failure). |
 | **Concurrent PR creation** – Multiple CI runs could create duplicate branches. | Git conflicts or PR collisions. | Include a UUID in branch name (`feature/ai-<uuid4>`). |
 | **Logging leakage** – Sensitive prompt content could be logged. | Security breach. | Log only provider name and status codes; never log full prompt or response payloads. |
 
 ### Rollback Strategy  
 
-1. **Feature flag via environment variable** – The router is instantiated in `trigger_coder.py` with an optional `use_router` flag (default `True`). If a deployment issue is observed, set `USE_ROUTER=0` in the CI environment to bypass the router and revert to the legacy direct call (the old import can be kept behind a conditional).  
+1. **Feature flag via explicit config** – The router is instantiated in `trigger_coder.py` with an optional `use_router` parameter (default `True`). If a deployment issue is observed, the CLI/config layer can pass `use_router=False` to bypass the router and revert to the legacy direct call (the old import can be kept behind a conditional). **No `os.environ` reads in `trigger_coder.py`.**  
 2. **Git revert** – The PR introducing these files can be reverted cleanly because it only adds new modules and a small change in `trigger_coder.py`. No database migrations or workflow changes are involved, guaranteeing zero‑downtime rollback.  
 3. **CI gating** – The CI pipeline will fail on lint or test errors before merge, preventing a broken router from reaching production.  
 

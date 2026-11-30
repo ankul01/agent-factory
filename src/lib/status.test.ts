@@ -460,3 +460,134 @@ test("sanitizeHttpUrl, ambiguous fallback rejection, and stale deployment_status
   assert.equal(staleRes, "ignored: stale deployment_status in_progress for deployment 9004");
   assert.equal(staleInsert, false);
 });
+
+test("parseDeployModeFromAgentFactoryYaml and mergeRequirementStatusForDeployMode", async () => {
+  const {
+    buildLocalTestCommand,
+    mergeRequirementStatusForDeployMode,
+    parseDeployModeFromAgentFactoryYaml,
+    setDeployModeResolverForTests,
+  } = await import("./factory-config");
+
+  assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: local\n"), "local");
+  assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: local # offline only\n"), "local");
+  assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: cloud\n"), "cloud");
+  assert.equal(parseDeployModeFromAgentFactoryYaml("archetype: general\n"), "cloud");
+  assert.equal(
+    buildLocalTestCommand("feat/x", false, "develop"),
+    "git fetch && git checkout feat/x",
+  );
+  assert.equal(buildLocalTestCommand(null, true, "develop"), "git pull origin develop");
+  assert.equal(mergeRequirementStatusForDeployMode("local"), "READY_FOR_LOCAL");
+  assert.equal(mergeRequirementStatusForDeployMode("cloud"), "DEPLOYING");
+
+  setDeployModeResolverForTests(async () => "local");
+  try {
+    assert.equal(nextRequirementStatus("IN_REVIEW", "READY_FOR_LOCAL"), "READY_FOR_LOCAL");
+  } finally {
+    setDeployModeResolverForTests(null);
+  }
+
+});
+
+test("handlePullRequestWebhook sets READY_FOR_LOCAL when deploy_mode is local", async () => {
+  const { handlePullRequestWebhook } = await import("./webhook");
+  const { setDeployModeResolverForTests } = await import("./factory-config");
+
+  setDeployModeResolverForTests(async () => "local");
+
+  const updatedReqSets: Array<Record<string, unknown>> = [];
+  let selectCall = 0;
+
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      const chain = {
+        from() {
+          return chain;
+        },
+        where() {
+          return chain;
+        },
+        orderBy() {
+          return chain;
+        },
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([
+              {
+                id: 1,
+                repoOwner: "ankul01",
+                repoName: "local-app",
+                defaultBranch: "main",
+              },
+            ]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([
+              {
+                id: "req-local",
+                projectId: 1,
+                slug: "offline-cli",
+                status: "IN_REVIEW",
+              },
+            ]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      return {
+        values() {
+          return {
+            onConflictDoUpdate() {
+              return Promise.resolve([{ id: "plan-1" }]);
+            },
+            returning() {
+              return Promise.resolve([]);
+            },
+          };
+        },
+      };
+    },
+    update() {
+      return {
+        set(vals: Record<string, unknown>) {
+          updatedReqSets.push(vals);
+          return { where: () => Promise.resolve() };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  const payload = {
+    action: "closed",
+    repository: { name: "local-app", owner: { login: "ankul01" } },
+    pull_request: {
+      number: 12,
+      html_url: "https://github.com/ankul01/local-app/pull/12",
+      body: "Implements docs/plans/20261129-offline-cli.md",
+      state: "closed",
+      merged: true,
+      merged_at: "2026-11-30T00:00:00Z",
+      merge_commit_sha: "abc999",
+      head: { ref: "feat/20261129-120000-offline-cli", sha: "abc999" },
+    },
+  };
+
+  try {
+    const result = await handlePullRequestWebhook(mockDb, payload);
+    assert.match(result, /processed coding PR/);
+    assert.equal(updatedReqSets.length, 1);
+    assert.equal(updatedReqSets[0].status, "READY_FOR_LOCAL");
+  } finally {
+    setDeployModeResolverForTests(null);
+  }
+});

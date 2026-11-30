@@ -19,6 +19,7 @@ import {
   searchPullRequestsBySlug,
   type GitHubPullRequest,
 } from "@/lib/github";
+import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "@/lib/factory-config";
 import {
   extractCursorTrackingUrl,
   isDeployWorkflow,
@@ -70,6 +71,7 @@ export async function POST(
 
   const owner = project.repoOwner;
   const repo = project.repoName;
+  const deployMode = await resolveDeployMode(owner, repo, project.defaultBranch);
   let currentStatus: RequirementStatus = isRequirementStatus(req.status)
     ? req.status
     : "RECEIVED";
@@ -239,7 +241,7 @@ export async function POST(
     primaryTask = upsertedTask;
 
     if (isMerged) {
-      advance("DEPLOYING", null);
+      advance(mergeRequirementStatusForDeployMode(deployMode), null);
     } else if (pr.state === "open") {
       advance("IN_REVIEW", null);
     } else {
@@ -419,6 +421,9 @@ export async function POST(
 
   // Fallback for MERGED coding task with no matched deploy run yet
   if (!matchedDeployRun && primaryTask?.status === "MERGED") {
+    if (deployMode === "local") {
+      advance("READY_FOR_LOCAL", null);
+    } else {
     const mergedAtMs = primaryTask.updatedAt.getTime();
     const fallbackDeployRun = workflowRuns.find(
       (run) =>
@@ -467,6 +472,7 @@ export async function POST(
       } else if (smokeTestStatus === "PASSED") {
         advance("DEPLOYED", null);
       }
+    }
     }
   }
 

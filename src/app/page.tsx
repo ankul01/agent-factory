@@ -18,6 +18,7 @@ import {
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { resolveDeployMode } from "@/lib/factory-config";
 
 export const dynamic = "force-dynamic";
 
@@ -112,11 +113,17 @@ export default async function DashboardPage() {
     }
   }
 
-  const initialProjects: ProjectOption[] = projectRows.map((p) => ({
+  const projectDeployModes = await Promise.all(
+    projectRows.map((p) => resolveDeployMode(p.repoOwner, p.repoName, p.defaultBranch)),
+  );
+
+  const initialProjects: ProjectOption[] = projectRows.map((p, idx) => ({
     id: p.id,
     name: p.name,
     repoOwner: p.repoOwner,
     repoName: p.repoName,
+    defaultBranch: p.defaultBranch,
+    deployMode: projectDeployModes[idx],
   }));
 
   const initialRequirements: RequirementListItem[] = reqRows.map((req) => {
@@ -141,6 +148,8 @@ export default async function DashboardPage() {
             name: proj.name,
             repoOwner: proj.repoOwner,
             repoName: proj.repoName,
+            defaultBranch: proj.defaultBranch,
+            deployMode: projectDeployModes[projectRows.findIndex((row) => row.id === proj.id)] ?? "cloud",
           }
         : null,
       latestPlanRun: plan
@@ -157,6 +166,7 @@ export default async function DashboardPage() {
       codingTasks: tasks.map((t) => ({
         id: t.id,
         status: t.status,
+        branchName: t.branchName,
         cursorAgentId: t.cursorAgentId,
         cursorTrackingUrl: t.cursorTrackingUrl,
         prNumber: t.prNumber,

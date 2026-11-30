@@ -13,6 +13,7 @@ import {
   type RequirementRow,
 } from "@/db/schema";
 import { computeHmacSha256Hex, safeEqual } from "./crypto";
+import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "./factory-config";
 import {
   extractCursorTrackingUrl,
   isDeployWorkflow,
@@ -209,6 +210,11 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
   const reqs = await getProjectRequirements(db, project.id);
   const headRef = pr.head.ref;
   const isMerged = Boolean(pr.merged || pr.merged_at);
+  const deployMode = await resolveDeployMode(
+    repository.owner.login,
+    repository.name,
+    project.defaultBranch,
+  );
 
   // 1. Plan PR match
   if (headRef.startsWith("plan/")) {
@@ -313,7 +319,12 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
       });
 
     if (isMerged) {
-      await updateRequirementStatus(db, req, "DEPLOYING", null);
+      await updateRequirementStatus(
+        db,
+        req,
+        mergeRequirementStatusForDeployMode(deployMode),
+        null,
+      );
     } else if (pr.state === "open") {
       await updateRequirementStatus(db, req, "IN_REVIEW", null);
     } else if (action === "closed") {

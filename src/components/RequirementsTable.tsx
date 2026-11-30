@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { getSafeCursorUrl } from "@/lib/cursor";
+import { buildLocalTestCommand } from "@/lib/factory-config";
+import { CopyLocalTestCommand, DeployModeBadge } from "./CopyLocalTestCommand";
 import { StatusBadge } from "./StatusBadge";
 
 export function SyncRequirementButton({ requirementId }: { requirementId: string }) {
@@ -59,6 +61,8 @@ export interface RequirementListItem {
     name: string;
     repoOwner: string;
     repoName: string;
+    defaultBranch?: string;
+    deployMode?: "cloud" | "local";
   } | null;
   latestPlanRun: {
     id: string;
@@ -72,6 +76,7 @@ export interface RequirementListItem {
   codingTasks: Array<{
     id: string;
     status: string;
+    branchName?: string | null;
     cursorAgentId?: string | null;
     cursorTrackingUrl: string | null;
     prNumber: number | null;
@@ -155,8 +160,11 @@ export function RequirementsTable({
                       {req.slug}
                     </span>
                     {req.project && (
-                      <span>
+                      <span className="inline-flex items-center gap-1.5">
                         {req.project.repoOwner}/{req.project.repoName}
+                        {req.project.deployMode === "local" && (
+                          <DeployModeBadge deployMode="local" />
+                        )}
                       </span>
                     )}
                     <span>{new Date(req.createdAt).toLocaleString()}</span>
@@ -165,6 +173,17 @@ export function RequirementsTable({
 
                 <td className="px-4 py-3 align-top">
                   <StatusBadge status={req.status} />
+                  {req.project?.deployMode === "local" &&
+                    (req.status === "READY_FOR_LOCAL" ||
+                      (req.status === "IN_REVIEW" && Boolean(primaryTask?.branchName))) && (
+                      <CopyLocalTestCommand
+                        command={buildLocalTestCommand(
+                          primaryTask?.branchName ?? null,
+                          primaryTask?.status === "MERGED",
+                          req.project.defaultBranch ?? "main",
+                        )}
+                      />
+                    )}
                   {req.status === "FAILED" && req.failureReason && (
                     <p
                       className="mt-1 max-w-[200px] truncate text-xs text-rose-700"

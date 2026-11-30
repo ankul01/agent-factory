@@ -16,6 +16,7 @@ import {
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { resolveDeployMode } from "@/lib/factory-config";
 import { dispatchPlannerWorkflow } from "@/lib/github";
 import { SLUG_REGEX } from "@/lib/status";
 
@@ -101,6 +102,13 @@ export async function GET(request: Request) {
       : [];
 
   const projectMap = new Map<number, ProjectRow>(projectRows.map((p) => [p.id, p]));
+  const deployModeEntries = await Promise.all(
+    projectRows.map(
+      async (p) =>
+        [p.id, await resolveDeployMode(p.repoOwner, p.repoName, p.defaultBranch)] as const,
+    ),
+  );
+  const deployModeByProjectId = new Map(deployModeEntries);
   const latestPlanMap = new Map<string, PlanRunRow>();
   for (const plan of planRows) {
     if (!latestPlanMap.has(plan.requirementId)) {
@@ -132,9 +140,19 @@ export async function GET(request: Request) {
   const enriched = reqRows.map((req) => {
     const reqTasks = tasksByReq.get(req.id) ?? [];
     const primaryTask = reqTasks[0];
+    const proj = projectMap.get(req.projectId);
     return {
       ...req,
-      project: projectMap.get(req.projectId) ?? null,
+      project: proj
+        ? {
+            id: proj.id,
+            name: proj.name,
+            repoOwner: proj.repoOwner,
+            repoName: proj.repoName,
+            defaultBranch: proj.defaultBranch,
+            deployMode: deployModeByProjectId.get(proj.id) ?? "cloud",
+          }
+        : null,
       latestPlanRun: latestPlanMap.get(req.id) ?? null,
       codingTasks: reqTasks,
       latestReviewRun: primaryTask ? latestReviewByTask.get(primaryTask.id) ?? null : null,

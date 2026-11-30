@@ -137,6 +137,14 @@ def build_planner_prompts(
             f"{bundle.archetype_skill}"
         )
     user_prompt = f"Requirement:\n{requirement.strip()}\n"
+    if config.deploy_mode == "local":
+        user_prompt += (
+            "\n### deploy_mode: local\n"
+            "Repository deploy_mode is `local` (local-first, no cloud deploy). "
+            "This override supersedes any cloud deployment guidance in archetype skills. "
+            "Omit managed-hosting deployment steps and live staging URL smoke tests from the plan "
+            "unless explicitly requested.\n"
+        )
     return system_prompt, user_prompt
 
 

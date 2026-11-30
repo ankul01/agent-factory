@@ -13,6 +13,7 @@ def test_load_config_defaults_when_missing(tmp_path: Path) -> None:
     cfg = load_config(tmp_path)
     assert cfg == FactoryConfig()
     assert cfg.archetype == "general"
+    assert cfg.deploy_mode == "cloud"
     assert cfg.deploy_lane is None
     assert cfg.health_path is None
     assert cfg.test_command is None
@@ -61,6 +62,12 @@ plan_dir: specs/plans
     assert cfg.test_command == "pytest -q"
     assert cfg.protected_paths == ["docs/plans/**", ".github/workflows/**"]
     assert cfg.plan_dir == "specs/plans"
+
+
+def test_load_config_deploy_mode_local(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text("deploy_mode: local\n", encoding="utf-8")
+    cfg = load_config(tmp_path)
+    assert cfg.deploy_mode == "local"
 
 
 def test_load_config_rejects_non_mapping(tmp_path: Path) -> None:

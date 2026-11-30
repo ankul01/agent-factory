@@ -3,6 +3,11 @@ name: Reusable Deploy to Render Free via GHCR
 on:
   workflow_call:
     inputs:
+      deploy_mode:
+        description: "cloud (default) runs Render deploy and smoke tests; local skips both"
+        required: false
+        type: string
+        default: "cloud"
       staging_url:
         description: "Live Render staging base URL (e.g. https://task-manager.onrender.com)"
         required: false
@@ -37,11 +42,18 @@ on:
 
 jobs:
   deploy-render:
+    if: ${{ inputs.deploy_mode != 'local' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+    outputs:
+      image_uri: ${{ steps.meta.outputs.image_uri }}
+      run_url: ${{ steps.meta.outputs.run_url }}
+      smoke_status: ${{ steps.smoke.outputs.status }}
+      smoke_latency_ms: ${{ steps.smoke.outputs.latency_ms }}
+      job_status: ${{ job.status }}
 
     steps:
       - name: Checkout repository
@@ -183,19 +195,31 @@ jobs:
           echo "latency_ms=0" >> "$GITHUB_OUTPUT"
           exit 1
 
+  notify-deploy-status:
+    needs: deploy-render
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Local deploy_mode — skip Render callbacks
+        if: inputs.deploy_mode == 'local'
+        shell: bash
+        run: |
+          echo "::notice::deploy_mode=local — Render deploy and live staging smoke test jobs were skipped."
+
       - name: Notify Factory (live or failed)
-        if: always() && (inputs.staging_url != '' || job.status != 'success')
+        if: inputs.deploy_mode != 'local' && (inputs.staging_url != '' || needs.deploy-render.outputs.job_status != 'success')
         env:
           WEBHOOK_URL: ${{ inputs.factory_webhook_url }}
           WEBHOOK_SECRET: ${{ secrets.FACTORY_WEBHOOK_SECRET }}
           REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           STAGING_URL: ${{ inputs.staging_url }}
-          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
-          RUN_URL: ${{ steps.meta.outputs.run_url }}
-          JOB_STATUS: ${{ job.status }}
-          SMOKE_STATUS: ${{ steps.smoke.outputs.status }}
-          SMOKE_LATENCY_MS: ${{ steps.smoke.outputs.latency_ms }}
+          IMAGE_URI: ${{ needs.deploy-render.outputs.image_uri }}
+          RUN_URL: ${{ needs.deploy-render.outputs.run_url }}
+          JOB_STATUS: ${{ needs.deploy-render.outputs.job_status }}
+          SMOKE_STATUS: ${{ needs.deploy-render.outputs.smoke_status }}
+          SMOKE_LATENCY_MS: ${{ needs.deploy-render.outputs.smoke_latency_ms }}
         shell: bash
         run: |
           DEPLOY_STATUS="failed"

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import httpx
 
+from factory_engine.coders.base import CoderResult
+from factory_engine.coders.router import CoderRouter
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.cursor.client import (
     CURSOR_AGENTS_URL,
@@ -191,6 +193,8 @@ def run_trigger_coder(
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
     max_parallel: int = 3,
+    use_router: bool = True,
+    coder_router: CoderRouter | None = None,
 ) -> TriggerCoderResult:
     """Launch Cursor Cloud Agent(s) for an approved plan and notify the orchestrator."""
     target_path = Path(target_dir).resolve()
@@ -207,6 +211,9 @@ def run_trigger_coder(
     merge_sha = merge_commit_sha.strip()
     if not merge_sha:
         raise ValueError("merge_commit_sha is required.")
+
+    gh_token = github_client.token if github_client is not None else ""
+    router = coder_router if coder_router is not None else CoderRouter()
 
     manifest = _load_plan_manifest_if_multi_task(full_plan_path)
     if manifest is not None:
@@ -241,12 +248,6 @@ def run_trigger_coder(
                 ],
             )
 
-        client = CursorClient(
-            api_key=cursor_api_key,
-            timeout_sec=timeout_sec,
-            http_client=http_client,
-            base_url=CURSOR_AGENTS_URL,
-        )
         dispatched: list[dict[str, str | None]] = []
         for task in wave1_tasks:
             task_slug = f"{slug}-{task.id}"[:40]
@@ -260,15 +261,26 @@ def run_trigger_coder(
                 task=task,
             )
             try:
-                launch = client.launch_feature_agent(
+                launch = _dispatch_coder(
+                    router=router,
+                    use_router=use_router,
                     name=f"Implement {plan_id} [{task.id}]",
                     prompt=task_prompt,
+                    repo=repo,
                     repo_url=repo_url,
                     starting_ref=merge_sha,
                     model=cursor_model or None,
-                    auto_create_pr=True,
+                    base_branch=base_branch,
+                    plan_id=plan_id,
+                    plan_path=rel_plan_path,
+                    merge_commit_sha=merge_sha,
+                    target_dir=target_path,
+                    cursor_api_key=cursor_api_key,
+                    timeout_sec=timeout_sec,
+                    http_client=http_client,
+                    github_token=gh_token,
                 )
-            except CursorClientError as exc:
+            except (CoderTriggerError, CursorClientError) as exc:
                 err_msg = str(exc)
                 _send_coding_callback(
                     repo=repo,
@@ -352,22 +364,27 @@ def run_trigger_coder(
             cursor_tracking_url=None,
         )
 
-    client = CursorClient(
-        api_key=cursor_api_key,
-        timeout_sec=timeout_sec,
-        http_client=http_client,
-        base_url=CURSOR_AGENTS_URL,
-    )
     try:
-        launch = client.launch_feature_agent(
+        launch = _dispatch_coder(
+            router=router,
+            use_router=use_router,
             name=f"Implement {plan_id}",
             prompt=prompt_text,
+            repo=repo,
             repo_url=repo_url,
             starting_ref=merge_sha,
             model=cursor_model or None,
-            auto_create_pr=True,
+            base_branch=base_branch,
+            plan_id=plan_id,
+            plan_path=rel_plan_path,
+            merge_commit_sha=merge_sha,
+            target_dir=target_path,
+            cursor_api_key=cursor_api_key,
+            timeout_sec=timeout_sec,
+            http_client=http_client,
+            github_token=gh_token,
         )
-    except CursorClientError as exc:
+    except (CoderTriggerError, CursorClientError) as exc:
         err_msg = str(exc)
         _send_coding_callback(
             repo=repo,
@@ -415,6 +432,74 @@ def run_trigger_coder(
         cursor_run_id=launch.run_id,
         cursor_tracking_url=launch.tracking_url,
     )
+
+
+def _dispatch_coder(
+    *,
+    router: CoderRouter,
+    use_router: bool,
+    name: str,
+    prompt: str,
+    repo: str,
+    repo_url: str,
+    starting_ref: str,
+    model: str | None,
+    base_branch: str,
+    plan_id: str,
+    plan_path: str,
+    merge_commit_sha: str,
+    target_dir: Path,
+    cursor_api_key: str,
+    timeout_sec: float,
+    http_client: httpx.Client | None,
+    github_token: str,
+) -> CoderResult:
+    """Launch a coder via the router (default) or legacy Cursor client."""
+    if not use_router:
+        client = CursorClient(
+            api_key=cursor_api_key,
+            timeout_sec=timeout_sec,
+            http_client=http_client,
+            base_url=CURSOR_AGENTS_URL,
+        )
+        launch = client.launch_feature_agent(
+            name=name,
+            prompt=prompt,
+            repo_url=repo_url,
+            starting_ref=starting_ref,
+            model=model,
+            auto_create_pr=True,
+        )
+        return CoderResult(
+            provider="cursor",
+            agent_id=launch.agent_id,
+            run_id=launch.run_id,
+            tracking_url=launch.tracking_url,
+            branch_name=launch.branch_name,
+        )
+
+    task_context = {
+        "name": name,
+        "prompt": prompt,
+        "repo": repo,
+        "repo_url": repo_url,
+        "starting_ref": starting_ref,
+        "model": model,
+        "auto_create_pr": True,
+        "base_branch": base_branch,
+        "plan_id": plan_id,
+        "plan_path": plan_path,
+        "merge_commit_sha": merge_commit_sha,
+        "target_dir": target_dir,
+        "cursor_api_key": cursor_api_key,
+        "timeout_sec": timeout_sec,
+        "http_client": http_client,
+        "github_token": github_token,
+    }
+    try:
+        return router.dispatch(task_context)
+    except RuntimeError as exc:
+        raise CoderTriggerError(str(exc)) from exc
 
 
 def _comment_tracking_urls_on_plan_pr(

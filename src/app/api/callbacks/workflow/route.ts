@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { safeEqual } from "@/lib/crypto";
 import { resolveCallbackCursorFields } from "@/lib/cursor";
+import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "@/lib/factory-config";
 import {
   isRequirementStatus,
   nextRequirementStatus,
@@ -116,6 +117,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
   }
 
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, req.projectId))
+    .limit(1);
+
+  const deployMode = project
+    ? await resolveDeployMode(project.repoOwner, project.repoName, project.defaultBranch)
+    : ("cloud" as const);
+
   const currentReqStatus: RequirementStatus = isRequirementStatus(req.status)
     ? req.status
     : "RECEIVED";
@@ -214,7 +225,7 @@ export async function POST(request: Request) {
       candidateStatus = "FAILED";
       failureReason = data.failureReason ?? "Coding task failed";
     } else if (data.status === "MERGED") {
-      candidateStatus = "DEPLOYING";
+      candidateStatus = mergeRequirementStatusForDeployMode(deployMode);
     } else if (data.status === "PR_OPEN") {
       candidateStatus = "IN_REVIEW";
     } else {

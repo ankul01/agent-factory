@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -14,6 +15,7 @@ class FactoryConfig(BaseModel):
     """Schema for `.agent-factory.yml` with safe defaults."""
 
     archetype: str = "general"
+    deploy_mode: Literal["cloud", "local"] = "cloud"
     deploy_lane: str | None = None
     health_path: str | None = None
     test_command: str | None = None

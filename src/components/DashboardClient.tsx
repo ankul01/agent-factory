@@ -84,11 +84,14 @@ export function DashboardClient({
     const awaitingPlan = requirements.filter(
       (r) => r.status === "AWAITING_PLAN_APPROVAL",
     ).length;
-    const deployed = requirements.filter((r) => r.status === "DEPLOYED").length;
+    const deployed = requirements.filter(
+      (r) => r.status === "DEPLOYED" || r.status === "READY_FOR_LOCAL",
+    ).length;
     const failed = requirements.filter((r) => r.status === "FAILED").length;
     const inProgress = requirements.filter(
       (r) =>
         r.status !== "DEPLOYED" &&
+        r.status !== "READY_FOR_LOCAL" &&
         r.status !== "FAILED" &&
         r.status !== "AWAITING_PLAN_APPROVAL",
     ).length;

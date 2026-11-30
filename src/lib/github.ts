@@ -240,3 +240,33 @@ export async function listReleases(
     `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases?per_page=${perPage}`,
   );
 }
+
+interface GitHubContentFile {
+  content?: string;
+  encoding?: string;
+}
+
+export async function fetchRepositoryFileText(
+  owner: string,
+  repo: string,
+  path: string,
+  ref: string = "main",
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeoutMs = 8_000;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const data = await githubFetch<GitHubContentFile>(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`,
+      { signal: controller.signal },
+    );
+    if (data.encoding !== "base64" || !data.content) {
+      return null;
+    }
+    return Buffer.from(data.content.replace(/\n/g, ""), "base64").toString("utf-8");
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}

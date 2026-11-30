@@ -33,6 +33,18 @@ npm run lint
 npm run build
 ```
 
+## Local-First Repositories (`deploy_mode: local`)
+
+Target repositories that run only on a developer machine can opt out of cloud deployment and live-URL smoke tests by setting `deploy_mode: local` in their `.agent-factory.yml` (default is `cloud` for backward compatibility).
+
+Effects:
+
+- After a coding PR merges, the dashboard transitions the requirement to **`READY_FOR_LOCAL`** instead of **`DEPLOYING`**.
+- The dashboard shows a **Local** badge on the project and a copyable command such as `git fetch && git checkout <branch>` (open PR) or `git pull origin main` (after merge).
+- The Python engine planner/coder prompts omit Render / `render.yaml` deployment instructions when `deploy_mode` is `local`.
+
+Quality gates (lint, tests, PR review) still run in GitHub Actions. Repositories should also pass `deploy_mode` through reusable workflow inputs once their workflow definitions support it.
+
 ## GitHub Webhook Configuration
 
 Configure a repository webhook on each target GitHub repository:

@@ -8,6 +8,7 @@ export interface ProjectOption {
   name: string;
   repoOwner: string;
   repoName: string;
+  deployMode?: "cloud" | "local";
 }
 
 interface NewRequirementModalProps {

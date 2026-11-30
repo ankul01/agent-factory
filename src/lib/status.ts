@@ -7,6 +7,7 @@ export const REQUIREMENT_STATUSES = [
   "IN_REVIEW",
   "DEPLOYING",
   "DEPLOYED",
+  "READY_FOR_LOCAL",
   "FAILED",
 ] as const;
 
@@ -49,6 +50,7 @@ const LIFECYCLE_RANK: Record<Exclude<RequirementStatus, "FAILED">, number> = {
   IN_REVIEW: 5,
   DEPLOYING: 6,
   DEPLOYED: 7,
+  READY_FOR_LOCAL: 7,
 };
 
 function escapeRegExp(input: string): string {
@@ -174,8 +176,8 @@ export function nextRequirementStatus(
   current: RequirementStatus,
   candidate: RequirementStatus,
 ): RequirementStatus {
-  if (current === "DEPLOYED") {
-    return "DEPLOYED";
+  if (current === "DEPLOYED" || current === "READY_FOR_LOCAL") {
+    return current;
   }
   if (candidate === "FAILED") {
     return "FAILED";

@@ -105,7 +105,14 @@ def build_coder_prompt(
             f"and commit `{merge_commit_sha}` in the PR body, along with test results."
         ),
     ]
-    if bundle.archetype_skill:
+    if config.deploy_mode == "local":
+        parts.append(
+            "### Local-only repository\n"
+            "This target uses `deploy_mode: local`. Do not add cloud deployment configs, "
+            "managed-hosting deploy hooks, or live staging URL smoke tests. "
+            "All automated tests must run offline/mocked in GitHub Actions without live cloud URLs."
+        )
+    elif bundle.archetype_skill:
         parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
 
     if task is not None:

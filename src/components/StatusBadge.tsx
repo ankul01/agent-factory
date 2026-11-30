@@ -18,6 +18,7 @@ const STATUS_STYLES: Record<string, string> = {
   MERGED: "bg-indigo-100 text-indigo-800 ring-indigo-300",
   DEPLOYING: "bg-blue-100 text-blue-800 ring-blue-300",
   DEPLOYED: "bg-emerald-100 text-emerald-800 ring-emerald-300",
+  READY_FOR_LOCAL: "bg-teal-100 text-teal-900 ring-teal-300",
   PASSED: "bg-emerald-100 text-emerald-800 ring-emerald-300",
   CHANGES_REQUESTED: "bg-orange-100 text-orange-800 ring-orange-300",
   FAILED: "bg-rose-100 text-rose-800 ring-rose-300",

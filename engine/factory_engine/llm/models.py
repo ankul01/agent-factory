@@ -50,7 +50,12 @@ class LLMProfilesConfig(BaseModel):
     profiles: dict[str, ProfileRoutes]
 
 
-def _default_routes(max_tokens: int) -> list[RouteConfig]:
+def _default_routes(
+    max_tokens: int,
+    *,
+    gemini_timeout_sec: float = 120.0,
+    gemini_retries: int = 1,
+) -> list[RouteConfig]:
     return [
         RouteConfig(
             name="gemini-hydrogen",
@@ -59,8 +64,8 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             model="gemini-4-hydrogen",
             api_key_env="GEMINI_API_KEY",
             max_tokens=max_tokens,
-            timeout_sec=120.0,
-            retries=1,
+            timeout_sec=gemini_timeout_sec,
+            retries=gemini_retries,
             backoff_sec=15.0,
         ),
         RouteConfig(
@@ -69,6 +74,18 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             base_url="https://generativelanguage.googleapis.com/v1beta",
             model="gemini-3.8-flash",
             api_key_env="GEMINI_API_KEY",
+            max_tokens=max_tokens,
+            timeout_sec=gemini_timeout_sec,
+            retries=gemini_retries,
+            backoff_sec=10.0,
+        ),
+        RouteConfig(
+            name="groq-oss",
+            adapter="openai_compat",
+            base_url="https://api.groq.com/openai/v1",
+            model="openai/gpt-oss-120b",
+            api_key_env="GROQ_API_KEY",
+            max_input_chars=20000,
             max_tokens=max_tokens,
             timeout_sec=120.0,
             retries=1,
@@ -108,18 +125,6 @@ def _default_routes(max_tokens: int) -> list[RouteConfig]:
             backoff_sec=10.0,
         ),
         RouteConfig(
-            name="groq-oss",
-            adapter="openai_compat",
-            base_url="https://api.groq.com/openai/v1",
-            model="openai/gpt-oss-120b",
-            api_key_env="GROQ_API_KEY",
-            max_input_chars=20000,
-            max_tokens=max_tokens,
-            timeout_sec=120.0,
-            retries=1,
-            backoff_sec=10.0,
-        ),
-        RouteConfig(
             name="openai-fallback",
             adapter="openai_responses",
             base_url="https://api.openai.com/v1",
@@ -137,7 +142,10 @@ DEFAULT_PROFILES_CONFIG = LLMProfilesConfig(
     global_timeout_sec=540.0,
     profiles={
         "planner": ProfileRoutes(routes=_default_routes(8192)),
-        "reviewer": ProfileRoutes(routes=_default_routes(4096), global_timeout_sec=180.0),
+        "reviewer": ProfileRoutes(
+            routes=_default_routes(8192, gemini_timeout_sec=60.0, gemini_retries=0),
+            global_timeout_sec=240.0,
+        ),
         "default": ProfileRoutes(routes=_default_routes(8192)),
     },
 )

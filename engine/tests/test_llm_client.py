@@ -246,14 +246,29 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
     reviewer_routes, reviewer_timeout = client._get_routes("reviewer")
 
     assert planner_timeout == 540.0
-    assert reviewer_timeout == 180.0
-    assert [r.name for r in planner_routes[:5]] == [
+    assert reviewer_timeout == 240.0
+    assert [r.name for r in planner_routes[:6]] == [
         "gemini-hydrogen",
         "gemini-flash",
+        "groq-oss",
         "nvidia-glm",
         "nvidia-minimax",
         "nvidia-nemotron",
     ]
-    for nvidia_route in reviewer_routes[2:5]:
+    assert [r.name for r in reviewer_routes[:6]] == [
+        "gemini-hydrogen",
+        "gemini-flash",
+        "groq-oss",
+        "nvidia-glm",
+        "nvidia-minimax",
+        "nvidia-nemotron",
+    ]
+    for gemini_route in reviewer_routes[:2]:
+        assert gemini_route.max_tokens == 8192
+        assert gemini_route.timeout_sec == 60.0
+        assert gemini_route.retries == 0
+    assert reviewer_routes[2].name == "groq-oss"
+    assert reviewer_routes[2].max_tokens == 8192
+    for nvidia_route in reviewer_routes[3:6]:
         assert nvidia_route.retries == 0
         assert nvidia_route.timeout_sec == 45.0

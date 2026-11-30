@@ -1,4 +1,7 @@
-"""Headless Gemini CLI fallback coder provider."""
+"""Headless Gemini CLI fallback coder provider.
+
+Never log ``github_token``, env values from ``GIT_CONFIG_*``, or other credentials.
+"""
 
 from __future__ import annotations
 
@@ -117,6 +120,7 @@ class GeminiCliCoder:
         import base64
         import os
 
+        # Do not log github_token or GIT_CONFIG_* values (credential-bearing).
         env = os.environ.copy()
         if github_token:
             basic = base64.b64encode(f"x-access-token:{github_token}".encode()).decode()

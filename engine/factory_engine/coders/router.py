@@ -69,10 +69,12 @@ class CoderRouter:
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
+        last_exc: BaseException | None = None
         for provider in self._providers:
             try:
                 result = provider.dispatch(task_context)
             except Exception as exc:  # noqa: BLE001
+                last_exc = exc
                 err_summary = f"{provider.name}: {exc}"
                 errors.append(err_summary)
                 logger.warning("Coder provider %s failed: %s", provider.name, type(exc).__name__)
@@ -85,4 +87,6 @@ class CoderRouter:
             return result
 
         detail = "; ".join(errors) if errors else "no providers configured"
+        if last_exc is not None:
+            raise RuntimeError(f"All coder providers failed: {detail}") from last_exc
         raise RuntimeError(f"All coder providers failed: {detail}")

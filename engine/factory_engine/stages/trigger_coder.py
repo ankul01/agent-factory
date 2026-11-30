@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ from factory_engine.planning.dag import PlanManifest, PlanTask
 from factory_engine.prompts.loader import load_prompts, load_skill
 from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
+
+logger = logging.getLogger(__name__)
 
 
 class CoderTriggerError(RuntimeError):
@@ -196,7 +199,19 @@ def run_trigger_coder(
     use_router: bool = True,
     coder_router: CoderRouter | None = None,
 ) -> TriggerCoderResult:
-    """Launch Cursor Cloud Agent(s) for an approved plan and notify the orchestrator."""
+    """
+    Launch coding agent(s) for an approved plan and notify the orchestrator.
+
+    When ``use_router`` is true (default), dispatch goes through ``coder_router``
+    (``CoderRouter`` with Cursor then gemini_cli fallback). When false, the legacy
+    ``CursorClient`` path is used directly. Pass a custom ``coder_router`` to
+    override provider order or inject test doubles.
+
+    Raises:
+        CoderTriggerError: Coding dispatch failed after callbacks are updated.
+        ValueError: Required inputs such as ``merge_commit_sha`` are missing.
+        FileNotFoundError: The approved plan file cannot be resolved.
+    """
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
@@ -448,7 +463,7 @@ def _dispatch_coder(
     plan_id: str,
     plan_path: str,
     merge_commit_sha: str,
-    target_dir: Path,
+    target_dir: Path | str,
     cursor_api_key: str,
     timeout_sec: float,
     http_client: httpx.Client | None,
@@ -456,6 +471,7 @@ def _dispatch_coder(
 ) -> CoderResult:
     """Launch a coder via the router (default) or legacy Cursor client."""
     if not use_router:
+        logger.info("Dispatching coder via legacy Cursor client (use_router=false)")
         client = CursorClient(
             api_key=cursor_api_key,
             timeout_sec=timeout_sec,
@@ -478,6 +494,7 @@ def _dispatch_coder(
             branch_name=launch.branch_name,
         )
 
+    logger.info("Dispatching coder via CoderRouter (use_router=true)")
     task_context = {
         "name": name,
         "prompt": prompt,

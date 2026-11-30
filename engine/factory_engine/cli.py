@@ -168,6 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
                 default=3,
                 help="Maximum Wave-1 tasks to dispatch in parallel (default: 3).",
             )
+            sub.add_argument(
+                "--no-coder-router",
+                action="store_true",
+                help="Use legacy Cursor client only (skip pluggable CoderRouter).",
+            )
         elif name == "review":
             sub.add_argument(
                 "--pr-number",
@@ -361,6 +366,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
             dry_run=args.dry_run,
             max_parallel=args.max_parallel,
+            use_router=not args.no_coder_router,
         )
         print(
             f"[factory-engine] trigger-coder complete: plan_id={result.plan_id} "

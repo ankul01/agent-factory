@@ -13,6 +13,7 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.client import LLMClient, strip_code_fences
+from factory_engine.llm.telemetry import StageTelemetry, append_pr_telemetry_footer
 from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.prompts.loader import load_prompts
 
@@ -61,6 +62,7 @@ class PlanResult:
     open_questions_count: int
     model_used: str
     route_name: str
+    stage_telemetry: StageTelemetry | None = None
 
 
 def sanitize_slug(raw_slug: str | None, requirement: str) -> str:
@@ -214,6 +216,7 @@ def run_plan(
     github_client: GitHubClient | None = None,
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
+    telemetry_holder: list[StageTelemetry] | None = None,
 ) -> PlanResult:
     """Execute the `planner` stage: generate draft plan, commit to branch, open PR."""
     req_text = requirement.strip()
@@ -241,6 +244,7 @@ def run_plan(
         factory_dir=factory_path,
     )
 
+    stage_telemetry: StageTelemetry | None = None
     try:
         response = llm.generate(
             profile="planner",
@@ -248,7 +252,11 @@ def run_plan(
             user_prompt=user_prompt,
             model_override=model_override or None,
         )
+        stage_telemetry = llm.build_stage_telemetry("planner")
     except Exception as exc:
+        stage_telemetry = llm.build_stage_telemetry("planner", status_override="failed")
+        if telemetry_holder is not None:
+            telemetry_holder.append(stage_telemetry)
         if not dry_run:
             _send_plan_callback(
                 gh=gh,
@@ -313,12 +321,15 @@ def run_plan(
         )
         _run_git(["push", "origin", branch_name], cwd=target_path)
 
-        pr_body = format_plan_pr_body(
-            plan_id=plan_id,
-            plan_path=rel_plan_path,
-            model=response.model,
-            route_name=response.route_name,
-            run_url=run_url,
+        pr_body = append_pr_telemetry_footer(
+            format_plan_pr_body(
+                plan_id=plan_id,
+                plan_path=rel_plan_path,
+                model=response.model,
+                route_name=response.route_name,
+                run_url=run_url,
+            ),
+            stage_telemetry,
         )
         created_pr = gh.create_pull_request(
             title=f"Plan: {plan_id}",
@@ -354,6 +365,7 @@ def run_plan(
         open_questions_count=open_questions,
         model_used=response.model,
         route_name=response.route_name,
+        stage_telemetry=stage_telemetry,
     )
 
 

@@ -8,8 +8,9 @@ import os
 import random
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -19,6 +20,12 @@ from factory_engine.llm.models import (
     LLMProfilesConfig,
     LLMResponse,
     RouteConfig,
+)
+from factory_engine.llm.telemetry import (
+    AttemptTrace,
+    StageTelemetry,
+    build_stage_telemetry,
+    sanitize_error_type,
 )
 
 _TRANSIENT_CODES = {429, 500, 502, 503, 504}
@@ -54,6 +61,13 @@ def _is_transient(status_code: int) -> bool:
     return status_code in _TRANSIENT_CODES or 500 <= status_code < 600
 
 
+@dataclass(frozen=True)
+class _AdapterResult:
+    text: str
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+
 class ProviderAdapter(abc.ABC):
     """Abstract base; each concrete class handles one provider API shape."""
 
@@ -66,8 +80,8 @@ class ProviderAdapter(abc.ABC):
         system_prompt: str,
         user_prompt: str,
         timeout_sec: float,
-    ) -> str:
-        """Call the provider and return generated text, or raise."""
+    ) -> _AdapterResult:
+        """Call the provider and return generated text plus optional usage, or raise."""
 
 
 class GeminiAdapter(ProviderAdapter):
@@ -81,7 +95,7 @@ class GeminiAdapter(ProviderAdapter):
         system_prompt: str,
         user_prompt: str,
         timeout_sec: float,
-    ) -> str:
+    ) -> _AdapterResult:
         url = f"{route.base_url.rstrip('/')}/models/{route.model}:generateContent"
         payload: dict[str, Any] = {
             "contents": [{"parts": [{"text": user_prompt}]}],
@@ -98,6 +112,9 @@ class GeminiAdapter(ProviderAdapter):
         resp = client.post(url, json=payload, headers=headers, timeout=httpx.Timeout(timeout_sec))
         resp.raise_for_status()
         result = resp.json()
+        meta = result.get("usageMetadata") or {}
+        tokens_in = meta.get("promptTokenCount")
+        tokens_out = meta.get("candidatesTokenCount")
 
         candidates = result.get("candidates", [])
         if not candidates:
@@ -106,7 +123,7 @@ class GeminiAdapter(ProviderAdapter):
         text = "\n".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
         if not text:
             raise ValueError("Gemini returned empty text")
-        return text
+        return _AdapterResult(text=text, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 class OpenAICompatAdapter(ProviderAdapter):
@@ -120,7 +137,7 @@ class OpenAICompatAdapter(ProviderAdapter):
         system_prompt: str,
         user_prompt: str,
         timeout_sec: float,
-    ) -> str:
+    ) -> _AdapterResult:
         url = f"{route.base_url.rstrip('/')}/chat/completions"
         messages: list[dict[str, str]] = []
         if system_prompt:
@@ -138,6 +155,9 @@ class OpenAICompatAdapter(ProviderAdapter):
         resp = client.post(url, json=payload, headers=headers, timeout=httpx.Timeout(timeout_sec))
         resp.raise_for_status()
         result = resp.json()
+        usage = result.get("usage") or {}
+        tokens_in = usage.get("prompt_tokens")
+        tokens_out = usage.get("completion_tokens")
 
         choices = result.get("choices", [])
         if not choices:
@@ -145,7 +165,7 @@ class OpenAICompatAdapter(ProviderAdapter):
         text = ((choices[0].get("message") or {}).get("content") or "").strip()
         if not text:
             raise ValueError("OpenAI-compat returned empty content")
-        return text
+        return _AdapterResult(text=text, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 class OpenAIResponsesAdapter(ProviderAdapter):
@@ -159,7 +179,7 @@ class OpenAIResponsesAdapter(ProviderAdapter):
         system_prompt: str,
         user_prompt: str,
         timeout_sec: float,
-    ) -> str:
+    ) -> _AdapterResult:
         url = f"{route.base_url.rstrip('/')}/responses"
         payload: dict[str, Any] = {
             "model": route.model,
@@ -189,7 +209,10 @@ class OpenAIResponsesAdapter(ProviderAdapter):
             text = str(result.get("output_text", "")).strip()
         if not text:
             raise ValueError("OpenAI Responses API returned empty output_text")
-        return text
+        usage = result.get("usage") or {}
+        tokens_in = usage.get("input_tokens") or usage.get("prompt_tokens")
+        tokens_out = usage.get("output_tokens") or usage.get("completion_tokens")
+        return _AdapterResult(text=text, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 ADAPTERS: dict[AdapterName, type[ProviderAdapter]] = {
@@ -216,6 +239,9 @@ class LLMClient:
         else:
             self._config = DEFAULT_PROFILES_CONFIG
         self._external_client = http_client
+        self._last_attempts: list[AttemptTrace] = []
+        self._last_call_started: float | None = None
+        self.last_telemetry: StageTelemetry | None = None
 
     def _get_routes(self, profile: str) -> tuple[list[RouteConfig], float]:
         if profile not in self._config.profiles:
@@ -287,6 +313,9 @@ class LLMClient:
 
         global_deadline = time.monotonic() + global_timeout
         attempt_log: list[str] = []
+        self._last_attempts = []
+        self._last_call_started = time.monotonic()
+        self.last_telemetry = None
 
         if self._external_client is not None:
             return self._run_waterfall(
@@ -309,6 +338,48 @@ class LLMClient:
                 global_deadline,
                 attempt_log,
             )
+
+    def build_stage_telemetry(
+        self,
+        stage: str,
+        *,
+        schema_valid: bool | None = None,
+        status_override: Literal["success", "failed"] | None = None,
+    ) -> StageTelemetry:
+        """Build ``StageTelemetry`` from the most recent ``generate`` invocation."""
+        wall_ms: int | None = None
+        if self._last_call_started is not None:
+            wall_ms = max(0, int((time.monotonic() - self._last_call_started) * 1000))
+        return build_stage_telemetry(
+            stage,
+            self._last_attempts,
+            schema_valid=schema_valid,
+            status_override=status_override,
+            wall_clock_ms=wall_ms,
+        )
+
+    def _record_attempt(
+        self,
+        route: RouteConfig,
+        started: float,
+        *,
+        status: str,
+        error_type: str | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+    ) -> None:
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        self._last_attempts.append(
+            AttemptTrace(
+                route=route.name,
+                model=route.model,
+                latency_ms=latency_ms,
+                status=status,  # type: ignore[arg-type]
+                error_type=error_type,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+            )
+        )
 
     def _run_waterfall(
         self,
@@ -360,8 +431,9 @@ class LLMClient:
                     f"model={route.model} attempt={attempts}/{route.retries + 1}",
                     flush=True,
                 )
+                attempt_started = time.monotonic()
                 try:
-                    text = adapter.invoke(
+                    adapter_result = adapter.invoke(
                         client=client,
                         route=route,
                         api_key=api_key,
@@ -369,9 +441,16 @@ class LLMClient:
                         user_prompt=user_prompt,
                         timeout_sec=effective_timeout,
                     )
+                    self._record_attempt(
+                        route,
+                        attempt_started,
+                        status="success",
+                        tokens_in=adapter_result.tokens_in,
+                        tokens_out=adapter_result.tokens_out,
+                    )
                     elapsed = time.monotonic() - route_start
                     return LLMResponse(
-                        text=text,
+                        text=adapter_result.text,
                         route_name=route.name,
                         adapter=route.adapter,
                         model=route.model,
@@ -383,6 +462,13 @@ class LLMClient:
                     code = exc.response.status_code
                     snippet = (exc.response.text or "")[:300]
                     last_error = f"HTTP {code}: {snippet}"
+                    attempt_status, err_type = sanitize_error_type(exc, http_status=code)
+                    self._record_attempt(
+                        route,
+                        attempt_started,
+                        status=attempt_status,
+                        error_type=err_type,
+                    )
                     if code in _FATAL_CODES:
                         break
                     if _is_transient(code) and attempt < route.retries:
@@ -391,12 +477,26 @@ class LLMClient:
                         break
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
                     last_error = f"{type(exc).__name__}: {exc}"
+                    attempt_status, err_type = sanitize_error_type(exc)
+                    self._record_attempt(
+                        route,
+                        attempt_started,
+                        status=attempt_status,
+                        error_type=err_type,
+                    )
                     if attempt < route.retries:
                         self._sleep_backoff(route.backoff_sec, attempt, global_deadline)
                     else:
                         break
                 except Exception as exc:  # noqa: BLE001
                     last_error = f"{type(exc).__name__}: {exc}"
+                    attempt_status, err_type = sanitize_error_type(exc)
+                    self._record_attempt(
+                        route,
+                        attempt_started,
+                        status=attempt_status,
+                        error_type=err_type,
+                    )
                     break
 
             attempt_log.append(
@@ -404,6 +504,7 @@ class LLMClient:
             )
 
         summary = "\n  ".join(attempt_log)
+        self.last_telemetry = self.build_stage_telemetry(profile, status_override="failed")
         raise LLMError(f"All LLM routes failed for profile '{profile}'.\n  {summary}")
 
     @staticmethod

@@ -8,11 +8,30 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from factory_engine.stages.code_fix import run_code_fix
-from factory_engine.stages.planner import run_plan
-from factory_engine.stages.planner_revise import run_revise
-from factory_engine.stages.pr_review import run_pr_review
+from factory_engine.llm.telemetry import StageTelemetry, emit_telemetry, write_step_summary
+from factory_engine.stages.code_fix import CodeFixResult, run_code_fix
+from factory_engine.stages.planner import PlanResult, run_plan
+from factory_engine.stages.planner_revise import ReviseResult, run_revise
+from factory_engine.stages.pr_review import PRReviewResult, run_pr_review
 from factory_engine.stages.trigger_coder import run_trigger_coder
+
+
+def _stage_telemetry_env() -> tuple[str | None, str | None]:
+    summary = (os.environ.get("GITHUB_STEP_SUMMARY") or "").strip() or None
+    url = (os.environ.get("FACTORY_TELEMETRY_URL") or "").strip() or None
+    return summary, url
+
+
+def _publish_stage_telemetry(
+    result_telemetry: StageTelemetry | None,
+    telemetry_holder: list[StageTelemetry],
+) -> None:
+    telemetry = result_telemetry or (telemetry_holder[-1] if telemetry_holder else None)
+    if telemetry is None:
+        return
+    summary_path, telemetry_url = _stage_telemetry_env()
+    write_step_summary(telemetry, summary_path)
+    emit_telemetry(telemetry, telemetry_url)
 
 
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
@@ -276,20 +295,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if not requirement.strip():
             parser.error("--requirement or REQUIREMENT/PROMPT_TEXT env var is required for 'plan'.")
-        result = run_plan(
-            target_dir=target_dir,
-            factory_dir=factory_dir,
-            requirement=requirement,
-            raw_slug=(
-                args.slug if args.slug is not None else os.environ.get("RAW_SLUG", "")
-            ),
-            requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
-            model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
-            run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
-            base_branch=args.base_branch or os.environ.get("BASE_BRANCH") or "main",
-            dry_run=args.dry_run,
-        )
+        telemetry_holder: list[StageTelemetry] = []
+        result: PlanResult | None = None
+        try:
+            result = run_plan(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                requirement=requirement,
+                raw_slug=(
+                    args.slug if args.slug is not None else os.environ.get("RAW_SLUG", "")
+                ),
+                requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
+                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                base_branch=args.base_branch or os.environ.get("BASE_BRANCH") or "main",
+                dry_run=args.dry_run,
+                telemetry_holder=telemetry_holder,
+            )
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
         print(
             f"[factory-engine] plan complete: plan_id={result.plan_id} "
             f"branch={result.branch_name} pr=#{result.pr_number}"
@@ -310,18 +338,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.comment_body is not None
             else os.environ.get("COMMENT_BODY", "")
         )
-        result = run_revise(
-            target_dir=target_dir,
-            factory_dir=factory_dir,
-            pr_number=int(raw_pr),
-            head_ref=head_ref,
-            comment_body=comment_body,
-            requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
-            model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
-            run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
-            dry_run=args.dry_run,
-        )
+        telemetry_holder: list[StageTelemetry] = []
+        result: ReviseResult | None = None
+        try:
+            result = run_revise(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                pr_number=int(raw_pr),
+                head_ref=head_ref,
+                comment_body=comment_body,
+                requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
+                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                dry_run=args.dry_run,
+                telemetry_holder=telemetry_holder,
+            )
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
         print(
             f"[factory-engine] revise complete: plan_id={result.plan_id} "
             f"pr=#{result.pr_number} commit={result.commit_sha}"
@@ -372,19 +409,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
         if not raw_pr:
             parser.error("--pr-number or PR_NUMBER environment variable is required for 'review'.")
-        result = run_pr_review(
-            target_dir=target_dir,
-            factory_dir=factory_dir,
-            pr_number=int(raw_pr),
-            pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
-            run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            test_status=args.test_status or os.environ.get("TEST_STATUS"),
-            model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
-            head_ref=os.environ.get("HEAD_REF", ""),
-            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
-            dry_run=args.dry_run,
-            summary_out=args.summary_out,
-        )
+        telemetry_holder: list[StageTelemetry] = []
+        result: PRReviewResult | None = None
+        try:
+            result = run_pr_review(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                pr_number=int(raw_pr),
+                pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                test_status=args.test_status or os.environ.get("TEST_STATUS"),
+                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                head_ref=os.environ.get("HEAD_REF", ""),
+                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                dry_run=args.dry_run,
+                summary_out=args.summary_out,
+                telemetry_holder=telemetry_holder,
+            )
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
         gh_output = os.environ.get("GITHUB_OUTPUT", "").strip()
         if gh_output:
             with Path(gh_output).open("a", encoding="utf-8") as fh:
@@ -412,27 +458,36 @@ def main(argv: Sequence[str] | None = None) -> int:
             feedback = os.environ.get("FEEDBACK") or os.environ.get("COMMENT_BODY") or ""
 
         repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
-        result = run_code_fix(
-            target_dir=target_dir,
-            factory_dir=factory_dir,
-            cursor_api_key=os.environ.get("CURSOR_API_KEY", ""),
-            repo=repo,
-            pr_number=int(raw_pr),
-            head_ref=head_ref,
-            trigger_source=args.trigger_source,
-            feedback=feedback,
-            max_retries=args.max_retries,
-            pr_url=os.environ.get("PR_URL", ""),
-            cursor_model=(
-                args.cursor_model
-                if args.cursor_model is not None
-                else os.environ.get("CURSOR_MODEL", "")
-            ),
-            requirement_id=os.environ.get("REQUIREMENT_ID") or None,
-            run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
-            dry_run=args.dry_run,
-        )
+        telemetry_holder: list[StageTelemetry] = []
+        result: CodeFixResult | None = None
+        try:
+            result = run_code_fix(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                cursor_api_key=os.environ.get("CURSOR_API_KEY", ""),
+                repo=repo,
+                pr_number=int(raw_pr),
+                head_ref=head_ref,
+                trigger_source=args.trigger_source,
+                feedback=feedback,
+                max_retries=args.max_retries,
+                pr_url=os.environ.get("PR_URL", ""),
+                cursor_model=(
+                    args.cursor_model
+                    if args.cursor_model is not None
+                    else os.environ.get("CURSOR_MODEL", "")
+                ),
+                requirement_id=os.environ.get("REQUIREMENT_ID") or None,
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                dry_run=args.dry_run,
+                telemetry_holder=telemetry_holder,
+            )
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
         print(
             f"[factory-engine] fix-pr complete: pr=#{result.pr_number} "
             f"source={result.trigger_source} dispatched={result.dispatched} "

@@ -220,6 +220,33 @@ def extract_plan_reference(
     return rel_path, f"Approved Plan ({rel_path}):\n\n{content}"
 
 
+_LOCKFILE_NAMES = frozenset({
+    "package-lock.json",
+    "uv.lock",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+})
+
+
+def strip_lockfile_diffs(diff_text: str) -> str:
+    """Exclude noisy auto-generated lockfile sections from a unified git diff."""
+    if not diff_text:
+        return diff_text
+    sections = re.split(r"(?m)^(?=diff --git )", diff_text)
+    kept: list[str] = []
+    for section in sections:
+        if not section:
+            continue
+        first_line = section.splitlines()[0]
+        match = re.match(r"^diff --git a/.+? b/(.+)$", first_line)
+        if match:
+            filename = match.group(1).rsplit("/", 1)[-1]
+            if filename in _LOCKFILE_NAMES:
+                continue
+        kept.append(section)
+    return "".join(kept)
+
+
 def truncate_diff(diff_text: str, max_chars: int = MAX_DIFF_CHARS) -> str:
     """Keep diff within a safe size for single-pass LLM review."""
     if len(diff_text) > max_chars:
@@ -264,7 +291,8 @@ def build_review_prompts(
             f"{bundle.archetype_skill}"
         )
 
-    truncated = truncate_diff(diff_text)
+    cleaned_diff = strip_lockfile_diffs(diff_text)
+    truncated = truncate_diff(cleaned_diff or "(Only lockfile changes in diff.)")
     user_prompt = (
         f"{plan_context}\n\n"
         f"---\n"

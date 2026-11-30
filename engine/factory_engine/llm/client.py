@@ -102,6 +102,8 @@ class GeminiAdapter(ProviderAdapter):
         candidates = result.get("candidates", [])
         if not candidates:
             raise ValueError("Gemini returned no candidates")
+        if candidates[0].get("finishReason") == "MAX_TOKENS":
+            raise ValueError("Gemini response truncated (finishReason=MAX_TOKENS)")
         parts = (candidates[0].get("content") or {}).get("parts") or []
         text = "\n".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
         if not text:

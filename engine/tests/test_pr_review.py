@@ -498,3 +498,72 @@ def test_run_pr_review_catches_protected_rename_and_ignores_weakened_pr_config(
     assert result.verdict == "CHANGES_REQUESTED"
     assert result.p0_count == 2
     assert result.needs_fix is False
+
+
+def test_review_prompt_orders_required_changes_before_strengths(tmp_path: Path) -> None:
+    from factory_engine.config import FactoryConfig
+    from factory_engine.stages.pr_review import build_review_prompts
+
+    system_prompt, _ = build_review_prompts(
+        diff_text="diff --git a/a.py b/a.py\n+x = 1\n",
+        plan_context="No plan",
+        config=FactoryConfig(),
+        factory_dir=tmp_path,
+    )
+    blocking_idx = system_prompt.index("### Blocking Issues (Must Fix Before Merge)")
+    strengths_idx = system_prompt.index("### What Looks Good (Key Strengths)")
+    assert blocking_idx < strengths_idx
+    assert "at most 3 short bullets" in system_prompt
+
+
+@respx.mock
+def test_run_pr_review_downgrades_empty_changes_requested(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = "diff --git a/src/app.py b/src/app.py\n+x = 1\n"
+    gh.get_pull_request.return_value = {"body": "", "base": {"ref": "main"}}
+    gh.comment_on_pr.return_value = {"html_url": "https://github.com/org/repo/pull/12#issuecomment-1"}
+
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        "## Automated Code Review Summary\n"
+                                        "- **Approved Plan Checked:** None referenced\n"
+                                        "- **Verdict:** `CHANGES_REQUESTED`\n\n"
+                                        "### Blocking Issues (Must Fix Before Merge)\n"
+                                    )
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+        )
+    )
+
+    result = run_pr_review(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=12,
+        github_client=gh,
+        llm_client=_reviewer_client(),
+    )
+
+    assert result.verdict == "PENDING"
+    assert result.p0_count == 0
+    assert result.p1_count == 0
+    assert "downgraded to `PENDING`" in result.comment_body

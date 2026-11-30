@@ -72,7 +72,7 @@ def _default_routes(
             base_url="https://generativelanguage.googleapis.com/v1beta",
             model="gemini-4-hydrogen",
             api_key_env="GEMINI_API_KEY",
-            max_tokens=max_tokens,
+            max_tokens=16384,
             timeout_sec=gemini_timeout_sec,
             retries=gemini_retries,
             backoff_sec=15.0,

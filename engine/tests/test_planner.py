@@ -113,6 +113,26 @@ def test_count_open_questions_nested_subheadings() -> None:
 """
     assert count_open_questions(md_nested) == 2
 
+    md_numbered_and_resolved = """## 1. Clarifying Questions and Assumptions
+
+### Clarifying Questions
+1. Should "Approve & Merge" require a confirmation dialog? *(Recommended default: confirm.)*
+* Where should the panel be mounted? *(Recommended default: requirement detail page.)*
+
+### Assumptions
+- Validate inputs with Zod.
+"""
+    assert count_open_questions(md_numbered_and_resolved) == 2
+
+    assert count_open_questions("### Clarifying Questions\nNone\n### Assumptions\n- Zod.") == 0
+    assert count_open_questions("### Clarifying Questions\n\n### Assumptions\n- Zod.") == 0
+    assert (
+        count_open_questions(
+            "### Clarifying Questions\n- None\n\n### Assumptions\n- Confirmation dialog required."
+        )
+        == 0
+    )
+
 
 @respx.mock
 def test_run_plan_writes_config_dir_creates_branch_and_posts_callback(

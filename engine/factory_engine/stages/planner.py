@@ -22,7 +22,11 @@ _BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 _DEFAULT_PLANNER_SYSTEM_PROMPT = """You are a software planning assistant.
 
 Produce a concise plan for the requirement below. Include:
-1. Clarifying questions and assumptions
+1. Clarifying questions and assumptions (with ### Clarifying Questions and ### Assumptions):
+   - Use ### Clarifying Questions for 1-4 concise questions on any open product, UX,
+     edge-case, auth/permission, integration, or scope trade-off, each with a
+     *(Recommended default: ...)* in parentheses. Write - None ONLY if zero ambiguity exists.
+   - Use ### Assumptions ONLY for low-risk technical defaults dictated by codebase/skills.
 2. Scope and non-goals
 3. Testable acceptance criteria
 4. Proposed implementation steps

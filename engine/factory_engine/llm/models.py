@@ -55,7 +55,16 @@ def _default_routes(
     *,
     gemini_timeout_sec: float = 120.0,
     gemini_retries: int = 1,
+    gemini_flash_timeout_sec: float | None = None,
+    gemini_flash_retries: int | None = None,
+    gemini_flash_backoff_sec: float = 10.0,
 ) -> list[RouteConfig]:
+    flash_timeout = (
+        gemini_flash_timeout_sec if gemini_flash_timeout_sec is not None else gemini_timeout_sec
+    )
+    flash_retries = (
+        gemini_flash_retries if gemini_flash_retries is not None else gemini_retries
+    )
     return [
         RouteConfig(
             name="gemini-hydrogen",
@@ -75,9 +84,9 @@ def _default_routes(
             model="gemini-3.8-flash",
             api_key_env="GEMINI_API_KEY",
             max_tokens=max_tokens,
-            timeout_sec=gemini_timeout_sec,
-            retries=gemini_retries,
-            backoff_sec=10.0,
+            timeout_sec=flash_timeout,
+            retries=flash_retries,
+            backoff_sec=gemini_flash_backoff_sec,
         ),
         RouteConfig(
             name="groq-oss",
@@ -85,7 +94,7 @@ def _default_routes(
             base_url="https://api.groq.com/openai/v1",
             model="openai/gpt-oss-120b",
             api_key_env="GROQ_API_KEY",
-            max_input_chars=20000,
+            max_input_chars=36000,
             max_tokens=max_tokens,
             timeout_sec=120.0,
             retries=1,
@@ -143,7 +152,14 @@ DEFAULT_PROFILES_CONFIG = LLMProfilesConfig(
     profiles={
         "planner": ProfileRoutes(routes=_default_routes(8192)),
         "reviewer": ProfileRoutes(
-            routes=_default_routes(8192, gemini_timeout_sec=60.0, gemini_retries=0),
+            routes=_default_routes(
+                8192,
+                gemini_timeout_sec=60.0,
+                gemini_retries=0,
+                gemini_flash_timeout_sec=45.0,
+                gemini_flash_retries=1,
+                gemini_flash_backoff_sec=5.0,
+            ),
             global_timeout_sec=240.0,
         ),
         "default": ProfileRoutes(routes=_default_routes(8192)),

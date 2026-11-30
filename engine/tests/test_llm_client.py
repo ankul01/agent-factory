@@ -263,12 +263,16 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
         "nvidia-minimax",
         "nvidia-nemotron",
     ]
-    for gemini_route in reviewer_routes[:2]:
-        assert gemini_route.max_tokens == 8192
-        assert gemini_route.timeout_sec == 60.0
-        assert gemini_route.retries == 0
+    assert reviewer_routes[0].max_tokens == 8192
+    assert reviewer_routes[0].timeout_sec == 60.0
+    assert reviewer_routes[0].retries == 0
+    assert reviewer_routes[1].max_tokens == 8192
+    assert reviewer_routes[1].timeout_sec == 45.0
+    assert reviewer_routes[1].retries == 1
+    assert reviewer_routes[1].backoff_sec == 5.0
     assert reviewer_routes[2].name == "groq-oss"
     assert reviewer_routes[2].max_tokens == 8192
+    assert reviewer_routes[2].max_input_chars == 36000
     for nvidia_route in reviewer_routes[3:6]:
         assert nvidia_route.retries == 0
         assert nvidia_route.timeout_sec == 45.0

@@ -15,6 +15,11 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.client import LLMClient, LLMError
+from factory_engine.llm.telemetry import (
+    StageTelemetry,
+    append_pr_telemetry_footer,
+    build_stage_telemetry,
+)
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
@@ -77,6 +82,7 @@ class PRReviewResult:
     plan_path: str | None
     needs_fix: bool = False
     protected_violations: list[str] = field(default_factory=list)
+    stage_telemetry: StageTelemetry | None = None
 
 
 _DIFF_GIT_HEADER_RE = re.compile(
@@ -351,6 +357,7 @@ def run_pr_review(
     dry_run: bool = False,
     summary_out: Path | None = None,
     base_ref: str | None = None,
+    telemetry_holder: list[StageTelemetry] | None = None,
 ) -> PRReviewResult:
     """Execute the automated PR review stage for `pr_number`."""
     target_path = Path(target_dir).resolve()
@@ -386,6 +393,9 @@ def run_pr_review(
             model_used=None,
             route_name=None,
             plan_path=None,
+            stage_telemetry=build_stage_telemetry(
+                "pr_review", [], wall_clock_ms=0, status_override="success"
+            ),
         )
 
     if not pr_body and gh.repo:
@@ -410,6 +420,7 @@ def run_pr_review(
     review_text: str | None = None
     model_used: str | None = None
     route_name: str | None = None
+    stage_telemetry: StageTelemetry | None = None
 
     try:
         response = llm.generate(
@@ -421,7 +432,11 @@ def run_pr_review(
         review_text = response.text
         model_used = response.model
         route_name = response.route_name
+        stage_telemetry = llm.build_stage_telemetry("pr_review")
     except LLMError as exc:
+        stage_telemetry = llm.build_stage_telemetry("pr_review", status_override="failed")
+        if telemetry_holder is not None:
+            telemetry_holder.append(stage_telemetry)
         print(f"[pr-review] LLM waterfall failed; posting fallback notice: {exc}")
 
     effective_run_url = run_url or _default_run_url()
@@ -487,6 +502,8 @@ def run_pr_review(
     else:
         needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0
 
+    comment_body = append_pr_telemetry_footer(comment_body, stage_telemetry)
+
     if resolved_summary is not None and needs_fix:
         resolved_summary.parent.mkdir(parents=True, exist_ok=True)
         resolved_summary.write_text(
@@ -523,6 +540,7 @@ def run_pr_review(
         plan_path=plan_path,
         needs_fix=needs_fix,
         protected_violations=violations,
+        stage_telemetry=stage_telemetry,
     )
 
 

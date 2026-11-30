@@ -12,6 +12,7 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.client import LLMClient, strip_code_fences
+from factory_engine.llm.telemetry import StageTelemetry, append_pr_telemetry_footer
 from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner import count_open_questions, resolve_plan_path
@@ -49,6 +50,7 @@ class ReviseResult:
     open_questions_count: int
     model_used: str
     route_name: str
+    stage_telemetry: StageTelemetry | None = None
 
 
 def extract_revise_feedback(comment_body: str) -> str:
@@ -143,6 +145,7 @@ def run_revise(
     github_client: GitHubClient | None = None,
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
+    telemetry_holder: list[StageTelemetry] | None = None,
 ) -> ReviseResult:
     """Execute the `planner_revise` stage on an open `plan/*` PR."""
     if not head_ref.startswith("plan/"):
@@ -174,6 +177,7 @@ def run_revise(
         factory_dir=factory_path,
     )
 
+    stage_telemetry: StageTelemetry | None = None
     try:
         response = llm.generate(
             profile="planner",
@@ -181,7 +185,11 @@ def run_revise(
             user_prompt=user_prompt,
             model_override=model_override or None,
         )
+        stage_telemetry = llm.build_stage_telemetry("planner_revise")
     except Exception as exc:
+        stage_telemetry = llm.build_stage_telemetry("planner_revise", status_override="failed")
+        if telemetry_holder is not None:
+            telemetry_holder.append(stage_telemetry)
         if not dry_run:
             _send_revise_callback(
                 gh=gh,
@@ -252,13 +260,16 @@ def run_revise(
             _run_git(["push", "origin", f"HEAD:{head_ref}"], cwd=target_path)
         commit_sha = _run_git(["rev-parse", "--short", "HEAD"], cwd=target_path)
 
-        reply_body = format_revise_reply(
-            plan_path=rel_plan_path,
-            model=response.model,
-            route_name=response.route_name,
-            commit_sha=commit_sha,
-            run_url=run_url,
-            changed=has_changes,
+        reply_body = append_pr_telemetry_footer(
+            format_revise_reply(
+                plan_path=rel_plan_path,
+                model=response.model,
+                route_name=response.route_name,
+                commit_sha=commit_sha,
+                run_url=run_url,
+                changed=has_changes,
+            ),
+            stage_telemetry,
         )
         created_comment = gh.comment_on_pr(pr_number, reply_body)
         comment_url = created_comment.get("html_url")
@@ -288,6 +299,7 @@ def run_revise(
         open_questions_count=open_questions,
         model_used=response.model,
         route_name=response.route_name,
+        stage_telemetry=stage_telemetry,
     )
 
 

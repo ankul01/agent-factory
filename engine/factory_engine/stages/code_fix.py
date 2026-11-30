@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -13,6 +14,7 @@ from factory_engine.config import FactoryConfig, load_config
 from factory_engine.cursor.client import CursorClient, CursorClientError
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
+from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
@@ -40,6 +42,21 @@ class CodeFixResult:
     cursor_run_id: str | None
     cursor_tracking_url: str | None
     comment_url: str | None
+    stage_telemetry: StageTelemetry | None = None
+
+
+def _code_fix_telemetry(
+    started: float,
+    *,
+    dispatched: bool,
+) -> StageTelemetry:
+    wall_ms = max(0, int((time.monotonic() - started) * 1000))
+    return build_stage_telemetry(
+        "code_fix",
+        [],
+        wall_clock_ms=wall_ms,
+        status_override="success" if dispatched else "failed",
+    )
 
 
 def count_autofix_attempts(comments: list[dict[str, Any]]) -> int:
@@ -156,11 +173,13 @@ def run_code_fix(
     cursor_client: CursorClient | None = None,
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
+    telemetry_holder: list[StageTelemetry] | None = None,
 ) -> CodeFixResult:
     """Dispatch a Cursor Cloud Agent to fix an open PR, enforcing auto-fix retry caps."""
     if max_retries < 0:
         raise ValueError("max_retries must be non-negative.")
 
+    stage_started = time.monotonic()
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
@@ -210,6 +229,7 @@ def run_code_fix(
             cursor_run_id=None,
             cursor_tracking_url=None,
             comment_url=comment_url,
+            stage_telemetry=_code_fix_telemetry(stage_started, dispatched=False),
         )
 
     prompt_text = build_code_fix_prompt(
@@ -234,6 +254,7 @@ def run_code_fix(
             cursor_run_id=None,
             cursor_tracking_url=None,
             comment_url=None,
+            stage_telemetry=_code_fix_telemetry(stage_started, dispatched=False),
         )
 
     client = cursor_client or CursorClient(
@@ -251,6 +272,9 @@ def run_code_fix(
         )
     except CursorClientError as exc:
         err_msg = str(exc)
+        failed_telemetry = _code_fix_telemetry(stage_started, dispatched=False)
+        if telemetry_holder is not None:
+            telemetry_holder.append(failed_telemetry)
         _send_fix_callback(
             repo=repo,
             slug=slug,
@@ -301,6 +325,7 @@ def run_code_fix(
         cursor_run_id=launch.run_id,
         cursor_tracking_url=launch.tracking_url,
         comment_url=comment_url,
+        stage_telemetry=_code_fix_telemetry(stage_started, dispatched=True),
     )
 
 

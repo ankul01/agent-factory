@@ -263,7 +263,7 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
         "nvidia-minimax",
         "nvidia-nemotron",
     ]
-    assert reviewer_routes[0].max_tokens == 8192
+    assert reviewer_routes[0].max_tokens == 16384
     assert reviewer_routes[0].timeout_sec == 60.0
     assert reviewer_routes[0].retries == 0
     assert reviewer_routes[1].max_tokens == 8192
@@ -276,3 +276,59 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
     for nvidia_route in reviewer_routes[3:6]:
         assert nvidia_route.retries == 0
         assert nvidia_route.timeout_sec == 45.0
+
+
+@respx.mock
+def test_gemini_adapter_max_tokens_triggers_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+
+    routes = [
+        RouteConfig(
+            name="gemini-hydrogen",
+            adapter="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model="gemini-4-hydrogen",
+            api_key_env="GEMINI_API_KEY",
+            max_tokens=16384,
+            retries=0,
+        ),
+        RouteConfig(
+            name="groq-oss",
+            adapter="openai_compat",
+            base_url="https://api.groq.com/openai/v1",
+            model="openai/gpt-oss-120b",
+            api_key_env="GROQ_API_KEY",
+            max_tokens=8192,
+            retries=0,
+        ),
+    ]
+
+    gemini_call = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "MAX_TOKENS",
+                        "content": {"parts": [{"text": "Half-written review..."}]},
+                    }
+                ]
+            },
+        )
+    )
+    groq_call = respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Complete fallback review"}}]},
+        )
+    )
+
+    client = LLMClient(config=_make_config(routes))
+    resp = client.generate(system_prompt="sys", user_prompt="usr")
+    assert gemini_call.call_count == 1
+    assert groq_call.call_count == 1
+    assert resp.route_name == "groq-oss"
+    assert resp.text == "Complete fallback review"

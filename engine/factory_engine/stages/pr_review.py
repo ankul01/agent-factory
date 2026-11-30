@@ -34,21 +34,22 @@ Even if all things look fine and there are no blocking issues, always provide de
 review comments and appreciation for what is well implemented.
 Tag any critical blocking issues with `[P0]` and important non-blocking issues with `[P1]`.
 
-Format your output strictly in this Markdown structure:
+Format your output strictly in this Markdown structure (put Required Changes / Blocking Issues \
+FIRST, and keep Key Strengths concise with at most 3 short bullets):
 
 ## Automated Code Review Summary
 - **Approved Plan Checked:** <path or "None referenced">
 - **Verdict:** `APPROVED` or `CHANGES_REQUESTED`
 
-### What Looks Good (Key Strengths)
-- <Detail what is implemented well: architecture, annotations, validation, test coverage, etc.>
-- <Concrete praise referencing specific files and classes in the diff>
+### Blocking Issues (Must Fix Before Merge)
+- <Only list critical bugs or violated requirements tagged with `[P0]` or `[P1]`. \
+Else write "None - ready to merge.">
 
 ### Minor Feedback & Suggestions (Optional / Non-Blocking)
 - <Constructive suggestions, code style tips, future improvements, or "None">
 
-### Blocking Issues (Must Fix Before Merge)
-- <Only list critical bugs or violated requirements. Else write "None - ready to merge.">"""
+### What Looks Good (Key Strengths)
+- <Up to 3 short bullets referencing specific files and classes in the diff>"""
 
 
 @dataclass(frozen=True)
@@ -437,6 +438,18 @@ def run_pr_review(
         if review_text
         else ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
     )
+    if metrics.verdict == "CHANGES_REQUESTED" and metrics.p0_count == 0 and metrics.p1_count == 0:
+        print(
+            "[pr-review] Warning: review verdict is CHANGES_REQUESTED with 0 [P0]/[P1] findings; "
+            "treating as incomplete review and downgrading verdict to PENDING."
+        )
+        metrics = ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
+        incomplete_note = (
+            "> **Warning:** Automated review returned `CHANGES_REQUESTED` without any "
+            "`[P0]` or `[P1]` findings (likely incomplete); verdict downgraded to `PENDING` "
+            "for human review.\n\n"
+        )
+        comment_body = incomplete_note + comment_body
     if is_truncated and metrics.verdict == "APPROVED":
         metrics = ReviewMetrics(
             verdict="PENDING",

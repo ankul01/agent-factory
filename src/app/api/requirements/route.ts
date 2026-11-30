@@ -149,6 +149,7 @@ export async function GET(request: Request) {
             name: proj.name,
             repoOwner: proj.repoOwner,
             repoName: proj.repoName,
+            defaultBranch: proj.defaultBranch,
             deployMode: deployModeByProjectId.get(proj.id) ?? "cloud",
           }
         : null,

@@ -7,7 +7,8 @@ export type DeployMode = (typeof DEPLOY_MODES)[number];
 const deployModeSchema = z.enum(DEPLOY_MODES);
 
 export function parseDeployModeFromAgentFactoryYaml(yamlText: string): DeployMode {
-  const lineMatch = /^\s*deploy_mode:\s*["']?(local|cloud)["']?\s*$/im.exec(yamlText);
+  const lineMatch =
+    /^\s*deploy_mode:\s*["']?(local|cloud)["']?(?:\s+#.*)?\s*$/im.exec(yamlText);
   if (!lineMatch) {
     return "cloud";
   }
@@ -19,9 +20,14 @@ export function mergeRequirementStatusForDeployMode(deployMode: DeployMode): "DE
   return deployMode === "local" ? "READY_FOR_LOCAL" : "DEPLOYING";
 }
 
-export function buildLocalTestCommand(branchName: string | null | undefined, merged: boolean): string {
+export function buildLocalTestCommand(
+  branchName: string | null | undefined,
+  merged: boolean,
+  defaultBranch = "main",
+): string {
+  const base = defaultBranch.trim() || "main";
   if (merged) {
-    return "git pull origin main";
+    return `git pull origin ${base}`;
   }
   const branch = branchName?.trim();
   if (!branch) {
@@ -36,16 +42,57 @@ export type DeployModeResolver = (
   defaultBranch: string,
 ) => Promise<DeployMode>;
 
+const DEPLOY_MODE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+type DeployModeCacheEntry = { mode: DeployMode; expiresAt: number };
+
+const deployModeCache = new Map<string, DeployModeCacheEntry>();
+
+function deployModeCacheKey(owner: string, repo: string): string {
+  return `${owner}/${repo}`.toLowerCase();
+}
+
+function getCachedDeployMode(owner: string, repo: string, allowStale: boolean): DeployMode | null {
+  const entry = deployModeCache.get(deployModeCacheKey(owner, repo));
+  if (!entry) {
+    return null;
+  }
+  if (allowStale || entry.expiresAt > Date.now()) {
+    return entry.mode;
+  }
+  return null;
+}
+
+function setCachedDeployMode(owner: string, repo: string, mode: DeployMode): void {
+  deployModeCache.set(deployModeCacheKey(owner, repo), {
+    mode,
+    expiresAt: Date.now() + DEPLOY_MODE_CACHE_TTL_MS,
+  });
+}
+
+/** Test-only: clear deploy_mode resolution cache. */
+export function clearDeployModeCacheForTests(): void {
+  deployModeCache.clear();
+}
+
 async function defaultDeployModeResolver(
   owner: string,
   repo: string,
   defaultBranch: string,
 ): Promise<DeployMode> {
+  const cachedFresh = getCachedDeployMode(owner, repo, false);
+  if (cachedFresh) {
+    return cachedFresh;
+  }
+
   const yamlText = await fetchRepositoryFileText(owner, repo, ".agent-factory.yml", defaultBranch);
   if (!yamlText) {
-    return "cloud";
+    const cachedStale = getCachedDeployMode(owner, repo, true);
+    return cachedStale ?? "cloud";
   }
-  return parseDeployModeFromAgentFactoryYaml(yamlText);
+  const mode = parseDeployModeFromAgentFactoryYaml(yamlText);
+  setCachedDeployMode(owner, repo, mode);
+  return mode;
 }
 
 let deployModeResolver: DeployModeResolver = defaultDeployModeResolver;

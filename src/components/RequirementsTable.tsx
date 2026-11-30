@@ -61,6 +61,7 @@ export interface RequirementListItem {
     name: string;
     repoOwner: string;
     repoName: string;
+    defaultBranch?: string;
     deployMode?: "cloud" | "local";
   } | null;
   latestPlanRun: {
@@ -172,14 +173,17 @@ export function RequirementsTable({
 
                 <td className="px-4 py-3 align-top">
                   <StatusBadge status={req.status} />
-                  {req.status === "READY_FOR_LOCAL" && req.project?.deployMode === "local" && (
-                    <CopyLocalTestCommand
-                      command={buildLocalTestCommand(
-                        primaryTask?.branchName ?? null,
-                        primaryTask?.status === "MERGED",
-                      )}
-                    />
-                  )}
+                  {req.project?.deployMode === "local" &&
+                    (req.status === "READY_FOR_LOCAL" ||
+                      (req.status === "IN_REVIEW" && Boolean(primaryTask?.branchName))) && (
+                      <CopyLocalTestCommand
+                        command={buildLocalTestCommand(
+                          primaryTask?.branchName ?? null,
+                          primaryTask?.status === "MERGED",
+                          req.project.defaultBranch ?? "main",
+                        )}
+                      />
+                    )}
                   {req.status === "FAILED" && req.failureReason && (
                     <p
                       className="mt-1 max-w-[200px] truncate text-xs text-rose-700"

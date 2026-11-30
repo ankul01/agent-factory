@@ -463,14 +463,21 @@ test("sanitizeHttpUrl, ambiguous fallback rejection, and stale deployment_status
 
 test("parseDeployModeFromAgentFactoryYaml and mergeRequirementStatusForDeployMode", async () => {
   const {
+    buildLocalTestCommand,
     mergeRequirementStatusForDeployMode,
     parseDeployModeFromAgentFactoryYaml,
     setDeployModeResolverForTests,
   } = await import("./factory-config");
 
   assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: local\n"), "local");
+  assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: local # offline only\n"), "local");
   assert.equal(parseDeployModeFromAgentFactoryYaml("deploy_mode: cloud\n"), "cloud");
   assert.equal(parseDeployModeFromAgentFactoryYaml("archetype: general\n"), "cloud");
+  assert.equal(
+    buildLocalTestCommand("feat/x", false, "develop"),
+    "git fetch && git checkout feat/x",
+  );
+  assert.equal(buildLocalTestCommand(null, true, "develop"), "git pull origin develop");
   assert.equal(mergeRequirementStatusForDeployMode("local"), "READY_FOR_LOCAL");
   assert.equal(mergeRequirementStatusForDeployMode("cloud"), "DEPLOYING");
 
@@ -480,6 +487,7 @@ test("parseDeployModeFromAgentFactoryYaml and mergeRequirementStatusForDeployMod
   } finally {
     setDeployModeResolverForTests(null);
   }
+
 });
 
 test("handlePullRequestWebhook sets READY_FOR_LOCAL when deploy_mode is local", async () => {

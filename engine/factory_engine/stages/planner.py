@@ -126,7 +126,7 @@ def build_planner_prompts(
     """Construct `(system_prompt, user_prompt)` using skill + `"planner"` stage prompt."""
     bundle = load_prompts(factory_dir, config.archetype, "planner")
     system_prompt = bundle.stage_prompt or _DEFAULT_PLANNER_SYSTEM_PROMPT
-    if bundle.archetype_skill and config.deploy_mode != "local":
+    if bundle.archetype_skill:
         system_prompt = (
             f"{system_prompt}\n\n"
             f"### Archetype Guidelines ({config.archetype})\n"
@@ -135,7 +135,9 @@ def build_planner_prompts(
     user_prompt = f"Requirement:\n{requirement.strip()}\n"
     if config.deploy_mode == "local":
         user_prompt += (
-            "\nRepository deploy_mode is `local` (local-first, no cloud deploy). "
+            "\n### deploy_mode: local\n"
+            "Repository deploy_mode is `local` (local-first, no cloud deploy). "
+            "This override supersedes any cloud deployment guidance in archetype skills. "
             "Omit managed-hosting deployment steps and live staging URL smoke tests from the plan "
             "unless explicitly requested.\n"
         )

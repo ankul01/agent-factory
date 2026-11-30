@@ -122,6 +122,7 @@ export default async function DashboardPage() {
     name: p.name,
     repoOwner: p.repoOwner,
     repoName: p.repoName,
+    defaultBranch: p.defaultBranch,
     deployMode: projectDeployModes[idx],
   }));
 
@@ -147,6 +148,7 @@ export default async function DashboardPage() {
             name: proj.name,
             repoOwner: proj.repoOwner,
             repoName: proj.repoName,
+            defaultBranch: proj.defaultBranch,
             deployMode: projectDeployModes[projectRows.findIndex((row) => row.id === proj.id)] ?? "cloud",
           }
         : null,

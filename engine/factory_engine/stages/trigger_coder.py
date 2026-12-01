@@ -93,7 +93,6 @@ def build_coder_prompt(
         else "verify all relevant tests and checks pass"
     )
     protected = ", ".join(dict.fromkeys([plan_path, *config.protected_paths]))
-    branch_hint = f"feat/{plan_id}-{task.id}" if task is not None else f"feat/{plan_id}"
 
     parts = [
         bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
@@ -103,11 +102,13 @@ def build_coder_prompt(
         ),
         (
             "Rules:\n"
-            f"1. Create a new feature branch `{branch_hint}` from `{base_branch}`.\n"
+            "1. Commit and push directly on the pre-checked-out branch provided by your "
+            "environment; do NOT run `git checkout -b` or switch branches.\n"
             f"2. Implement all tasks cleanly and {test_rule}.\n"
             f"3. Do NOT modify protected paths: {protected}.\n"
-            f"4. Open a Pull Request targeting `{base_branch}` that references `{plan_path}` "
-            f"and commit `{merge_commit_sha}` in the PR body, along with test results."
+            f"4. Let the environment's automatic PR creation open the Pull Request targeting "
+            f"`{base_branch}` (do not run `gh pr create` manually); ensure the PR description "
+            f"references `{plan_path}`, commit `{merge_commit_sha}`, and test results."
         ),
     ]
     if bundle.archetype_skill:

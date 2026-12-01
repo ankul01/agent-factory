@@ -12,63 +12,118 @@ function res(status: number, json: unknown = {}, bodyText = ""): GitHubHttpRespo
   };
 }
 
-function mockClient(handlers: {
-  getRepository?: () => GitHubHttpResponse;
-  getContent?: (path: string) => GitHubHttpResponse;
-  putContent?: (
-    path: string,
-    body: Record<string, unknown>,
-  ) => GitHubHttpResponse;
-}): GitHubClient {
+const HEAD_SHA = "head-commit-sha";
+const BASE_TREE_SHA = "base-tree-sha";
+const NEW_TREE_SHA = "new-tree-sha";
+const NEW_COMMIT_SHA = "new-commit-sha";
+const SEED_COMMIT_SHA = "seed-commit-sha";
+const CHILD_COMMIT_SHA = "child-commit-sha";
+
+function mockClient(handlers: Partial<{
+  getRepository: () => GitHubHttpResponse;
+  getRef: () => GitHubHttpResponse;
+  getCommit: (sha: string) => GitHubHttpResponse;
+  getTree: (treeSha: string) => GitHubHttpResponse;
+  createTree: (body: Record<string, unknown>) => GitHubHttpResponse;
+  createCommit: (body: Record<string, unknown>) => GitHubHttpResponse;
+  updateRef: (body: Record<string, unknown>) => GitHubHttpResponse;
+  putContent: (path: string, body: Record<string, unknown>) => GitHubHttpResponse;
+  getContent: (path: string) => GitHubHttpResponse;
+}>): GitHubClient & {
+  calls: {
+    createTree: number;
+    createCommit: number;
+    updateRef: number;
+    putContent: number;
+  };
+} {
+  const calls = {
+    createTree: 0,
+    createCommit: 0,
+    updateRef: 0,
+    putContent: 0,
+  };
+
   return {
+    calls,
     getRepository: async () =>
       handlers.getRepository?.() ?? res(200, { full_name: "owner/repo" }),
+    getRef: async () =>
+      handlers.getRef?.() ??
+      res(200, { object: { sha: HEAD_SHA, type: "commit" } }),
+    getCommit: async (_o, _r, sha) =>
+      handlers.getCommit?.(sha) ??
+      res(200, { sha, tree: { sha: BASE_TREE_SHA } }),
+    getTree: async (_o, _r, treeSha) =>
+      handlers.getTree?.(treeSha) ?? res(200, { sha: treeSha, tree: [] }),
+    createTree: async (_o, _r, body) => {
+      calls.createTree += 1;
+      return handlers.createTree?.(body) ?? res(201, { sha: NEW_TREE_SHA });
+    },
+    createCommit: async (_o, _r, body) => {
+      calls.createCommit += 1;
+      return (
+        handlers.createCommit?.(body) ?? res(201, { sha: NEW_COMMIT_SHA })
+      );
+    },
+    updateRef: async (_o, _r, _ref, body) => {
+      calls.updateRef += 1;
+      return handlers.updateRef?.(body) ?? res(200, { object: { sha: NEW_COMMIT_SHA } });
+    },
+    putContent: async (_o, _r, path, body) => {
+      calls.putContent += 1;
+      return (
+        handlers.putContent?.(path, body) ??
+        res(201, { commit: { sha: SEED_COMMIT_SHA } })
+      );
+    },
     getContent: async (_o, _r, path) =>
       handlers.getContent?.(path) ?? res(404, { message: "Not Found" }),
-    putContent: async (_o, _r, path, body) =>
-      handlers.putContent?.(path, body) ?? res(201, { content: { path } }),
   };
 }
 
-test("bootstrapRepositoryFiles creates all files on empty repository", async () => {
-  const templates = getBootstrapTemplates("python-local");
-  const paths = Object.keys(templates).sort();
+test("non-empty repo: single createTree, createCommit, updateRef when files missing", async () => {
+  const templates = getBootstrapTemplates("generic-local");
+  const paths = Object.keys(templates);
 
-  const putCalls: string[] = [];
   const client = mockClient({
-    getContent: () => res(404, { message: "Not Found" }),
-    putContent: (path) => {
-      putCalls.push(path);
-      return res(201, { content: { path } });
-    },
+    getTree: () =>
+      res(200, {
+        sha: BASE_TREE_SHA,
+        tree: [{ path: ".gitkeep", type: "blob", sha: "x" }],
+      }),
   });
 
   const outcome = await bootstrapRepositoryFiles({
     owner: "owner",
-    repo: "greenfield",
-    preset: "python-local",
+    repo: "repo",
+    preset: "generic-local",
     overwrite: false,
     client,
   });
 
-  assert.ok(outcome.status === "ok");
-  assert.deepEqual([...outcome.created].sort(), paths);
-  assert.equal(outcome.skipped.length, 0);
-  assert.equal(outcome.failed.length, 0);
-  assert.deepEqual(putCalls.sort(), paths);
+  assert.equal(outcome.status, "ok");
+  if (outcome.status !== "ok") return;
+  assert.equal(client.calls.createTree, 1);
+  assert.equal(client.calls.createCommit, 1);
+  assert.equal(client.calls.updateRef, 1);
+  assert.equal(client.calls.putContent, 0);
+  assert.equal(outcome.commitSha, NEW_COMMIT_SHA);
+  assert.equal(outcome.created.length, paths.length);
 });
 
-test("bootstrapRepositoryFiles skips existing files without overwrite", async () => {
+test("partially bootstrapped repo skips existing paths in one commit", async () => {
   const templates = getBootstrapTemplates("generic-local");
   const paths = Object.keys(templates).sort();
-  const existing = new Set([paths[0], paths[1]]);
+  const existingPath = paths[0];
+  assert.ok(existingPath);
 
   const client = mockClient({
-    getContent: (path) =>
-      existing.has(path)
-        ? res(200, { sha: `sha-${path}` })
-        : res(404, { message: "Not Found" }),
-    putContent: (path) => res(201, { content: { path } }),
+    getTree: () =>
+      res(200, {
+        sha: BASE_TREE_SHA,
+        tree: [{ path: existingPath, type: "blob", sha: "abc" }],
+      }),
   });
 
   const outcome = await bootstrapRepositoryFiles({
@@ -80,45 +135,54 @@ test("bootstrapRepositoryFiles skips existing files without overwrite", async ()
   });
 
   assert.equal(outcome.status, "ok");
-  assert.deepEqual([...outcome.skipped].sort(), [...existing].sort());
-  assert.equal(outcome.created.length, paths.length - existing.size);
+  if (outcome.status !== "ok") return;
+  assert.deepEqual(outcome.skipped, [existingPath]);
+  assert.equal(outcome.created.length, paths.length - 1);
+  assert.equal(client.calls.createTree, 1);
+  assert.equal(client.calls.createCommit, 1);
+  assert.equal(client.calls.updateRef, 1);
 });
 
-test("bootstrapRepositoryFiles returns 403 hint for workflows permission errors", async () => {
+test("all files exist without overwrite: zero git write calls", async () => {
+  const templates = getBootstrapTemplates("generic-local");
+  const paths = Object.keys(templates);
+
   const client = mockClient({
-    getContent: () => res(403, { message: "Workflows write permission required" }),
+    getTree: () =>
+      res(200, {
+        sha: BASE_TREE_SHA,
+        tree: paths.map((path) => ({ path, type: "blob", sha: path })),
+      }),
   });
 
   const outcome = await bootstrapRepositoryFiles({
     owner: "owner",
-    repo: "blocked",
+    repo: "complete",
     preset: "generic-local",
     overwrite: false,
     client,
   });
 
-  if (outcome.status !== "error") {
-    assert.fail("expected abort");
-  }
-  assert.equal(outcome.httpStatus, 403);
-  assert.match(outcome.message, /workflows: write/);
-  assert.ok(outcome.details);
+  assert.equal(outcome.status, "ok");
+  if (outcome.status !== "ok") return;
+  assert.equal(outcome.created.length, 0);
+  assert.equal(outcome.skipped.length, paths.length);
+  assert.equal(client.calls.createTree, 0);
+  assert.equal(client.calls.createCommit, 0);
+  assert.equal(client.calls.updateRef, 0);
+  assert.equal(outcome.commitSha, undefined);
 });
 
-test("bootstrapRepositoryFiles passes sha on PUT when overwrite is true", async () => {
+test("overwrite true commits all template files in one commit", async () => {
   const templates = getBootstrapTemplates("generic-local");
-  const paths = Object.keys(templates).sort();
-  const targetPath = paths[0];
-  const existingSha = "abc123sha";
+  const paths = Object.keys(templates);
 
-  const putBodies: Array<{ path: string; body: Record<string, unknown> }> = [];
   const client = mockClient({
-    getContent: (path) =>
-      res(200, { sha: path === targetPath ? existingSha : `sha-${path}` }),
-    putContent: (path, body) => {
-      putBodies.push({ path, body });
-      return res(200, { content: { path } });
-    },
+    getTree: () =>
+      res(200, {
+        sha: BASE_TREE_SHA,
+        tree: paths.map((path) => ({ path, type: "blob", sha: path })),
+      }),
   });
 
   const outcome = await bootstrapRepositoryFiles({
@@ -130,22 +194,29 @@ test("bootstrapRepositoryFiles passes sha on PUT when overwrite is true", async 
   });
 
   assert.equal(outcome.status, "ok");
-  const targetPut = putBodies.find((c) => c.path === targetPath);
-  assert.ok(targetPut);
-  assert.equal(targetPut.body.sha, existingSha);
+  if (outcome.status !== "ok") return;
+  assert.equal(outcome.created.length, paths.length);
+  assert.equal(outcome.skipped.length, 0);
+  assert.equal(client.calls.createTree, 1);
+  assert.equal(client.calls.createCommit, 1);
+  assert.equal(client.calls.updateRef, 1);
 });
 
-test("bootstrapRepositoryFiles treats empty-repo 409 on GET as missing content", async () => {
+test("empty repo: seed putContent, root commit, force updateRef", async () => {
   const templates = getBootstrapTemplates("generic-local");
-  const paths = Object.keys(templates).sort();
+  const paths = Object.keys(templates);
 
-  const putCalls: string[] = [];
+  let updateBody: Record<string, unknown> | undefined;
   const client = mockClient({
-    getContent: () =>
-      res(409, { message: "This repository is empty." }, "This repository is empty."),
-    putContent: (path) => {
-      putCalls.push(path);
-      return res(201, { content: { path } });
+    getRef: () =>
+      res(409, { message: "Git Repository is empty." }, "Git Repository is empty."),
+    createCommit: (body) => {
+      assert.deepEqual(body.parents, []);
+      return res(201, { sha: NEW_COMMIT_SHA });
+    },
+    updateRef: (body) => {
+      updateBody = body;
+      return res(200, { object: { sha: NEW_COMMIT_SHA } });
     },
   });
 
@@ -158,70 +229,104 @@ test("bootstrapRepositoryFiles treats empty-repo 409 on GET as missing content",
   });
 
   assert.equal(outcome.status, "ok");
-  assert.deepEqual([...outcome.created].sort(), paths);
-  assert.equal(outcome.skipped.length, 0);
-  assert.deepEqual(putCalls.sort(), paths);
+  if (outcome.status !== "ok") return;
+  assert.equal(client.calls.putContent, 1);
+  assert.equal(client.calls.createTree, 1);
+  assert.equal(client.calls.createCommit, 1);
+  assert.equal(client.calls.updateRef, 1);
+  assert.equal(updateBody?.force, true);
+  assert.equal(outcome.created.length, paths.length);
+  assert.equal(outcome.commitSha, NEW_COMMIT_SHA);
 });
 
-test("bootstrapRepositoryFiles returns workflows hint for Fine-Grained PAT 403 on workflow PUT", async () => {
+test("403 on workflow commit returns workflows write hint", async () => {
   const templates = getBootstrapTemplates("python-local");
-  const workflowPath = Object.keys(templates).find((p) =>
+  const hasWorkflow = Object.keys(templates).some((p) =>
     p.startsWith(".github/workflows/"),
   );
-  assert.ok(workflowPath, "expected a workflow template path");
+  assert.ok(hasWorkflow);
 
   const client = mockClient({
-    getContent: (path) =>
-      path === workflowPath
-        ? res(404, { message: "Not Found" })
-        : res(404, { message: "Not Found" }),
-    putContent: (path) =>
-      path === workflowPath
-        ? res(
-            403,
-            { message: "Resource not accessible by personal access token" },
-          )
-        : res(201, { content: { path } }),
+    createCommit: () =>
+      res(
+        403,
+        { message: "Resource not accessible by personal access token" },
+      ),
   });
 
   const outcome = await bootstrapRepositoryFiles({
     owner: "owner",
-    repo: "fg-pat",
+    repo: "blocked",
     preset: "python-local",
     overwrite: false,
     client,
   });
 
   if (outcome.status !== "error") {
-    assert.fail("expected abort on workflow PUT 403");
+    assert.fail("expected abort");
   }
   assert.equal(outcome.httpStatus, 403);
-  assert.match(outcome.message, /workflows: write/);
+  assert.equal(outcome.message, "Missing permission: workflows: write");
 });
 
-test("bootstrapRepositoryFiles continues after per-file 422 and records failed", async () => {
-  const templates = getBootstrapTemplates("generic-local");
-  const paths = Object.keys(templates).sort();
-  const failingPath = paths[0];
-
+test("401 is preserved on git operations", async () => {
   const client = mockClient({
-    getContent: () => res(404, { message: "Not Found" }),
-    putContent: (path) =>
-      path === failingPath
-        ? res(422, { message: "Invalid request" })
-        : res(201, { content: { path } }),
+    getRef: () => res(401, { message: "Bad credentials" }),
   });
 
   const outcome = await bootstrapRepositoryFiles({
     owner: "owner",
-    repo: "mixed",
+    repo: "auth",
+    preset: "generic-local",
+    overwrite: false,
+    client,
+  });
+
+  if (outcome.status !== "error") {
+    assert.fail("expected abort");
+  }
+  assert.equal(outcome.httpStatus, 401);
+});
+
+test("force updateRef 422 falls back to child commit on seed", async () => {
+  const templates = getBootstrapTemplates("generic-local");
+  const paths = Object.keys(templates);
+
+  let updateCalls = 0;
+  const client = mockClient({
+    getRef: () => {
+      if (updateCalls === 0) {
+        return res(409, { message: "Git Repository is empty." });
+      }
+      return res(200, { object: { sha: SEED_COMMIT_SHA } });
+    },
+    updateRef: (body) => {
+      updateCalls += 1;
+      if (updateCalls === 1 && body.force === true) {
+        return res(422, { message: "Reference update failed" });
+      }
+      return res(200, { object: { sha: CHILD_COMMIT_SHA } });
+    },
+    createCommit: (body) => {
+      if (Array.isArray(body.parents) && body.parents.length === 0) {
+        return res(201, { sha: NEW_COMMIT_SHA });
+      }
+      return res(201, { sha: CHILD_COMMIT_SHA });
+    },
+  });
+
+  const outcome = await bootstrapRepositoryFiles({
+    owner: "owner",
+    repo: "protected-main",
     preset: "generic-local",
     overwrite: false,
     client,
   });
 
   assert.equal(outcome.status, "ok");
-  assert.equal(outcome.failed.length, 1);
-  assert.equal(outcome.failed[0]?.path, failingPath);
-  assert.equal(outcome.created.length, paths.length - 1);
+  if (outcome.status !== "ok") return;
+  assert.equal(outcome.commitSha, CHILD_COMMIT_SHA);
+  assert.equal(outcome.created.length, paths.length);
+  assert.ok(client.calls.createCommit >= 2);
+  assert.ok(client.calls.updateRef >= 2);
 });

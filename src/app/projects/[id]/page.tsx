@@ -6,6 +6,7 @@ import { BootstrapRepoButton } from "@/components/BootstrapRepoButton";
 import { getDb } from "@/db";
 import { projects } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { isProjectBootstrapped } from "@/lib/bootstrap-repo";
 import { resolveDeployMode } from "@/lib/factory-config";
 
 export const dynamic = "force-dynamic";
@@ -38,11 +39,14 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
-  const deployMode = await resolveDeployMode(
-    project.repoOwner,
-    project.repoName,
-    project.defaultBranch,
-  );
+  const [deployMode, isBootstrapped] = await Promise.all([
+    resolveDeployMode(project.repoOwner, project.repoName, project.defaultBranch),
+    isProjectBootstrapped(
+      project.repoOwner,
+      project.repoName,
+      project.defaultBranch,
+    ),
+  ]);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -89,13 +93,20 @@ export default async function ProjectDetailPage({
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900">Actions</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Actions</h2>
+            {isBootstrapped && (
+              <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                Bootstrapped
+              </span>
+            )}
+          </div>
           <p className="mt-2 text-sm text-slate-600">
             Initialize a greenfield repository with Agent Factory workflow callers and
             configuration committed to <code className="font-mono text-xs">main</code>.
           </p>
           <div className="mt-4">
-            <BootstrapRepoButton projectId={project.id} />
+            <BootstrapRepoButton projectId={project.id} isBootstrapped={isBootstrapped} />
           </div>
         </section>
       </main>

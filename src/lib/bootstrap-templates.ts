@@ -140,12 +140,44 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Install dev dependencies
+        run: uv sync --group dev
 
       - name: Ruff
         run: uv run ruff check .
 
       - name: Pytest
         run: uv run pytest -q
+`;
+
+const PYPROJECT_TOML = `[project]
+name = "app"
+version = "0.1.0"
+description = "Greenfield Python project (bootstrap scaffold)"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+`;
+
+const TEST_SMOKE_PY = `"""Minimal smoke test so CI and pytest collect at least one test."""
+
+
+def test_smoke() -> None:
+    assert True
 `;
 
 /** Return path → file content for the given bootstrap preset (lexically ordered keys). */
@@ -160,6 +192,8 @@ export function getBootstrapTemplates(preset: BootstrapPreset): Record<string, s
 
   if (preset === "python-local") {
     shared[".github/workflows/ci.yml"] = CI_YML;
+    shared["pyproject.toml"] = PYPROJECT_TOML;
+    shared["tests/test_smoke.py"] = TEST_SMOKE_PY;
   }
 
   return Object.fromEntries(Object.entries(shared).sort(([a], [b]) => a.localeCompare(b)));

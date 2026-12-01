@@ -57,12 +57,33 @@ export async function POST(
     );
   }
 
-  const outcome = await bootstrapRepositoryFiles({
-    owner: project.repoOwner,
-    repo: project.repoName,
-    preset: parsed.data.preset,
-    overwrite: parsed.data.overwrite,
-  });
+  let outcome: Awaited<ReturnType<typeof bootstrapRepositoryFiles>>;
+  try {
+    outcome = await bootstrapRepositoryFiles({
+      owner: project.repoOwner,
+      repo: project.repoName,
+      preset: parsed.data.preset,
+      overwrite: parsed.data.overwrite,
+    });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Bootstrap request failed unexpectedly.";
+    const isConfig = message.includes("environment variable");
+    const isTimeout =
+      err instanceof Error &&
+      (err.name === "AbortError" || message.toLowerCase().includes("abort"));
+    return NextResponse.json(
+      {
+        status: "error",
+        message: isTimeout
+          ? "GitHub API request timed out."
+          : isConfig
+            ? message
+            : "Bootstrap request failed unexpectedly.",
+      },
+      { status: isTimeout ? 502 : 500 },
+    );
+  }
 
   if (outcome.status === "error") {
     return NextResponse.json(

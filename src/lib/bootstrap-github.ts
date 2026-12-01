@@ -2,9 +2,11 @@ const GITHUB_API_BASE = "https://api.github.com";
 const GITHUB_API_VERSION = "2026-03-10";
 
 function getGitHubPat(): string {
-  const pat = process.env.GITHUB_PAT;
+  const pat = process.env.GITHUB_PAT || process.env.GITHUB_TOKEN;
   if (!pat || pat.trim() === "") {
-    throw new Error("GITHUB_PAT environment variable is not configured.");
+    throw new Error(
+      "GITHUB_PAT (or GITHUB_TOKEN) environment variable is not configured.",
+    );
   }
   return pat.trim();
 }

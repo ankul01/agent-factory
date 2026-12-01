@@ -71,8 +71,12 @@ export function BootstrapRepoButton({ projectId }: BootstrapRepoButtonProps) {
           err.error ||
           `Bootstrap failed with status ${response.status}`;
         setError(message);
-        if (err.details) {
-          setErrorDetails(err.details);
+        if (err.details !== undefined && err.details !== null) {
+          setErrorDetails(
+            typeof err.details === "string"
+              ? err.details
+              : JSON.stringify(err.details),
+          );
         }
         return;
       }
@@ -121,8 +125,18 @@ export function BootstrapRepoButton({ projectId }: BootstrapRepoButtonProps) {
               )}
 
               {result && (
-                <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
-                  <p className="font-semibold">Bootstrap complete (branch: {result.branch})</p>
+                <div
+                  className={
+                    result.failed.length > 0
+                      ? "space-y-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+                      : "space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+                  }
+                >
+                  <p className="font-semibold">
+                    {result.failed.length > 0
+                      ? `Bootstrap completed with failures (branch: ${result.branch})`
+                      : `Bootstrap complete (branch: ${result.branch})`}
+                  </p>
                   {result.created.length > 0 && (
                     <div>
                       <p className="font-medium">Created</p>

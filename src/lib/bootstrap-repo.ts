@@ -99,9 +99,19 @@ function parseContentSha(res: GitHubHttpResponse): string | null {
   return typeof json?.sha === "string" && json.sha.length > 0 ? json.sha : null;
 }
 
-function isWorkflowPermissionError(res: GitHubHttpResponse): boolean {
+function isWorkflowPath(path: string): boolean {
+  return path.startsWith(".github/workflows/");
+}
+
+function isWorkflowPermissionError(
+  res: GitHubHttpResponse,
+  contentPath?: string,
+): boolean {
   if (res.status !== 403) {
     return false;
+  }
+  if (contentPath && isWorkflowPath(contentPath)) {
+    return true;
   }
   const msg = messageFromResponse(res).toLowerCase();
   return msg.includes("workflow") || msg.includes("workflows");
@@ -150,10 +160,10 @@ export async function bootstrapRepositoryFiles(options: {
     const getRes = await client.getContent(owner, repo, path, BOOTSTRAP_BRANCH);
 
     if (getRes.status === 401) {
-      return permissionAbort(getRes);
+      return permissionAbort(getRes, path);
     }
     if (getRes.status === 403) {
-      return permissionAbort(getRes);
+      return permissionAbort(getRes, path);
     }
 
     const exists = getRes.status === 200;
@@ -184,8 +194,8 @@ export async function bootstrapRepositoryFiles(options: {
 
     const putRes = await client.putContent(owner, repo, path, putBody);
 
-    if (putRes.status === 401 || (putRes.status === 403 && isWorkflowPermissionError(putRes))) {
-      return permissionAbort(putRes);
+    if (putRes.status === 401 || putRes.status === 403) {
+      return permissionAbort(putRes, path);
     }
 
     if (putRes.status === 409) {
@@ -210,14 +220,28 @@ export async function bootstrapRepositoryFiles(options: {
   };
 }
 
-function permissionAbort(res: GitHubHttpResponse): BootstrapAbortError {
+function permissionAbort(
+  res: GitHubHttpResponse,
+  contentPath?: string,
+): BootstrapAbortError {
   const details = messageFromResponse(res);
+  if (res.status === 401) {
+    return {
+      httpStatus: 401,
+      status: "error",
+      message:
+        "GitHub rejected the request because the token is invalid or expired.",
+      details,
+    };
+  }
   const workflowHint =
     "Your GitHub token does not have the `workflows: write` permission. Please update the token scopes in the project settings.";
   return {
     httpStatus: 403,
     status: "error",
-    message: isWorkflowPermissionError(res) ? workflowHint : "GitHub rejected the request due to insufficient permissions.",
+    message: isWorkflowPermissionError(res, contentPath)
+      ? workflowHint
+      : "GitHub rejected the request due to insufficient permissions.",
     details,
   };
 }

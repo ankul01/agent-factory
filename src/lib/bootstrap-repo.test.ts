@@ -31,6 +31,7 @@ function mockClient(handlers: Partial<{
   getContent: (path: string) => GitHubHttpResponse;
 }>): GitHubClient & {
   calls: {
+    getRef: number;
     createTree: number;
     createCommit: number;
     updateRef: number;
@@ -38,6 +39,7 @@ function mockClient(handlers: Partial<{
   };
 } {
   const calls = {
+    getRef: 0,
     createTree: 0,
     createCommit: 0,
     updateRef: 0,
@@ -48,9 +50,13 @@ function mockClient(handlers: Partial<{
     calls,
     getRepository: async () =>
       handlers.getRepository?.() ?? res(200, { full_name: "owner/repo" }),
-    getRef: async () =>
-      handlers.getRef?.() ??
-      res(200, { object: { sha: HEAD_SHA, type: "commit" } }),
+    getRef: async () => {
+      calls.getRef += 1;
+      return (
+        handlers.getRef?.() ??
+        res(200, { object: { sha: HEAD_SHA, type: "commit" } })
+      );
+    },
     getCommit: async (_o, _r, sha) =>
       handlers.getCommit?.(sha) ??
       res(200, { sha, tree: { sha: BASE_TREE_SHA } }),

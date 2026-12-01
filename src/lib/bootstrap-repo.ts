@@ -411,7 +411,7 @@ export async function bootstrapRepositoryFiles(options: {
     };
   }
 
-  const treeData = treeRes.data as { truncated?: unknown } | undefined;
+  const treeData = treeRes.json as { truncated?: boolean } | undefined;
   if (treeData?.truncated === true) {
     return {
       httpStatus: 502,

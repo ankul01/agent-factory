@@ -743,9 +743,29 @@ def test_build_coder_prompt_preserves_prebound_branch(tmp_path: Path) -> None:
         base_branch="main",
         config=FactoryConfig(),
         factory_dir=tmp_path,
+        coder_provider="cursor",
     )
 
     assert "feat/20261201-120000-sample" not in prompt
     assert "Create a new feature branch" not in prompt
     assert "do NOT run `git checkout -b`" in prompt
     assert "pre-checked-out branch" in prompt
+
+
+def test_build_coder_prompt_gemini_leaves_changes_uncommitted(tmp_path: Path) -> None:
+    from factory_engine.config import FactoryConfig
+    from factory_engine.stages.trigger_coder import build_coder_prompt
+
+    prompt = build_coder_prompt(
+        plan_id="20261201-120000-sample",
+        plan_path="docs/plans/20261201-120000-sample.md",
+        merge_commit_sha="deadbeef",
+        base_branch="main",
+        config=FactoryConfig(),
+        factory_dir=tmp_path,
+        coder_provider="gemini_cli",
+    )
+
+    assert "uncommitted" in prompt.lower()
+    assert "do not run `git commit`" in prompt.lower()
+    assert "pre-checked-out branch" not in prompt

@@ -344,6 +344,9 @@ export async function bootstrapRepositoryFiles(options: {
   if (refRes.status === 401) {
     return permissionAbort(refRes, false);
   }
+  if (refRes.status === 403) {
+    return permissionAbort(refRes, false);
+  }
 
   if (isEmptyRepositoryRef(refRes)) {
     return bootstrapEmptyRepository(client, owner, repo, templates, paths);
@@ -371,6 +374,9 @@ export async function bootstrapRepositoryFiles(options: {
   if (commitRes.status === 401) {
     return permissionAbort(commitRes, false);
   }
+  if (commitRes.status === 403) {
+    return permissionAbort(commitRes, false);
+  }
   if (commitRes.status !== 200) {
     return {
       httpStatus: 502,
@@ -391,6 +397,9 @@ export async function bootstrapRepositoryFiles(options: {
 
   const treeRes = await client.getTree(owner, repo, baseTreeSha);
   if (treeRes.status === 401) {
+    return permissionAbort(treeRes, false);
+  }
+  if (treeRes.status === 403) {
     return permissionAbort(treeRes, false);
   }
   if (treeRes.status !== 200) {

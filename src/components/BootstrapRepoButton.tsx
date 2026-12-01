@@ -104,9 +104,26 @@ export function BootstrapRepoButton({
         return;
       }
 
+      if (data.status === "error") {
+        const err = data as BootstrapErrorBody;
+        setError(err.message || "Bootstrap failed unexpectedly.");
+        if (err.details !== undefined && err.details !== null) {
+          setErrorDetails(
+            typeof err.details === "string"
+              ? err.details
+              : JSON.stringify(err.details),
+          );
+        }
+        setUiState("error");
+        return;
+      }
+
       const success = data as unknown as BootstrapSuccess;
+      const failedCount = Array.isArray(success.failed)
+        ? success.failed.length
+        : 0;
       setResult(success);
-      if (success.status === "ok" && success.failed.length === 0) {
+      if (success.status === "ok" && failedCount === 0) {
         setUiState("success");
         router.refresh();
       } else {
@@ -119,7 +136,10 @@ export function BootstrapRepoButton({
   };
 
   const showForm = uiState === "idle" || uiState === "submitting" || uiState === "error";
-  const isPartialFailure = result != null && result.failed.length > 0;
+  const isPartialFailure =
+    result != null &&
+    Array.isArray(result.failed) &&
+    result.failed.length > 0;
   const showSuccessSummary =
     uiState === "success" || (uiState === "error" && isPartialFailure);
 
@@ -196,7 +216,7 @@ export function BootstrapRepoButton({
                       </ul>
                     </div>
                   )}
-                  {result.failed.length > 0 && (
+                  {Array.isArray(result.failed) && result.failed.length > 0 && (
                     <div>
                       <p className="font-medium text-amber-900">Failed</p>
                       <ul className="mt-1 list-inside list-disc font-mono text-xs">

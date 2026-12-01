@@ -82,18 +82,24 @@ def test_cursor_400_fallback_to_gemini(caplog: pytest.LogCaptureFixture) -> None
         tracking_url="https://github.com/o/r/pull/9",
         branch_name="feature/ai-deadbeef",
     )
+    seen_prompt: dict[str, str] = {}
+
+    def _gemini_stub(ctx: dict[str, Any]) -> CoderResult:
+        seen_prompt["value"] = str(ctx.get("prompt"))
+        return fallback_result
 
     router = CoderRouter(
         providers=[
             CursorCloudCoder(),
-            _StubProvider("gemini_cli", lambda _ctx: fallback_result),
+            _StubProvider("gemini_cli", _gemini_stub),
         ]
     )
     with caplog.at_level("INFO"):
         result = router.dispatch(
             {
                 "name": "Implement plan",
-                "prompt": "do work",
+                "prompt": "cursor: commit on prebound branch",
+                "prompt_gemini_cli": "gemini: leave changes uncommitted",
                 "repo_url": "https://github.com/o/r",
                 "starting_ref": "abc123",
                 "cursor_api_key": "cur_test_key",
@@ -102,6 +108,7 @@ def test_cursor_400_fallback_to_gemini(caplog: pytest.LogCaptureFixture) -> None
 
     assert result.provider == "gemini_cli"
     assert result.branch_name == "feature/ai-deadbeef"
+    assert seen_prompt.get("value") == "gemini: leave changes uncommitted"
     assert any("succeeded via provider gemini_cli" in r.message for r in caplog.records)
 
 

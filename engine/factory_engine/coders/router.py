@@ -71,8 +71,13 @@ class CoderRouter:
         errors: list[str] = []
         last_exc: BaseException | None = None
         for provider in self._providers:
+            ctx = task_context
+            if provider.name == "gemini_cli":
+                gemini_prompt = task_context.get("prompt_gemini_cli")
+                if isinstance(gemini_prompt, str) and gemini_prompt.strip():
+                    ctx = {**task_context, "prompt": gemini_prompt}
             try:
-                result = provider.dispatch(task_context)
+                result = provider.dispatch(ctx)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 err_summary = f"{provider.name}: {exc}"

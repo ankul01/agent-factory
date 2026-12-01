@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import httpx
 
@@ -76,6 +77,9 @@ def resolve_approved_plan(
     return plan_id, full_path, rel_path
 
 
+CoderProviderName = Literal["cursor", "gemini_cli"]
+
+
 def build_coder_prompt(
     plan_id: str,
     plan_path: str,
@@ -84,6 +88,7 @@ def build_coder_prompt(
     config: FactoryConfig,
     factory_dir: Path,
     task: PlanTask | None = None,
+    coder_provider: CoderProviderName = "cursor",
 ) -> str:
     """Construct the Cursor Cloud Agent implementation prompt (single or task-scoped)."""
     bundle = load_prompts(factory_dir, config.archetype, "coder")
@@ -93,7 +98,29 @@ def build_coder_prompt(
         else "verify all relevant tests and checks pass"
     )
     protected = ", ".join(dict.fromkeys([plan_path, *config.protected_paths]))
-    branch_hint = f"feat/{plan_id}-{task.id}" if task is not None else f"feat/{plan_id}"
+
+    if coder_provider == "gemini_cli":
+        workflow_rules = (
+            "Rules:\n"
+            "1. Leave all file changes **uncommitted** in the working tree; do NOT run "
+            "`git commit`, `git push`, `git checkout`, or `gh pr create`. The orchestrator "
+            "creates the feature branch, commits, pushes, and opens the Pull Request.\n"
+            f"2. Implement all tasks cleanly and {test_rule}.\n"
+            f"3. Do NOT modify protected paths: {protected}.\n"
+            f"4. Satisfy the specification at `{plan_path}` (approved at `{merge_commit_sha}`); "
+            "the orchestrator attaches plan metadata when opening the PR."
+        )
+    else:
+        workflow_rules = (
+            "Rules:\n"
+            "1. Commit and push directly on the pre-checked-out branch provided by your "
+            "environment; do NOT run `git checkout -b` or switch branches.\n"
+            f"2. Implement all tasks cleanly and {test_rule}.\n"
+            f"3. Do NOT modify protected paths: {protected}.\n"
+            f"4. Let the environment's automatic PR creation open the Pull Request targeting "
+            f"`{base_branch}` (do not run `gh pr create` manually); ensure the PR description "
+            f"references `{plan_path}`, commit `{merge_commit_sha}`, and test results."
+        )
 
     parts = [
         bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
@@ -101,14 +128,7 @@ def build_coder_prompt(
             f"Implement the approved specification at `{plan_path}` "
             f"(approved on `{base_branch}` at commit `{merge_commit_sha}`)."
         ),
-        (
-            "Rules:\n"
-            f"1. Create a new feature branch `{branch_hint}` from `{base_branch}`.\n"
-            f"2. Implement all tasks cleanly and {test_rule}.\n"
-            f"3. Do NOT modify protected paths: {protected}.\n"
-            f"4. Open a Pull Request targeting `{base_branch}` that references `{plan_path}` "
-            f"and commit `{merge_commit_sha}` in the PR body, along with test results."
-        ),
+        workflow_rules,
     ]
     if bundle.archetype_skill:
         parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
@@ -282,6 +302,17 @@ def run_trigger_coder(
                 config=config,
                 factory_dir=factory_path,
                 task=task,
+                coder_provider="cursor",
+            )
+            task_prompt_gemini = build_coder_prompt(
+                plan_id=plan_id,
+                plan_path=rel_plan_path,
+                merge_commit_sha=merge_sha,
+                base_branch=base_branch,
+                config=config,
+                factory_dir=factory_path,
+                task=task,
+                coder_provider="gemini_cli",
             )
             try:
                 launch = _dispatch_coder(
@@ -289,6 +320,7 @@ def run_trigger_coder(
                     use_router=use_router,
                     name=f"Implement {plan_id} [{task.id}]",
                     prompt=task_prompt,
+                    prompt_gemini_cli=task_prompt_gemini,
                     repo=repo,
                     repo_url=repo_url,
                     starting_ref=merge_sha,
@@ -373,6 +405,16 @@ def run_trigger_coder(
         base_branch=base_branch,
         config=config,
         factory_dir=factory_path,
+        coder_provider="cursor",
+    )
+    prompt_text_gemini = build_coder_prompt(
+        plan_id=plan_id,
+        plan_path=rel_plan_path,
+        merge_commit_sha=merge_sha,
+        base_branch=base_branch,
+        config=config,
+        factory_dir=factory_path,
+        coder_provider="gemini_cli",
     )
 
     if dry_run:
@@ -393,6 +435,7 @@ def run_trigger_coder(
             use_router=use_router,
             name=f"Implement {plan_id}",
             prompt=prompt_text,
+            prompt_gemini_cli=prompt_text_gemini,
             repo=repo,
             repo_url=repo_url,
             starting_ref=merge_sha,
@@ -463,6 +506,7 @@ def _dispatch_coder(
     use_router: bool,
     name: str,
     prompt: str,
+    prompt_gemini_cli: str | None = None,
     repo: str,
     repo_url: str,
     starting_ref: str,
@@ -506,6 +550,7 @@ def _dispatch_coder(
     task_context = {
         "name": name,
         "prompt": prompt,
+        "prompt_gemini_cli": prompt_gemini_cli if prompt_gemini_cli is not None else prompt,
         "repo": repo,
         "repo_url": repo_url,
         "starting_ref": starting_ref,

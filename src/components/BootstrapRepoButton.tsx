@@ -1,0 +1,218 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { BootstrapPreset } from "@/lib/bootstrap-templates";
+
+interface BootstrapRepoButtonProps {
+  projectId: number;
+}
+
+interface BootstrapSuccess {
+  status: "ok";
+  created: string[];
+  skipped: string[];
+  failed: Array<{ path: string; error: string }>;
+  branch: string;
+}
+
+interface BootstrapErrorBody {
+  status?: string;
+  message?: string;
+  details?: string;
+  error?: string;
+}
+
+export function BootstrapRepoButton({ projectId }: BootstrapRepoButtonProps) {
+  const [open, setOpen] = useState(false);
+  const [preset, setPreset] = useState<BootstrapPreset>("python-local");
+  const [overwrite, setOverwrite] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<BootstrapSuccess | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<string | null>(null);
+
+  const resetState = () => {
+    setResult(null);
+    setError(null);
+    setErrorDetails(null);
+  };
+
+  const handleOpen = () => {
+    resetState();
+    setOpen(true);
+  };
+
+  const handleClose = () => {
+    if (!submitting) {
+      setOpen(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    setErrorDetails(null);
+    setResult(null);
+
+    try {
+      const response = await fetch(`/api/projects/${projectId}/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset, overwrite }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+      if (!response.ok) {
+        const err = data as BootstrapErrorBody;
+        const message =
+          err.message ||
+          err.error ||
+          `Bootstrap failed with status ${response.status}`;
+        setError(message);
+        if (err.details) {
+          setErrorDetails(err.details);
+        }
+        return;
+      }
+
+      setResult(data as unknown as BootstrapSuccess);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Network error during bootstrap");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={handleOpen}
+        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50"
+      >
+        Bootstrap Repo
+      </button>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <h2 className="text-lg font-semibold text-slate-900">Bootstrap Repository</h2>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleClose}
+                className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+              {(error || errorDetails) && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+                  {error && <p className="font-medium">{error}</p>}
+                  {errorDetails && (
+                    <p className="mt-1 font-mono text-xs text-rose-800">{errorDetails}</p>
+                  )}
+                </div>
+              )}
+
+              {result && (
+                <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+                  <p className="font-semibold">Bootstrap complete (branch: {result.branch})</p>
+                  {result.created.length > 0 && (
+                    <div>
+                      <p className="font-medium">Created</p>
+                      <ul className="mt-1 list-inside list-disc font-mono text-xs">
+                        {result.created.map((path) => (
+                          <li key={path}>{path}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {result.skipped.length > 0 && (
+                    <div>
+                      <p className="font-medium">Skipped</p>
+                      <ul className="mt-1 list-inside list-disc font-mono text-xs">
+                        {result.skipped.map((path) => (
+                          <li key={path}>{path}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {result.failed.length > 0 && (
+                    <div>
+                      <p className="font-medium text-amber-900">Failed</p>
+                      <ul className="mt-1 list-inside list-disc font-mono text-xs">
+                        {result.failed.map((item) => (
+                          <li key={item.path}>
+                            {item.path}: {item.error}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700">Stack preset</label>
+                <select
+                  value={preset}
+                  disabled={submitting}
+                  onChange={(e) => setPreset(e.target.value as BootstrapPreset)}
+                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="python-local">python-local (uv, ruff, pytest)</option>
+                  <option value="generic-local">generic-local (minimal)</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={overwrite}
+                  disabled={submitting}
+                  onChange={(e) => setOverwrite(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                Overwrite existing files
+              </label>
+
+              {submitting && (
+                <div className="flex items-center gap-2 text-sm text-slate-600">
+                  <span
+                    className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-800"
+                    aria-hidden
+                  />
+                  Committing bootstrap files to GitHub…
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleClose}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {submitting ? "Bootstrapping…" : "Bootstrap"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

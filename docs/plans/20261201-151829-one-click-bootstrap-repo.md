@@ -2,184 +2,170 @@
 plan_id: 20261201-151829-one-click-bootstrap-repo
 status: draft
 created_at: 2026-12-01T15:18:29Z
+revised_at: "2026-12-01T15:47:29Z"
 model: openai/gpt-oss-120b
 route_name: groq-oss
 workflow_run_url: https://github.com/ankul01/agent-factory/actions/runs/46677465423
-requirement: "Title: Add One-Click \"Bootstrap Repo\" Feature for Greenfield Target Repositories\n\nGoal:\nEnable `agent-factory` to initialize a brand-new (empty or unconfigured) GitHub repository directly from the dashboard by committing `.agent-factory.yml` and thin `.github/workflows/` caller files to `main` via the GitHub REST API\u2014eliminating manual local cloning and file copying.\n\nConstraints:\n- Do NOT modify protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).\n- Use the existing server-side GitHub token (`GITHUB_TOKEN`) and existing GitHub helper utilities where available.\n\nDeliverables:\n1. Bootstrap Template Generator (`src/lib/bootstrap-templates.ts`):\n   - Support at least two stack presets:\n     - `python-local`: Python 3.11+ / `uv` / `pytest` / `ruff`, `deploy_mode: local` (no cloud deploy workflow).\n     - `generic-local`: Minimal `.agent-factory.yml` with `deploy_mode: local`.\n   - Generate the exact file contents for:\n     - `.agent-factory.yml` (with `deploy_mode`, lint/test commands, and standard protected paths).\n     - `.github/workflows/planner.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-planner.yml@main`).\n     - `.github/workflows/trigger-coder.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@main`).\n     - `.github/workflows/pr-review.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@main`).\n     - `.github/workflows/ci.yml` (for `python-local`: uses `astral-sh/setup-uv` to run `uv run ruff check .` and `uv run pytest -q`).\n\n2. Bootstrap API Endpoint (`src/app/api/projects/[id]/bootstrap/route.ts`):\n   - `POST /api/projects/[id]/bootstrap` accepting `{ preset?: \"python-local\" | \"generic-local\", overwrite?: boolean }`.\n   - Looks up the project's GitHub `owner/repo` from Neon Postgres.\n   - Uses GitHub Contents API (`GET` then `PUT /repos/{owner}/{repo}/contents/{path}`) sequentially so it works cleanly even on a 100% empty repository with no `main` branch yet (the first `PUT` creates `main` automatically).\n   - **Idempotent:** Skips any file that already exists unless `overwrite: true` is passed.\n   - Returns `{ status: \"ok\", created: string[], skipped: string[], branch: \"main\" }` or clear 4xx/5xx error messages (including a helpful hint if GitHub returns `403`/`404` due to missing `workflows: write` token permission).\n\n3. Dashboard UI (`Bootstrap Repo` Button):\n   - Add a **Bootstrap Repo** control (with preset selector: `python-local` / `generic-local`) to the project card or project detail page.\n   - Show loading state while running, and display a clear summary of created vs. skipped files (or actionable error text on failure).\n\n4. Unit Tests:\n   - Add tests covering template generation and the `/api/projects/[id]/bootstrap` route with mocked GitHub API calls:\n     - Empty repo (all files created).\n     - Partially configured repo (existing files skipped, missing files created).\n     - GitHub API `403` permission error handled gracefully.\n\nAcceptance Criteria:\n- Existing build, lint, and test suites pass with 0 errors.\n- No database schema changes required."
----
+requirement: "Title: Add One-Click \"Bootstrap Repo\" Feature for Greenfield Target Repositories
 
-# Draft Plan: 20261201-151829-one-click-bootstrap-repo
+Goal:
+Enable `agent-factory` to initialize a brand-new (empty or unconfigured) GitHub repository directly from the dashboard by committing `.agent-factory.yml` and thin `.github/workflows/` caller files to `main` via the GitHub REST API—eliminating manual local cloning and file copying.
+
+Constraints:
+- Do NOT modify protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).
+- Use the existing server-side GitHub token (`GITHUB_TOKEN`) and existing GitHub helper utilities where available.
+
+Deliverables:
+1. Bootstrap Template Generator (`src/lib/bootstrap-templates.ts`):
+   - Support at least two stack presets:
+     - `python-local`: Python 3.11+ / `uv` / `pytest` / `ruff`, `deploy_mode: local` (no cloud deploy workflow).
+     - `generic-local`: Minimal `.agent-factory.yml` with `deploy_mode: local`.
+   - Generate the exact file contents for:
+     - `.agent-factory.yml` (with `deploy_mode`, lint/test commands, and standard protected paths).
+     - `.github/workflows/planner.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-planner.yml@main`).
+     - `.github/workflows/trigger-coder.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@main`).
+     - `.github/workflows/pr-review.yml` (thin caller to `ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@main`).
+     - `.github/workflows/ci.yml` (for `python-local`: uses `astral-sh/setup-uv` to run `uv run ruff check .` and `uv run pytest -q`).
+
+2. Bootstrap API Endpoint (`src/app/api/projects/[id]/bootstrap/route.ts`):
+   - `POST /api/projects/[id]/bootstrap` accepting `{ preset?: \"python-local\" | \"generic-local\", overwrite?: boolean }`.
+   - Looks up the project's GitHub `owner/repo` from Neon Postgres.
+   - Uses GitHub Contents API (`GET` then `PUT /repos/{owner}/{repo}/contents/{path}`) sequentially so it works cleanly even on a 100% empty repository with no `main` branch yet (the first `PUT` creates `main` automatically).
+   - **Idempotent:** Skips any file that already exists unless `overwrite: true` is passed. When `overwrite: true` and the file exists, include the returned `sha` in the `PUT` payload as required by GitHub.
+   - Returns `{ status: \"ok\", created: string[], skipped: string[], failed: {path:string,error:string}[], branch: \"main\" }` or clear 4xx/5xx error messages (including a helpful hint if GitHub returns `403`/`404` due to missing `workflows: write` token permission).
+
+3. Dashboard UI (`Bootstrap Repo` Button):
+   - Add a **Bootstrap Repo** control on the Project Detail page (`app/projects/[id]/page.tsx`).
+   - The control opens a modal with a preset selector (default `python-local`) and an “Overwrite existing files” checkbox.
+   - Show loading state while running, and display a clear summary of created vs. skipped files (or actionable error text on failure).
+
+4. Unit Tests:
+   - Add tests covering template generation and the `/api/projects/[id]/bootstrap` route with mocked GitHub API calls:
+     - Empty repo (all files created).
+     - Partially configured repo (existing files skipped, missing files created).
+     - GitHub API `403` permission error handled gracefully.
+   - Ensure coverage for the new modules is ≥ 90 %.
+
+Acceptance Criteria:
+- Existing build, lint, and test suites pass with 0 errors.
+- No database schema changes required.
+---
 
 > **Human Review Required:** Merging this Pull Request to the default branch marks this exact file and commit SHA as approved for implementation.
 
 ## 1. Clarifying Questions and Assumptions  
 
 ### Clarifying Questions
-- **Where should the “Bootstrap Repo” control live?** *(Recommended default: add the button with its preset selector to the existing Project Detail page (`app/projects/[id]/page.tsx`) under the “Actions” section.)*  
-- **What should be the default preset when the user opens the bootstrap modal?** *(Recommended default: pre‑select `python-local` because it is the richer starter.)*  
-- **If the GitHub token lacks the `workflows: write` permission, should we surface the raw GitHub error or wrap it in a friendlier message?** *(Recommended default: return a 403 with a message “Your GitHub token does not have the `workflows: write` permission. Please update the token scopes in the project settings.”)*  
-- **Should the API automatically abort after the first failed file write, or continue attempting the rest and report per‑file errors?** *(Recommended default: continue through all files, collecting successes and failures; failures are reported in the `failed` array with the GitHub error message for each path.)*  
+- None
 
 ### Assumptions
-- The repo owner/repo for a project is stored in the `projects` table and can be read with the existing Drizzle query helper (`db.select().from(projects).where(eq(projects.id, id))`). No schema change is required.  
-- There is already a thin GitHub helper (`src/lib/github.ts`) exposing `githubRequest<T>(method, url, options?)` that automatically injects `GITHUB_TOKEN` and handles JSON response parsing.  
-- Existing UI uses **Tailwind v4** and a component library that provides a modal (`<Modal>`), a select (`<Select>`), and a spinner (`<Spinner>`).  
-- Zod is the validation library for request bodies; a shared `apiHandler` wrapper exists for error handling and auth checks.  
-- The project’s authentication middleware already guarantees that `req.auth.userId` is the ID of the calling user and that they have “owner” rights on the project.  
-- All server‑side code lives under `src/app/api/...` and is a **Server Action** (no need for an extra API route file).  
-- Tests use **Vitest** for TS and **msw** (Mock Service Worker) for HTTP mocking; the repo already has a test setup that can be extended.  
-
----
+- The repository already contains a thin GitHub helper at `src/lib/github.ts` exposing `githubRequest<T>(method, url, options?)` that injects `GITHUB_TOKEN` and parses JSON responses.
+- Project‑to‑repo mapping is stored in the `projects` table and can be read via the existing Drizzle query helper (`db.select().from(projects).where(eq(projects.id, id))`). No schema migration is required.
+- UI primitives (`<Modal>`, `<Select>`, `<Spinner>`) exist in the component library; otherwise plain Tailwind markup will be used.
+- Zod is the validation library for request bodies; a shared `apiHandler` wrapper exists for auth and error handling.
+- Authentication middleware guarantees `req.auth.userId` is the caller and that they own the project.
+- All server‑side code lives under `src/app/api/...` as standard Next.js Route Handlers (not Server Actions).
+- Tests are written with Vitest and msw (Mock Service Worker) for HTTP mocking; the repo already has a test harness that can be extended.
+- The generated workflow caller files must be fully valid GitHub Actions YAML (including `name`, `on`, `permissions`, `jobs.<id>.uses`, required `with:` inputs, and `secrets: inherit`), not just one‑line stubs.
+- The friendly 403 message will include both a human‑readable instruction and the raw GitHub error in a `details` field for debugging.
 
 ## 2. Scope and Non‑Goals  
 
 **In Scope**
-1. **Bootstrap template generator** (`src/lib/bootstrap-templates.ts`) – pure functions that return a map of file‑path → string content for the two presets.  
-2. **Bootstrap API endpoint** (`src/app/api/projects/[id]/bootstrap/route.ts`) – validates input, fetches repo info, performs idempotent GitHub Contents API writes, returns per‑file status.  
-3. **Dashboard UI** – button, modal with preset selector, loading state, and result summary.  
-4. **Unit tests** – covering template generation and the bootstrap route with mocked GitHub calls for the three scenarios described.  
+1. **Bootstrap template generator** (`src/lib/bootstrap-templates.ts`) – pure functions returning a deterministic map of file‑path → string content for the two presets, with fully‑formed workflow caller YAML.
+2. **Bootstrap API endpoint** (`src/app/api/projects/[id]/bootstrap/route.ts`) – input validation, repo lookup, idempotent GitHub Contents API writes (including `sha` handling on overwrite), error handling per the clarified policy, and JSON response with `created`, `skipped`, `failed`.
+3. **Dashboard UI** – button on Project Detail page, modal with preset selector (default `python-local`) and overwrite toggle, loading spinner, result summary or error banner.
+4. **Unit tests** – template generation and API route covering empty repo, partially populated repo, and 403 permission error scenarios.
 
 **Non‑Goals**
-- Adding additional presets beyond `python-local` and `generic-local`.  
-- Updating the GitHub token management UI or persisting any new token scopes.  
-- Supporting branch selection other than `main`.  
-- Implementing a full‑blown retry/back‑off strategy for GitHub rate‑limit errors.  
-- Modifying any protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).  
-
----
+- Adding additional presets beyond `python-local` and `generic-local`.
+- Modifying GitHub token management UI or persisting new token scopes.
+- Supporting branch selection other than `main`.
+- Implementing retry/back‑off for GitHub rate‑limit errors.
+- Editing any protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).
 
 ## 3. Acceptance Criteria  
 
 1. **Template Generation**  
-   - `getBootstrapTemplates('python-local')` returns a map containing exactly five entries (`.agent-factory.yml`, three workflow callers, and `ci.yml`) with the expected YAML strings.  
-   - `getBootstrapTemplates('generic-local')` returns a map with two entries (`.agent-factory.yml` and the three workflow callers, **no** `ci.yml`).  
+   - `getBootstrapTemplates('python-local')` returns a map containing **5** entries: `.agent-factory.yml`, `.github/workflows/planner.yml`, `.github/workflows/trigger-coder.yml`, `.github/workflows/pr-review.yml`, and `.github/workflows/ci.yml`. Each YAML string matches the upstream reusable workflow signature (proper `name`, `on`, `permissions`, `jobs.<id>.uses`, required `with:` inputs, and `secrets: inherit`).  
+   - `getBootstrapTemplates('generic-local')` returns a map containing **4** entries: `.agent-factory.yml` and the three workflow caller files (no `ci.yml`).  
 
 2. **API Endpoint**  
-   - **200 OK** with JSON `{status:"ok",created:[".agent-factory.yml",...],skipped:[".github/workflows/ci.yml"],branch:"main",failed:[]}` when called on an empty repo.  
+   - **200 OK** with JSON `{status:"ok",created:[".agent-factory.yml",...],skipped:[],failed:[],branch:"main"}` when called on an empty repo.  
    - **200 OK** with appropriate `created`/`skipped` arrays when some files already exist and `overwrite` is omitted.  
-   - **200 OK** with all files listed under `created` when `overwrite:true` is supplied even if they existed before.  
-   - **403** with the friendly message when GitHub returns a permissions error.  
+   - **200 OK** with all files listed under `created` when `overwrite:true` is supplied, even if they existed before (the request includes the prior `sha`).  
+   - **403** with body `{status:"error",message:"Your GitHub token does not have the `workflows: write` permission. Please update the token scopes in the project settings.",details:"<raw GitHub error message>"}` when GitHub returns a permission error.  
    - **404** when the project ID does not exist or the linked GitHub repo cannot be found.  
-   - The endpoint is **idempotent**: repeated calls without `overwrite` never re‑create the same file.  
+   - **Idempotency**: repeated calls without `overwrite` never re‑create the same file; `overwrite:true` always forces an update using the latest `sha`.  
+   - For per‑file failures (e.g., a 422 on a single `PUT`), the endpoint continues processing remaining files and returns a `failed` array containing `{path, error}` objects.  
 
 3. **Dashboard UI**  
-   - The “Bootstrap Repo” button appears on the Project Detail page.  
-   - Clicking opens a modal with a preset dropdown (default `python-local`).  
-   - While the request is in flight, a spinner disables the UI controls.  
-   - After completion, the modal displays a bullet list of **Created** and **Skipped** files, or an error banner with the exact message from the API.  
+   - The “Bootstrap Repo” button appears on the Project Detail page (`app/projects/[id]/page.tsx`).  
+   - Clicking the button opens a modal with a preset dropdown (default `python-local`) and an “Overwrite existing files” checkbox.  
+   - While the request is pending, UI controls are disabled and a spinner is shown.  
+   - After completion, the modal displays bullet lists of **Created**, **Skipped**, and **Failed** files, or an error banner with the friendly 403/404 message.  
 
 4. **Tests**  
-   - All new test files run with the existing test command (`npm test`) and pass.  
-   - Mocked GitHub responses simulate: (a) a completely empty repo, (b) a repo where `.agent-factory.yml` already exists, (c) a 403 permission error.  
-   - Coverage for the new modules is ≥ 90 %.  
+   - All new test files run with `npm test` and pass.  
+   - msw mocks GitHub endpoints to simulate: (a) completely empty repo, (b) repo with some pre‑existing files, (c) a 403 permission error.  
+   - Coverage for the new modules (`bootstrap-templates.ts`, bootstrap route, UI component) is ≥ 90 %.  
 
 5. **Build & Lint**  
-   - `npx tsc --noEmit && npm run lint && npm run build` succeeds with zero errors.  
-
----
+   - `npx tsc --noEmit && npm run lint && npm run build` completes with zero errors.  
 
 ## 4. Proposed Implementation Steps  
 
 | Step | Target file / module | Action / Invariant |
 |------|----------------------|--------------------|
-| 1 | `src/lib/bootstrap-templates.ts` | Create a new exported `type Preset = "python-local" | "generic-local"` and function `export function getBootstrapTemplates(preset: Preset): Record<string,string>` that returns a literal map of file paths → content. Use template literals; keep the workflow caller files minimal (one‑line `uses:` statement). |
-| 2 | `src/app/api/projects/[id]/bootstrap/route.ts` | - Add Zod schema: `{ preset: z.enum(["python-local","generic-local"]).optional().default("python-local"), overwrite: z.boolean().optional().default(false) }`  <br> - Use the shared `apiHandler` wrapper to enforce auth and catch errors. <br> - Retrieve `owner` and `repo` via existing Drizzle query. <br> - Loop over `Object.entries(getBootstrapTemplates(preset))` in deterministic order. <br> - For each path: **GET** `/contents/{path}?ref=main` → if 404 or `overwrite` true, **PUT** with `{message:"Add via Agent Factory bootstrap", content: base64(fileContent), branch:"main"}`; otherwise skip. <br> - Collect `created`, `skipped`, and any `failed` (store `{path, errorMessage}`) arrays. <br> - Return JSON as defined. <br> - Guard against missing `main` branch by treating the first `GET` 404 as “branch not existing” and still performing the first `PUT`. |
-| 3 | `src/app/projects/[id]/page.tsx` (or appropriate component) | - Import a new **client‑side** component `BootstrapRepoButton`. <br> - `BootstrapRepoButton` renders a button that opens a `<Modal>`. <br> - Modal contains a `<Select>` for preset (default `python-local`) and a checkbox “Overwrite existing files”. <br> - On submit, call `fetch('/api/projects/${id}/bootstrap', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({preset, overwrite})})`. <br> - Show `<Spinner>` while pending. <br> - Render result list (`created` / `skipped`) or error banner. |
-| 4 | `src/components/BootstrapRepoButton.tsx` | Implement the client component with Tailwind styling, `useState` for modal open, selected preset, overwrite flag, loading, result/error. Mark file with `"use client"`. |
-| 5 | Tests – Template generation | File: `src/lib/__tests__/bootstrap-templates.test.ts`. Verify map size, key names, and that placeholder strings (e.g., `deploy_mode: local`) appear. |
-| 6 | Tests – API route | File: `src/app/api/projects/[id]/bootstrap/__tests__/route.test.ts`. Use **msw** to mock GitHub endpoints (`GET /repos/:owner/:repo/contents/:path`, `PUT ...`). Simulate: (a) 404 for all files → expect all `created`; (b) 200 for `.agent-factory.yml` → expect it in `skipped`; (c) 403 on first PUT → expect 403 response with friendly message. |
-| 7 | Export updates | Add `export * from './bootstrap-templates'` in `src/lib/index.ts` if such barrel exists. |
-| 8 | Lint / typecheck | Run `npm run lint` and `npx tsc --noEmit`. Fix any uncovered `any` or missing imports. |
-| 9 | Documentation (optional) | Add a brief comment block to the new files describing purpose and usage. |
-| **Protected paths note** | Do **not** edit any files under `.github/workflows/**`, `src/db/schema.ts`, `src/proxy.ts`, or the root `.agent-factory.yml`. |
+| 1 | `src/lib/bootstrap-templates.ts` | Create exported `type Preset = "python-local" | "generic-local"` and `export function getBootstrapTemplates(preset: Preset): Record<string,string>`. Use template literals to produce **fully‑valid** workflow caller YAML: include `name`, `on: workflow_call`, `permissions: contents: write, workflows: write`, `jobs.bootstrap.uses: ankul01/agent-factory/.github/workflows/reusable-*.yml@main`, appropriate `with:` inputs (e.g., `projectId: ${{ inputs.projectId }}`), and `secrets: inherit`. |
+| 2 | `src/app/api/projects/[id]/bootstrap/route.ts` | - Add Zod schema: `{ preset: z.enum(["python-local","generic-local"]).default("python-local"), overwrite: z.boolean().default(false) }`. <br> - Wrap handler with existing `apiHandler` for auth & error mapping. <br> - Fetch `owner`/`repo` via existing Drizzle query. <br> - Retrieve template map via `getBootstrapTemplates(preset)`. <br> - Iterate over entries **in lexical order**. For each `path`: <br>   • Perform `GET /repos/{owner}/{repo}/contents/{path}?ref=main`. <br>   • Treat **404** **or** **409** (`"Git Repository is empty"`) as “file missing”. <br>   • If file exists and `overwrite` is `false` → push path to `skipped`. <br>   • If file exists and `overwrite` is `true` → capture `sha` from GET response and include it in the subsequent `PUT`. <br>   • Perform `PUT /repos/{owner}/{repo}/contents/{path}` with payload `{message:"Add via Agent Factory bootstrap", content: base64(content), branch:"main", sha?}`. <br>   • On success → push to `created`; on error (except 401/403/404 which cause early abort) → push `{path,error}` to `failed` and continue. <br> - If the **first** GET returns 404/409 indicating the repository has no `main` branch, still proceed with the first `PUT` (GitHub will create `main`). <br> - On any **auth‑level** error (401, 403, 404 for repo) abort immediately with appropriate HTTP status and friendly message (403 includes raw GitHub error in `details`). <br> - Return JSON `{status:"ok",created,skipped,failed,branch:"main"}`. |
+| 3 | `src/components/BootstrapRepoButton.tsx` | Implement a client component (`"use client"`). Render a button that toggles a Tailwind‑styled modal. Inside the modal: a `<Select>` for preset (default `python-local`), a checkbox for `Overwrite existing files`, and Submit/Cancel buttons. Hook up `fetch` to the bootstrap endpoint, handle loading state, and display results (lists of created/skipped/failed or error banner). |
+| 4 | `src/app/projects/[id]/page.tsx` | Import and embed `<BootstrapRepoButton projectId={params.id} />` within the existing “Actions” section of the Project Detail page. Ensure the component only renders for users with owner rights (reuse existing auth checks). |
+| 5 | Tests – Template generation | File: `src/lib/__tests__/bootstrap-templates.test.ts`. Verify map size (5 vs 4), key names, and that each generated YAML contains required fields (`name:`, `on: workflow_call`, `permissions:`, `jobs:` with `uses:` pointing at the correct reusable workflow). |
+| 6 | Tests – API route | File: `src/app/api/projects/[id]/bootstrap/__tests__/route.test.ts`. Use msw to mock GitHub `GET` and `PUT` endpoints. Scenarios: <br>   a) Empty repo → all GETs 404, expect all paths in `created`. <br>   b) Partially populated repo → GET returns 200 for some files, expect those in `skipped` unless `overwrite:true`. <br>   c) 403 permission error on first request → expect 403 response with friendly message and `details`. <br>   d) Per‑file 422 error when overwriting → ensure `failed` contains the problematic path and processing continues. |
+| 7 | Barrel export | If a barrel file `src/lib/index.ts` exists, add `export * from './bootstrap-templates'`. |
+| 8 | Lint / TypeScript | Run `npm run lint` and `npx tsc --noEmit`. Resolve any `any` usage, ensure all imports are typed, and verify no new ESLint violations. |
+| 9 | Build verification | Run `npm run build` to confirm the new route and component compile without errors. |
+| 10 | Documentation (optional) | Add JSDoc comments to `bootstrap-templates.ts` and the API handler describing purpose, inputs, and error semantics. |
 
----
+**Protected paths note:** No modifications will be made to `.github/workflows/**`, `src/db/schema.ts`, `src/proxy.ts`, or the root `.agent-factory.yml`.
 
 ## 5. Verification, Risks & Rollback  
 
 ### Verification  
+
 ```bash
-# Full repo type‑check & lint
+# Type‑check & lint
 npm run lint
 npx tsc --noEmit
 
 # Build the Next.js app
 npm run build
 
-# Run unit tests (including new ones)
+# Run full test suite (including new tests)
 npm test
 
-# Optional: spin up a dev server to manually smoke‑test UI
-npm run dev
+# Manual smoke test (optional)
+npm run dev   # navigate to a project detail page and use the Bootstrap Repo button
 ```
-All commands must exit with code 0 and the test suite must report **0 failures**.
+
+All commands must exit with status 0 and the test suite must report **0 failures**.
 
 ### Risks & Mitigations  
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| **GitHub token missing `workflows: write`** | Bootstrap fails for all workflow files, confusing user. | Detect 403 with `message.includes('workflows')` and return the friendly error defined in Q3. |
-| **Overwrite flag misuse** | Accidentally clobbers user‑customised files. | Require explicit `overwrite:true` to replace existing content; otherwise skip. |
-| **Race condition if two users bootstrap the same repo concurrently** | Duplicate PUT calls may cause 409 conflicts. | The GitHub API’s `PUT` with same `sha` will return 409; catch and treat as “skipped” (already present). |
-| **Large repo path length / forbidden characters** | API could error on invalid path strings. | Templates use static, validated paths; no user input influences file names. |
-| **Unexpected repo default branch (not `main`)** | First PUT may create a new `main` branch, leaving original default untouched. | Current requirement forces `main`; if repo lacks `main`, the first PUT creates it – acceptable per spec. |
-| **Missing project‑to‑repo mapping** | 404 error path; could expose internal DB details. | Return generic 404 `"Project not found or not linked to a GitHub repository."` |
-| **Test flakiness due to real network** | CI could hit GitHub rate limits. | All tests mock GitHub via **msw**; never hit real network. |
-| **Breaking UI layout** | New button might overflow on small screens. | Use Tailwind responsive utilities (`flex`, `gap-2`, `sm:`) and test on mobile viewports. |
+| Missing `workflows: write` permission | Bootstrap fails for all workflow files, confusing user. | Detect GitHub 403 containing “workflows” and return the friendly 403 payload with raw error in `details`. |
+| Overwrite misuse (accidental data loss) | User‑provided custom workflow files could be overwritten. | Require explicit `overwrite:true` to trigger an update; otherwise files are skipped. |
+| Concurrent bootstrap attempts | Two users could trigger overlapping `PUT`s, leading to 409 conflicts. | Treat 409 on `PUT` as “already exists” and add the path to `skipped`. |
+| Repo without a `main` branch | First `PUT` may create a new `main` branch, leaving default branch unchanged. | Specification mandates `main`; creation is acceptable. |
+| Unexpected repo‑wide errors (rate limiting) | API could return 429, causing partial bootstrap. | Return per‑file `failed` entries; overall request still returns 200 with details. |
+| UI layout breakage on small screens | New button/modal could overflow. | Use Tailwind responsive utilities (`flex`, `gap-2`, `sm:`) and test on mobile viewports. |
+| Incorrect assumption about existing helpers | If `src/lib/github.ts` or `apiHandler` differ, implementation may need adjustment. | Prior to coding, verify actual helper signatures and adapt imports accordingly. |
+| Test flakiness due to real network calls | CI could hit rate limits. | All GitHub interactions are mocked with msw; no real network calls. |
 
 ### Rollback Strategy  
-1. **Revert PR** – the change is isolated to newly added files; reverting restores the previous codebase without side effects.  
-2. **Feature flag (optional)** – if a flag is desired, wrap the UI button in a `process.env.NEXT_PUBLIC_ENABLE_BOOTSTRAP === 'true'` guard; default to `false` in production until verification.  
-3. **No database migration**, so no data migration rollback needed.  
 
----
-
-## Optional Multi‑Task DAG Manifest  
-
-```json plan-manifest
-{
-  "tasks": [
-    {
-      "id": "task-api",
-      "title": "Bootstrap Template Generator & API Endpoint",
-      "type": "api",
-      "description": "Create bootstrap‑templates module, add POST /api/projects/[id]/bootstrap route with idempotent GitHub writes.",
-      "depends_on": [],
-      "owned_paths": ["src/lib/bootstrap-templates.ts", "src/app/api/projects/[id]/bootstrap/"],
-      "skills": ["fullstack-next"],
-      "acceptance_criteria": [
-        "GET/PUT calls to GitHub are performed in order and respect overwrite flag.",
-        "Response matches spec and includes created/skipped arrays."
-      ]
-    },
-    {
-      "id": "task-ui",
-      "title": "Dashboard Bootstrap UI",
-      "type": "ui",
-      "description": "Add Bootstrap Repo button, modal, preset selector, and result display to project detail page.",
-      "depends_on": ["task-api"],
-      "owned_paths": ["src/components/BootstrapRepoButton.tsx", "src/app/projects/[id]/page.tsx"],
-      "skills": ["frontend-ui"],
-      "acceptance_criteria": [
-        "Button appears on Project Detail page and triggers modal.",
-        "Loading spinner and result summary behave as described."
-      ]
-    },
-    {
-      "id": "task-tests",
-      "title": "Unit Tests for Bootstrap Feature",
-      "type": "general",
-      "description": "Add Vitest/MSW tests for template generation and API endpoint covering all scenarios.",
-      "depends_on": ["task-api", "task-ui"],
-      "owned_paths": [
-        "src/lib/__tests__/bootstrap-templates.test.ts",
-        "src/app/api/projects/[id]/bootstrap/__tests__/route.test.ts"
-      ],
-      "skills": ["fullstack-next"],
-      "acceptance_criteria": [
-        "All new tests pass and overall coverage ≥ 90 % for the new modules."
-      ]
-    }
-  ]
-}
-```
+1. **Revert the PR** – changes are confined to newly added files (`bootstrap-templates.ts`, route handler, UI component, tests). Reverting restores the previous state without side effects.  
+2. **Feature flag (optional)** – if a more cautious rollout is desired, wrap the button rendering in `process.env.NEXT_PUBLIC_ENABLE_BOOTSTRAP === 'true'`. Default to `false` in production until verification passes.  
+3. No database migrations were introduced, so no data rollback is required.

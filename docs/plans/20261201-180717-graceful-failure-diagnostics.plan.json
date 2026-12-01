@@ -1,0 +1,52 @@
+{
+  "plan_id": "20261201-180717-graceful-failure-diagnostics",
+  "slug": "graceful-failure-diagnostics",
+  "requirement": "Title: P0 — Graceful Failure Diagnostics & One-Click Retry for Failed Workflows\n\nGoal:\nUpgrade the `agent-factory` dashboard so that when any requirement's GitHub Actions workflow (especially `Plan a requirement`) fails:\n1. The dashboard surfaces a clear, human-readable **failure reason** (failed job/step name + actionable error summary + direct link to the failed GitHub Actions run) instead of a generic \"workflow failed\" message.\n2. The user can click a **Retry** button on a failed requirement row to re-dispatch the exact same requirement (`requirement`, `slug`, `model`) to the target repo's workflow without re-typing anything.\n\nConstraints:\n- Do NOT modify protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).\n- Because `src/db/schema.ts` is protected, do NOT require a database schema migration: reuse existing error/message/metadata columns on the requirement/run table if available, and/or fetch failed job/step diagnostics on-demand from the GitHub Actions Jobs API (`GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs`).\n- Keep all existing routes, auth checks (`requireAdminSession`), and tests passing.\n\nDeliverables:\n1. Failure Diagnostics Helper (`src/lib/workflow-diagnostics.ts` or existing GitHub helper):\n   - Add a helper that takes `(owner, repo, runId)` and queries `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` (and optionally checks annotations/conclusion).\n   - Extract a concise, user-friendly summary:\n     - Failed job name and failed step name (e.g., `plan / Run planner` or `plan / Open Plan PR`).\n     - Actionable hint for common failures when detectable (e.g., missing secrets, `pull-requests: write` / Actions PR-creation permission disabled, workflow file error, or LLM route exhaustion).\n     - Direct `html_url` to the exact failed job on GitHub.\n   - Expose this via either:\n     - Enriching the existing requirement detail/sync response, OR\n     - A dedicated `GET /api/requirements/[id]/diagnostics` route (auth-protected).\n\n2. One-Click Retry Endpoint (`POST /api/requirements/[id]/retry` — inspect existing `src/app/api/` naming conventions first):\n   - Verify admin session (`requireAdminSession`).\n   - Load the requirement + linked project (`repoOwner`, `repoName`, `defaultBranch`, `plannerWorkflow`) from Neon Postgres.\n   - Allow retrying when the requirement is in a failed/errored state (return `409 Conflict` if it is currently actively running/queued).\n   - Re-dispatch the target repo's planner workflow (`POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches`) using the stored `requirement`, `slug`, and `model` (or re-run failed jobs via GitHub Actions API if appropriate—prefer re-dispatching `workflow_dispatch` for failed planning runs so fresh secrets/config changes are picked up immediately).\n   - Reset the requirement status back to the active planning state, clear stale error text, and return `{ status: \"ok\", requirementId, dispatched: true }`.\n   - Handle GitHub API errors (`401`, `403`, `404`, `422`) gracefully with structured JSON error messages.\n\n3. Dashboard UI Updates (`src/components/DashboardClient.tsx` and/or Details Drawer):\n   - On any failed requirement row:\n     - Display a concise failure reason (e.g., failed step + summary) directly in the row or inside an expandable/Details panel, with a clickable **View Run Logs ↗** link to GitHub.\n     - Add a **Retry** button in the **Actions** column with loading state (`Retrying…`) and inline error feedback if the retry dispatch itself fails.\n     - On successful retry, refresh the dashboard row so status transitions cleanly back to `PLANNING`.\n\n4. Unit Tests:\n   - Test failure diagnostics extraction (failed job + failed step, no failed step fallback, GitHub API `404`/`500` handled gracefully).\n   - Test the retry endpoint (successful re-dispatch with stored requirement inputs, `409` when already running, `404` for unknown requirement, `403`/`422` GitHub error handling).\n\nAcceptance Criteria:\n- `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `npm test` all pass with 0 errors.\n- Failed requirements show the exact failed job/step + actionable message + direct GitHub run link, and can be retried in one click.",
+  "tasks": [
+    {
+      "id": "task-diagnostics-helper",
+      "title": "Add workflow diagnostics helper",
+      "type": "general",
+      "description": "Create src/lib/workflow-diagnostics.ts and unit tests.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/workflow-diagnostics.ts",
+        "src/lib/__tests__/workflow-diagnostics.test.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-api-endpoints",
+      "title": "Implement diagnostics and retry API routes",
+      "type": "api",
+      "description": "Add GET /requirements/[id]/diagnostics and POST /requirements/[id]/retry with tests.",
+      "depends_on": [
+        "task-diagnostics-helper"
+      ],
+      "owned_paths": [
+        "src/app/api/requirements/[id]/diagnostics/",
+        "src/app/api/requirements/[id]/retry/",
+        "src/app/api/requirements/[id]/diagnostics/__tests__/",
+        "src/app/api/requirements/[id]/retry/__tests__/"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-ui",
+      "title": "Update Dashboard UI for diagnostics and retry",
+      "type": "ui",
+      "description": "Show failure badge, log link, and Retry button with loading/error states.",
+      "depends_on": [
+        "task-api-endpoints"
+      ],
+      "owned_paths": [
+        "src/components/DashboardClient.tsx",
+        "src/components/__tests__/DashboardRow.test.tsx"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    }
+  ]
+}

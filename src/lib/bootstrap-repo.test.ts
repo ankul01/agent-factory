@@ -202,16 +202,22 @@ test("overwrite true commits all template files in one commit", async () => {
   assert.equal(client.calls.updateRef, 1);
 });
 
-test("empty repo: seed putContent, root commit, force updateRef", async () => {
+test("empty repo: seed putContent, child commit on seed, fast-forward updateRef", async () => {
   const templates = getBootstrapTemplates("generic-local");
   const paths = Object.keys(templates);
 
+  let getRefCalls = 0;
   let updateBody: Record<string, unknown> | undefined;
   const client = mockClient({
-    getRef: () =>
-      res(409, { message: "Git Repository is empty." }, "Git Repository is empty."),
+    getRef: () => {
+      getRefCalls += 1;
+      if (getRefCalls === 1) {
+        return res(409, { message: "Git Repository is empty." }, "Git Repository is empty.");
+      }
+      return res(200, { object: { sha: SEED_COMMIT_SHA } });
+    },
     createCommit: (body) => {
-      assert.deepEqual(body.parents, []);
+      assert.deepEqual(body.parents, [SEED_COMMIT_SHA]);
       return res(201, { sha: NEW_COMMIT_SHA });
     },
     updateRef: (body) => {
@@ -234,9 +240,29 @@ test("empty repo: seed putContent, root commit, force updateRef", async () => {
   assert.equal(client.calls.createTree, 1);
   assert.equal(client.calls.createCommit, 1);
   assert.equal(client.calls.updateRef, 1);
-  assert.equal(updateBody?.force, true);
+  assert.equal(updateBody?.force, false);
   assert.equal(outcome.created.length, paths.length);
   assert.equal(outcome.commitSha, NEW_COMMIT_SHA);
+});
+
+test("aborts when GitHub returns a truncated recursive tree", async () => {
+  const client = mockClient({
+    getTree: (treeSha) => res(200, { sha: treeSha, truncated: true, tree: [] }),
+  });
+
+  const outcome = await bootstrapRepositoryFiles({
+    owner: "owner",
+    repo: "large-repo",
+    preset: "generic-local",
+    overwrite: false,
+    client,
+  });
+
+  assert.equal(outcome.status, "error");
+  if (outcome.status !== "error") return;
+  assert.equal(outcome.httpStatus, 502);
+  assert.equal(client.calls.createTree, 0);
+  assert.equal(client.calls.createCommit, 0);
 });
 
 test("403 on workflow commit returns workflows write hint", async () => {
@@ -288,30 +314,17 @@ test("401 is preserved on git operations", async () => {
   assert.equal(outcome.httpStatus, 401);
 });
 
-test("force updateRef 422 falls back to child commit on seed", async () => {
-  const templates = getBootstrapTemplates("generic-local");
-  const paths = Object.keys(templates);
-
-  let updateCalls = 0;
+test("non-fast-forward updateRef 422 on seeded main returns 502 without force-pushing", async () => {
   const client = mockClient({
-    getRef: () => {
-      if (updateCalls === 0) {
+    getRef: (/* first 409, second 200 */) => {
+      if (client.calls.getRef === 1) {
         return res(409, { message: "Git Repository is empty." });
       }
       return res(200, { object: { sha: SEED_COMMIT_SHA } });
     },
     updateRef: (body) => {
-      updateCalls += 1;
-      if (updateCalls === 1 && body.force === true) {
-        return res(422, { message: "Reference update failed" });
-      }
-      return res(200, { object: { sha: CHILD_COMMIT_SHA } });
-    },
-    createCommit: (body) => {
-      if (Array.isArray(body.parents) && body.parents.length === 0) {
-        return res(201, { sha: NEW_COMMIT_SHA });
-      }
-      return res(201, { sha: CHILD_COMMIT_SHA });
+      assert.equal(body.force, false);
+      return res(422, { message: "Update is not a fast forward" });
     },
   });
 
@@ -323,10 +336,9 @@ test("force updateRef 422 falls back to child commit on seed", async () => {
     client,
   });
 
-  assert.equal(outcome.status, "ok");
-  if (outcome.status !== "ok") return;
-  assert.equal(outcome.commitSha, CHILD_COMMIT_SHA);
-  assert.equal(outcome.created.length, paths.length);
-  assert.ok(client.calls.createCommit >= 2);
-  assert.ok(client.calls.updateRef >= 2);
+  assert.equal(outcome.status, "error");
+  if (outcome.status !== "error") return;
+  assert.equal(outcome.httpStatus, 502);
+  assert.equal(client.calls.createCommit, 1);
+  assert.equal(client.calls.updateRef, 1);
 });

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { getSafeCursorUrl } from "@/lib/cursor";
 import { buildLocalTestCommand } from "@/lib/factory-config";
 import { CopyLocalTestCommand, DeployModeBadge } from "./CopyLocalTestCommand";
+import { FailedRequirementCell } from "./FailedRequirementCell";
 import { StatusBadge } from "./StatusBadge";
 
 export function SyncRequirementButton({ requirementId }: { requirementId: string }) {
@@ -108,14 +109,48 @@ export interface RequirementListItem {
 interface RequirementsTableProps {
   requirements: RequirementListItem[];
   syncingId: string | null;
+  retryingId: string | null;
   onSync: (id: string) => void;
+  onRetry: (id: string) => Promise<void>;
 }
 
 export function RequirementsTable({
   requirements,
   syncingId,
+  retryingId,
   onSync,
+  onRetry,
 }: RequirementsTableProps) {
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [retryErrors, setRetryErrors] = useState<Record<string, string>>({});
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleRetry = async (id: string) => {
+    setRetryErrors((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    try {
+      await onRetry(id);
+    } catch (err: unknown) {
+      setRetryErrors((prev) => ({
+        ...prev,
+        [id]: err instanceof Error ? err.message : "Retry failed",
+      }));
+    }
+  };
   if (requirements.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
@@ -145,6 +180,9 @@ export function RequirementsTable({
           {requirements.map((req) => {
             const primaryTask = req.codingTasks[0] ?? null;
             const isSyncing = syncingId === req.id;
+            const isRetrying = retryingId === req.id;
+            const isExpanded = expandedIds.has(req.id);
+            const fallbackRunUrl = req.latestPlanRun?.ghRunUrl ?? null;
 
             return (
               <tr key={req.id} className="hover:bg-slate-50/70">
@@ -184,13 +222,13 @@ export function RequirementsTable({
                         )}
                       />
                     )}
-                  {req.status === "FAILED" && req.failureReason && (
-                    <p
-                      className="mt-1 max-w-[200px] truncate text-xs text-rose-700"
-                      title={req.failureReason}
-                    >
-                      {req.failureReason}
-                    </p>
+                  {req.status === "FAILED" && (
+                    <FailedRequirementCell
+                      requirementId={req.id}
+                      failureReason={req.failureReason}
+                      fallbackRunUrl={fallbackRunUrl}
+                      expanded={isExpanded}
+                    />
                   )}
                 </td>
 
@@ -407,21 +445,45 @@ export function RequirementsTable({
                 </td>
 
                 <td className="px-4 py-3 text-right align-top">
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isSyncing}
-                      onClick={() => onSync(req.id)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      {isSyncing ? "Syncing..." : "Sync"}
-                    </button>
-                    <Link
-                      href={`/requirements/${req.id}`}
-                      className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
-                    >
-                      Details
-                    </Link>
+                  <div className="inline-flex flex-col items-end gap-1">
+                    <div className="inline-flex items-center gap-2">
+                      {req.status === "FAILED" && (
+                        <button
+                          type="button"
+                          disabled={isRetrying || isSyncing}
+                          onClick={() => void handleRetry(req.id)}
+                          className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          {isRetrying ? "Retrying…" : "Retry"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSyncing || isRetrying}
+                        onClick={() => onSync(req.id)}
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {isSyncing ? "Syncing..." : "Sync"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(req.id)}
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        {isExpanded ? "Hide" : "More"}
+                      </button>
+                      <Link
+                        href={`/requirements/${req.id}`}
+                        className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                      >
+                        Details
+                      </Link>
+                    </div>
+                    {retryErrors[req.id] && (
+                      <span className="max-w-[180px] text-right text-xs text-rose-600">
+                        {retryErrors[req.id]}
+                      </span>
+                    )}
                   </div>
                 </td>
               </tr>

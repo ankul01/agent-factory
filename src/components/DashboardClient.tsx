@@ -23,6 +23,7 @@ export function DashboardClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const fetchRequirements = useCallback(async (projectFilter: string) => {
@@ -51,6 +52,30 @@ export function DashboardClient({
   const handleProjectChange = (value: string) => {
     setSelectedProjectId(value);
     void fetchRequirements(value);
+  };
+
+  const handleRetry = async (id: string) => {
+    setRetryingId(id);
+    setBannerError(null);
+    try {
+      const res = await fetch(`/api/requirements/${id}/retry`, { method: "POST" });
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(body.error || `Retry failed (${res.status})`);
+      }
+      setRequirements((prev) =>
+        prev.map((r) =>
+          r.id === id ? { ...r, status: "PLANNING", failureReason: null } : r,
+        ),
+      );
+      await fetchRequirements(selectedProjectId);
+    } finally {
+      setRetryingId(null);
+    }
   };
 
   const handleSync = async (id: string) => {
@@ -211,7 +236,9 @@ export function DashboardClient({
         <RequirementsTable
           requirements={requirements}
           syncingId={syncingId}
+          retryingId={retryingId}
           onSync={handleSync}
+          onRetry={handleRetry}
         />
       </main>
 

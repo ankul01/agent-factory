@@ -58,6 +58,7 @@ test("parseWorkflowJobsPayload returns null for malformed payload", () => {
 
 test("extractHintFromText covers secret and LLM failures", () => {
   assert.match(extractHintFromText("missing secret FOO") ?? "", /secrets/i);
+  assert.match(extractHintFromText("GEMINI_API_KEY not configured") ?? "", /secrets/i);
   assert.match(extractHintFromText("LLMError: upstream timeout") ?? "", /LLM route/i);
   assert.equal(extractHintFromText("generic traceback only"), null);
 });
@@ -106,17 +107,98 @@ test("getWorkflowDiagnostics fetches annotations for failed job", async () => {
           ],
         });
       }
-      if (path.endsWith("/annotations")) {
-        return res(200, {
-          annotations: [
-            { annotation_level: "failure", message: "pull-requests: write required" },
-          ],
-        });
+      if (path.includes("/check-runs/") && path.endsWith("/annotations")) {
+        return res(200, [
+          { annotation_level: "failure", message: "pull-requests: write required" },
+        ]);
       }
       return res(404, {});
     },
   });
   assert.equal(result.failedStep, "Run planner");
   assert.match(result.hint ?? "", /pull-requests/i);
-  assert.ok(calls.some((p) => p.includes("/annotations")));
+  assert.ok(calls.some((p) => p.includes("/check-runs/") && p.endsWith("/annotations")));
+});
+
+test("getWorkflowDiagnostics fetches log tail when annotation yields no hint", async () => {
+  const longPrefix = "A".repeat(5000);
+  const tailMarker = "LLMError: model unavailable";
+  const logBody = `${longPrefix}${tailMarker}`;
+
+  const result = await getWorkflowDiagnostics({
+    owner: "o",
+    repo: "r",
+    runId: 123,
+    skipCache: true,
+    githubRequest: async (path) => {
+      if (path.endsWith("/jobs")) {
+        return res(200, {
+          jobs: [
+            {
+              id: 777,
+              name: "plan",
+              conclusion: "failure",
+              html_url: "https://github.com/o/r/actions/jobs/777",
+              steps: [{ name: "Run planner", conclusion: "failure" }],
+            },
+          ],
+        });
+      }
+      if (path.includes("/check-runs/") && path.endsWith("/annotations")) {
+        return res(200, [
+          { annotation_level: "failure", message: "Process completed with exit code 1." },
+        ]);
+      }
+      if (path.endsWith("/logs")) {
+        return {
+          status: 200,
+          json: null,
+          bodyText: logBody,
+        };
+      }
+      return res(404, {});
+    },
+  });
+
+  assert.match(result.hint ?? "", /LLM route/i);
+});
+
+test("fetchLogTail uses the end of the log body", async () => {
+  const end = "missing secret FOO in env";
+  const bodyText = `START${"x".repeat(5000)}${end}`;
+
+  const result = await getWorkflowDiagnostics({
+    owner: "o",
+    repo: "r",
+    runId: 1,
+    skipCache: true,
+    githubRequest: async (path) => {
+      if (path.endsWith("/jobs")) {
+        return res(200, {
+          jobs: [
+            {
+              id: 1,
+              name: "job",
+              conclusion: "failure",
+              html_url: "https://github.com/o/r/actions/jobs/1",
+              steps: [],
+            },
+          ],
+        });
+      }
+      if (path.includes("/check-runs/") && path.endsWith("/annotations")) {
+        return res(200, []);
+      }
+      if (path.endsWith("/logs")) {
+        return { status: 200, json: null, bodyText };
+      }
+      return res(404, {});
+    },
+  });
+
+  assert.equal(result.failedJob, "job");
+  assert.match(result.hint ?? "", /secrets/i);
+  const tailSlice = bodyText.slice(-4096);
+  assert.ok(tailSlice.includes("missing secret FOO"));
+  assert.ok(!tailSlice.startsWith("START"));
 });

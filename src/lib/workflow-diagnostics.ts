@@ -17,7 +17,7 @@ export const EMPTY_WORKFLOW_DIAGNOSTIC: WorkflowDiagnostic = {
 };
 
 const DIAGNOSTICS_TIMEOUT_MS = 10_000;
-const LOG_TAIL_MAX_BYTES = 1024;
+const LOG_TAIL_MAX_BYTES = 4096;
 
 type GitHubRequestFn = (
   path: string,
@@ -47,10 +47,6 @@ interface GitHubAnnotation {
   annotation_level?: string;
 }
 
-interface GitHubAnnotationsResponse {
-  annotations?: GitHubAnnotation[];
-}
-
 const cache = new Map<string, { expiresAt: number; value: WorkflowDiagnostic }>();
 const CACHE_TTL_MS = 30_000;
 
@@ -69,7 +65,7 @@ function isFailureConclusion(conclusion: string | null | undefined): boolean {
 
 export function extractHintFromText(text: string): string | null {
   const normalized = text.toLowerCase();
-  if (/secret/.test(normalized)) {
+  if (/secret|not configured/.test(normalized)) {
     return "Check that required GitHub Actions secrets are configured in the target repository.";
   }
   if (/pull[\s-]?requests:\s*write/.test(normalized)) {
@@ -130,13 +126,16 @@ async function fetchAnnotationSnippet(
   jobId: number,
   request: GitHubRequestFn,
 ): Promise<string | null> {
-  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/jobs/${jobId}/annotations`;
+  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/check-runs/${jobId}/annotations`;
   const response = await request(path, { method: "GET" }, DIAGNOSTICS_TIMEOUT_MS);
   if (response.status !== 200 || !response.json) {
     return null;
   }
-  const annotations = (response.json as GitHubAnnotationsResponse).annotations;
-  if (!Array.isArray(annotations) || annotations.length === 0) {
+  const raw = response.json;
+  const annotations = Array.isArray(raw)
+    ? (raw as GitHubAnnotation[])
+    : null;
+  if (!annotations || annotations.length === 0) {
     return null;
   }
   const failureLines = annotations
@@ -158,7 +157,7 @@ async function fetchLogTail(
   if (response.status !== 200 || !response.bodyText) {
     return null;
   }
-  return response.bodyText.slice(0, LOG_TAIL_MAX_BYTES);
+  return response.bodyText.slice(-LOG_TAIL_MAX_BYTES);
 }
 
 export async function getWorkflowDiagnostics(params: {
@@ -216,7 +215,10 @@ export async function getWorkflowDiagnostics(params: {
     } catch {
       annotationText = null;
     }
-    if (!annotationText) {
+    const hintFromAnnotation = annotationText
+      ? extractHintFromText(annotationText)
+      : null;
+    if (!annotationText || hintFromAnnotation === null) {
       try {
         logTail = await fetchLogTail(owner, repo, failedJob.id, request);
       } catch {

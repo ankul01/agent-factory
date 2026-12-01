@@ -6,28 +6,13 @@ import { codingTasks, planRuns, projects, requirements } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import { githubHttpRequest } from "@/lib/bootstrap-github";
 import { dispatchPlannerWorkflow } from "@/lib/github";
-import { isActiveRequirementStatus } from "@/lib/requirement-workflow";
+import {
+  buildDispatchInputs,
+  isActiveRequirementStatus,
+  mapDispatchError,
+} from "@/lib/requirement-workflow";
 
 const uuidSchema = z.string().uuid();
-
-function mapDispatchError(status: number, bodyText: string): { status: number; error: string } {
-  if (status === 401) {
-    return { status: 401, error: "GitHub rejected the dispatch token (401)." };
-  }
-  if (status === 403) {
-    return { status: 403, error: "GitHub denied workflow dispatch permission (403)." };
-  }
-  if (status === 404) {
-    return { status: 404, error: "Planner workflow was not found in the target repository (404)." };
-  }
-  if (status === 422) {
-    return { status: 422, error: "GitHub rejected workflow_dispatch inputs (422)." };
-  }
-  return {
-    status: 502,
-    error: `GitHub dispatch failed (${status}): ${bodyText.slice(0, 300)}`,
-  };
-}
 
 export async function POST(
   _request: Request,
@@ -86,11 +71,7 @@ export async function POST(
 
   const model = latestPlan?.modelUsed ?? undefined;
 
-  const inputs: Record<string, string> = {
-    requirement: req.promptText,
-    slug: req.slug,
-    ...(model && model.trim() !== "" ? { model: model.trim() } : {}),
-  };
+  const inputs = buildDispatchInputs(req.promptText, req.slug, model);
 
   const dispatchPath = `/repos/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/actions/workflows/${encodeURIComponent(project.plannerWorkflow)}/dispatches`;
 

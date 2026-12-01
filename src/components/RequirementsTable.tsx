@@ -465,13 +465,15 @@ export function RequirementsTable({
                       >
                         {isSyncing ? "Syncing..." : "Sync"}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleExpanded(req.id)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {isExpanded ? "Hide" : "More"}
-                      </button>
+                      {req.status === "FAILED" && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(req.id)}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          {isExpanded ? "Hide" : "More"}
+                        </button>
+                      )}
                       <Link
                         href={`/requirements/${req.id}`}
                         className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"

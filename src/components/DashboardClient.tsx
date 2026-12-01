@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { NewRequirementModal, type ProjectOption } from "./NewRequirementModal";
@@ -131,6 +132,15 @@ export function DashboardClient({
                 </option>
               ))}
             </select>
+
+            {selectedProjectId !== "all" && (
+              <Link
+                href={`/projects/${selectedProjectId}`}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800"
+              >
+                Project settings
+              </Link>
+            )}
 
             <button
               type="button"

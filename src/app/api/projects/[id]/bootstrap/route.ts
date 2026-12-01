@@ -72,17 +72,14 @@ export async function POST(
     const isTimeout =
       err instanceof Error &&
       (err.name === "AbortError" || message.toLowerCase().includes("abort"));
-    return NextResponse.json(
-      {
-        status: "error",
-        message: isTimeout
-          ? "GitHub API request timed out."
-          : isConfig
-            ? message
-            : "Bootstrap request failed unexpectedly.",
-      },
-      { status: isTimeout ? 502 : 500 },
-    );
+    return NextResponse.json({
+      status: "error",
+      message: isTimeout
+        ? "GitHub API request timed out."
+        : isConfig
+          ? message
+          : "Bootstrap request failed unexpectedly.",
+    });
   }
 
   if (outcome.status === "error") {

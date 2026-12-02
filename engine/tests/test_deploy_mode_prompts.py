@@ -46,8 +46,17 @@ def test_planner_prompt_keeps_archetype_skill_in_local_mode(tmp_path: Path) -> N
     (prompts_dir / "planner.md").write_text("Planner stage.", encoding="utf-8")
     (skills_dir / "general.md").write_text("General stack guidelines.", encoding="utf-8")
 
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / "package.json").write_text("{}", encoding="utf-8")
+
     config = FactoryConfig(archetype="general", deploy_mode="local")
-    system, user = build_planner_prompts("Add offline CLI", config, factory_dir)
+    system, user = build_planner_prompts(
+        "Add offline CLI",
+        config,
+        factory_dir,
+        target_dir=target_dir,
+    )
     assert "Archetype Guidelines" in system
     assert "General stack guidelines." in system
     assert "deploy_mode: local" in user

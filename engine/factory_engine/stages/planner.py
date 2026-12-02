@@ -15,6 +15,7 @@ from factory_engine.github.callback import CallbackPayload, post_workflow_callba
 from factory_engine.llm.client import LLMClient, strip_code_fences
 from factory_engine.llm.telemetry import StageTelemetry, append_pr_telemetry_footer
 from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
+from factory_engine.planning.repo_context import build_planner_repo_context
 from factory_engine.prompts.loader import load_prompts
 
 _BOT_NAME = "github-actions[bot]"
@@ -128,6 +129,7 @@ def build_planner_prompts(
     requirement: str,
     config: FactoryConfig,
     factory_dir: Path,
+    target_dir: Path | None = None,
 ) -> tuple[str, str]:
     """Construct `(system_prompt, user_prompt)` using skill + `"planner"` stage prompt."""
     bundle = load_prompts(factory_dir, config.archetype, "planner")
@@ -138,7 +140,12 @@ def build_planner_prompts(
             f"### Archetype Guidelines ({config.archetype})\n"
             f"{bundle.archetype_skill}"
         )
-    user_prompt = f"Requirement:\n{requirement.strip()}\n"
+    req_text = requirement.strip()
+    user_prompt = f"Requirement:\n{req_text}\n"
+    if target_dir is not None:
+        user_prompt += (
+            f"\n{build_planner_repo_context(target_dir, req_text)}\n"
+        )
     if config.deploy_mode == "local":
         user_prompt += (
             "\n### deploy_mode: local\n"
@@ -250,6 +257,7 @@ def run_plan(
         requirement=req_text,
         config=config,
         factory_dir=factory_path,
+        target_dir=target_path,
     )
 
     stage_telemetry: StageTelemetry | None = None

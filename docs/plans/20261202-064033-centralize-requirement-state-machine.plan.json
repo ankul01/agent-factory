@@ -1,0 +1,62 @@
+{
+  "plan_id": "20261202-064033-centralize-requirement-state-machine",
+  "slug": "centralize-requirement-state-machine",
+  "requirement": "Title: Centralize Requirement State Machine & Prevent False FAILED Transitions\n\nGoal:\nEliminate false `FAILED` requirement statuses and stale-history `Sync` regressions by centralizing all requirement status transitions into a single, stage-aware state machine in `src/lib/status.ts` and wiring `webhook.ts`, `callbacks/workflow/route.ts`, and `sync/route.ts` to use it.\n\nSpecifically:\n1. Non-terminal PR checks (`pr-review.yml`, `ci.yml`, or any workflow matching `review`) must NEVER flip `requirements.status` to `\"FAILED\"`—they should record failure details on `reviewRuns` only and keep `requirements.status` in `\"IN_REVIEW\"` (and never regress `\"DEPLOYING\"`, `\"DEPLOYED\"`, or `\"READY_FOR_LOCAL\"`).\n2. Reconciling workflow history in `Sync` must only evaluate the **latest run per workflow stage** so an older failed run in the 30-run history cannot overwrite a newer passing run, fix commit, or merged PR back to `\"FAILED\"`.\n3. Workflows on `plan/` branches must be filtered by classified stage so unrelated failing checks do not mark `planRuns` or `requirements` as `\"FAILED\"`.\n\nConstraints:\n- Do NOT modify protected paths (`src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, `.agent-factory.yml`).\n- No database schema changes.\n- Use `node:test` and `node:assert/strict` for all new unit tests (matching existing test files in `src/lib/`).\n- Keep all existing routes, auth checks, and non-state-transition behavior intact.\n\nDeliverables:\n1. Centralized Stage-Aware State Machine (`src/lib/status.ts`):\n   - Define explicit monotonic lifecycle stage ranks:\n     - `QUEUED`: 0\n     - `PLANNING`: 1\n     - `AWAITING_PLAN_APPROVAL`: 2\n     - `CODING`: 3\n     - `IN_REVIEW`: 4\n     - `DEPLOYING`: 5\n     - `DEPLOYED`: 6\n     - `READY_FOR_LOCAL`: 6\n   - Add a pure classifier `classifyWorkflowStage(workflowPath: string)` returning `\"planner\" | \"coder\" | \"review\" | \"deploy\" | \"ignored\"`:\n     - `\"planner\"`: matches `planner.yml`, `planner-revise.yml`, or `plan` workflow paths.\n     - `\"coder\"`: matches `trigger-coder.yml` or `coder` workflow paths.\n     - `\"review\"`: matches `pr-review.yml`, `ci.yml`, or `review` workflow paths.\n     - `\"deploy\"`: matches `deploy.yml` or `deploy` workflow paths.\n     - `\"ignored\"`: any other unrecognized workflow.\n   - Update `nextRequirementStatus(current, candidate, options?)` (preserving backward compatibility or adding a dedicated `transitionRequirementStatus` helper) to enforce:\n     - **Non-terminal review rule:** Failures from the `\"review\"` stage never transition `requirements.status` to `\"FAILED\"`; they keep `\"IN_REVIEW\"` when at rank <= 4 and never regress rank >= 5 (`DEPLOYING`, `DEPLOYED`, `READY_FOR_LOCAL`).\n     - **Stage-scoped failure guard:** Terminal failures (`\"planner\"` rank 2, `\"coder\"` rank 3, `\"deploy\"` rank 5) only transition `requirements.status` to `\"FAILED\"` if the requirement's current rank is `<= eventStageRank` (a stale failure from an earlier stage can never regress a requirement that has already progressed further).\n     - **Clean recovery:** Newer active/success events (`PLANNING` on retry, `CODING`, `IN_REVIEW` on PR open/sync, `DEPLOYING` / `READY_FOR_LOCAL` on PR merge, `DEPLOYED` on production deploy) cleanly transition out of `\"FAILED\"`.\n\n2. GitHub `workflow_run` Webhook (`src/lib/webhook.ts`):\n   - Use `classifyWorkflowStage(workflowPath)` on both feature branches and `plan/` branches.\n   - On `plan/` branches, only allow `\"planner\"` stage workflows to update `planRuns` / `requirements` (ignore unrelated workflows).\n   - On `\"review\"` stage failures (Priority b and Priority c), update `reviewRuns` only—keep `requirements.status` in `\"IN_REVIEW\"` (or its higher current stage) instead of setting `\"FAILED\"`.\n   - Pass the event's stage rank when calling `updateRequirementStatus` so stale failures cannot regress later stages.\n\n3. Workflow Callback Route (`src/app/api/callbacks/workflow/route.ts`):\n   - For `stage === \"review\"`, keep `candidateStatus = \"IN_REVIEW\"` even when `data.status === \"FAILED\"` or `data.testStatus === \"FAILED\"` (record test failure on `reviewRuns` only).\n   - Pass stage rank into the shared state-transition helper.\n\n4. Manual Sync Route (`src/app/api/requirements/[id]/sync/route.ts`):\n   - In Section 3 (`workflowRuns` reconciliation), classify each run with `classifyWorkflowStage`, group by stage, and **only evaluate the single latest run per stage** (by `created_at` / `run_number` / `id`) rather than iterating all 30 historical runs and letting older failures overwrite newer state.\n   - Never call `advance(\"FAILED\", ...)` for `\"review\"` stage failures; only update `reviewRuns`.\n   - Enforce the stage-scoped failure guard so a failed `planner` or `coder` run cannot regress a requirement that is already in `IN_REVIEW`, `DEPLOYING`, `DEPLOYED`, or `READY_FOR_LOCAL`.\n\n5. Regression Unit Tests (`src/lib/status.test.ts` or existing status test file):\n   - `classifyWorkflowStage` correctly classifies `planner.yml`, `planner-revise.yml`, `trigger-coder.yml`, `pr-review.yml`, `ci.yml`, `deploy.yml`, and unknown workflows.\n   - `pr-review` / `ci` failure keeps `requirements.status` in `IN_REVIEW` (never `FAILED`) and never regresses `DEPLOYING` / `DEPLOYED` / `READY_FOR_LOCAL`.\n   - Stale `planner` failure (rank 2) or `coder` failure (rank 3) cannot regress `IN_REVIEW` (4), `DEPLOYING` (5), `DEPLOYED` (6), or `READY_FOR_LOCAL` (6) back to `FAILED`.\n   - Recovery from `FAILED` -> `PLANNING` (retry), `FAILED` -> `IN_REVIEW` (PR sync), and `FAILED` -> `DEPLOYING` (PR merge) succeeds.\n   - Latest-run-per-stage helper test: given an older failed run and a newer passing run for the same stage, only the newer passing run is selected.\n\nAcceptance Criteria:\n- `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `npm test` all pass with 0 errors.\n- A failing `pr-review.yml` or `ci.yml` check leaves the requirement in `IN_REVIEW` (not `FAILED`).\n- Clicking `Sync` never regresses an `IN_REVIEW`, `DEPLOYING`, `DEPLOYED`, or `READY_FOR_LOCAL` requirement back to `FAILED` due to an older failed workflow run.",
+  "tasks": [
+    {
+      "id": "task-status",
+      "title": "Create centralized status machine",
+      "type": "general",
+      "description": "Add StageRank, classifyWorkflowStage, and transitionRequirementStatus in src/lib/status.ts.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/status.ts",
+        "src/lib/status.test.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-webhook",
+      "title": "Wire webhook to use new state machine",
+      "type": "api",
+      "description": "Update src/lib/webhook.ts to classify workflow stage and call transitionRequirementStatus.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/lib/webhook.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-callback",
+      "title": "Update workflow callback route",
+      "type": "api",
+      "description": "Modify src/app/api/callbacks/workflow/route.ts to respect review‑stage rule.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/app/api/callbacks/workflow/route.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-sync",
+      "title": "Enhance sync route with latest‑run‑per‑stage logic",
+      "type": "api",
+      "description": "Change src/app/api/requirements/[id]/sync/route.ts to group runs by stage and select the newest.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/app/api/requirements/[id]/sync/route.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    }
+  ]
+}

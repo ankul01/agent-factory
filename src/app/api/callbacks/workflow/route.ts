@@ -14,6 +14,7 @@ import { safeEqual } from "@/lib/crypto";
 import { resolveCallbackCursorFields } from "@/lib/cursor";
 import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "@/lib/factory-config";
 import {
+  callbackStageToWorkflowStage,
   isRequirementStatus,
   nextRequirementStatus,
   type RequirementStatus,
@@ -273,12 +274,7 @@ export async function POST(request: Request) {
         },
       });
 
-    if (data.status === "FAILED" || data.testStatus === "FAILED") {
-      candidateStatus = "FAILED";
-      failureReason = data.failureReason ?? "PR review tests failed";
-    } else {
-      candidateStatus = "IN_REVIEW";
-    }
+    candidateStatus = "IN_REVIEW";
   } else if (data.stage === "deploy") {
     const ghRunId = data.ghRunId ?? (data.releaseTag ? `release-${data.releaseTag}` : `callback-deploy-${Date.now()}`);
     await db
@@ -318,12 +314,19 @@ export async function POST(request: Request) {
     }
   }
 
-  const nextStatus = nextRequirementStatus(currentReqStatus, candidateStatus);
+  const workflowStage = callbackStageToWorkflowStage(data.stage);
+  const nextStatus = nextRequirementStatus(currentReqStatus, candidateStatus, { stage: workflowStage });
+  const failureReasonUpdate =
+    failureReason === null
+      ? { failureReason: null as string | null }
+      : failureReason !== undefined && nextStatus === "FAILED"
+        ? { failureReason }
+        : {};
   await db
     .update(requirements)
     .set({
       status: nextStatus,
-      ...(failureReason !== undefined ? { failureReason } : {}),
+      ...failureReasonUpdate,
       updatedAt: new Date(),
     })
     .where(eq(requirements.id, req.id));

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { computeHmacSha256Hex } from "./crypto";
 import {
+  classifyWorkflowStage,
   extractCursorTrackingUrl,
   isDeployWorkflow,
   matchFeatureBranch,
@@ -9,8 +10,10 @@ import {
   matchPlanReferenceInBody,
   nextRequirementStatus,
   parseReviewComment,
+  selectLatestRunPerStage,
   SLUG_REGEX,
   slugifyTitle,
+  transitionRequirementStatus,
 } from "./status";
 import {
   handleDeploymentStatusWebhook,
@@ -86,6 +89,93 @@ test("nextRequirementStatus enforces monotonic progression, failure propagation,
   assert.equal(nextRequirementStatus("DEPLOYED", "FAILED"), "DEPLOYED");
   assert.equal(nextRequirementStatus("IN_REVIEW", "FAILED"), "FAILED");
   assert.equal(nextRequirementStatus("FAILED", "DEPLOYING"), "DEPLOYING");
+});
+
+test("classifyWorkflowStage maps standard workflow filenames and ignores unknown paths", () => {
+  assert.equal(classifyWorkflowStage(".github/workflows/planner.yml"), "planner");
+  assert.equal(classifyWorkflowStage(".github/workflows/planner-revise.yml"), "planner");
+  assert.equal(classifyWorkflowStage(".github/workflows/trigger-coder.yml"), "coder");
+  assert.equal(classifyWorkflowStage(".github/workflows/pr-review.yml"), "review");
+  assert.equal(classifyWorkflowStage(".github/workflows/ci.yml"), "review");
+  assert.equal(classifyWorkflowStage(".github/workflows/deploy.yml"), "deploy");
+  assert.equal(classifyWorkflowStage(".github/workflows/release.yml"), "ignored");
+  assert.equal(classifyWorkflowStage(""), "ignored");
+});
+
+test("transitionRequirementStatus returns current when stage is ignored", () => {
+  assert.equal(transitionRequirementStatus("DEPLOYING", "IN_REVIEW", "ignored"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("FAILED", "CODING", "ignored"), "FAILED");
+});
+
+test("transitionRequirementStatus ignores out-of-order lower-rank non-failure events", () => {
+  assert.equal(transitionRequirementStatus("DEPLOYING", "IN_REVIEW", "review"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("DEPLOYED", "CODING", "coder"), "DEPLOYED");
+});
+
+test("transitionRequirementStatus preserves FAILED when a delayed review event arrives", () => {
+  assert.equal(transitionRequirementStatus("FAILED", "IN_REVIEW", "review"), "FAILED");
+});
+
+test("transitionRequirementStatus enforces review non-terminal rule and stage-scoped failures", () => {
+  assert.equal(transitionRequirementStatus("IN_REVIEW", "FAILED", "review"), "IN_REVIEW");
+  assert.equal(transitionRequirementStatus("CODING", "FAILED", "review"), "IN_REVIEW");
+  assert.equal(transitionRequirementStatus("FAILED", "FAILED", "review"), "IN_REVIEW");
+  assert.equal(transitionRequirementStatus("DEPLOYING", "FAILED", "review"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("DEPLOYED", "FAILED", "review"), "DEPLOYED");
+  assert.equal(transitionRequirementStatus("READY_FOR_LOCAL", "FAILED", "review"), "READY_FOR_LOCAL");
+
+  assert.equal(transitionRequirementStatus("IN_REVIEW", "FAILED", "planner"), "IN_REVIEW");
+  assert.equal(transitionRequirementStatus("IN_REVIEW", "FAILED", "coder"), "IN_REVIEW");
+  assert.equal(transitionRequirementStatus("DEPLOYING", "FAILED", "planner"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("DEPLOYED", "FAILED", "coder"), "DEPLOYED");
+
+  assert.equal(transitionRequirementStatus("FAILED", "PLANNING", "planner"), "PLANNING");
+  assert.equal(transitionRequirementStatus("FAILED", "DEPLOYING", "deploy"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("FAILED", "DEPLOYED", "deploy"), "DEPLOYED");
+});
+
+test("selectLatestRunPerStage keeps the newest run per workflow stage and review workflow file", () => {
+  const runs = [
+    {
+      id: 1,
+      path: ".github/workflows/pr-review.yml",
+      created_at: "2026-01-01T00:00:00Z",
+      conclusion: "failure",
+      status: "completed",
+    },
+    {
+      id: 2,
+      path: ".github/workflows/pr-review.yml",
+      created_at: "2026-01-02T00:00:00Z",
+      conclusion: "success",
+      status: "completed",
+    },
+    {
+      id: 3,
+      path: ".github/workflows/ci.yml",
+      created_at: "2026-01-02T12:00:00Z",
+      conclusion: "failure",
+      status: "completed",
+    },
+    {
+      id: 4,
+      path: ".github/workflows/ci.yml",
+      created_at: "2026-01-01T00:00:00Z",
+      conclusion: "success",
+      status: "completed",
+    },
+    {
+      id: 5,
+      path: ".github/workflows/planner.yml",
+      created_at: "2026-01-01T00:00:00Z",
+      status: "completed",
+    },
+  ];
+
+  const latest = selectLatestRunPerStage(runs);
+  assert.equal(latest.get("review:pr-review.yml")?.id, 2);
+  assert.equal(latest.get("review:ci.yml")?.id, 3);
+  assert.equal(latest.get("planner")?.id, 5);
 });
 
 test("parseReviewComment and extractCursorTrackingUrl extract metadata accurately", () => {

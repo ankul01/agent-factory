@@ -15,6 +15,7 @@ import {
 import { computeHmacSha256Hex, safeEqual } from "./crypto";
 import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "./factory-config";
 import {
+  classifyWorkflowStage,
   extractCursorTrackingUrl,
   isDeployWorkflow,
   isRequirementStatus,
@@ -24,6 +25,7 @@ import {
   nextRequirementStatus,
   parseReviewComment,
   type RequirementStatus,
+  type WorkflowStage,
 } from "./status";
 
 /**
@@ -178,14 +180,25 @@ async function updateRequirementStatus(
   req: RequirementRow,
   candidate: RequirementStatus,
   failureReason?: string | null,
+  stage?: WorkflowStage,
 ) {
   const current: RequirementStatus = isRequirementStatus(req.status) ? req.status : "RECEIVED";
-  const nextStatus = nextRequirementStatus(current, candidate);
+  const nextStatus = nextRequirementStatus(
+    current,
+    candidate,
+    stage ? { stage } : undefined,
+  );
+  const failureReasonUpdate =
+    failureReason === null
+      ? { failureReason: null as string | null }
+      : failureReason !== undefined && nextStatus === "FAILED"
+        ? { failureReason }
+        : {};
   await db
     .update(requirements)
     .set({
       status: nextStatus,
-      ...(failureReason !== undefined ? { failureReason } : {}),
+      ...failureReasonUpdate,
       updatedAt: new Date(),
     })
     .where(eq(requirements.id, req.id));
@@ -375,7 +388,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
     action === "completed" &&
     conclusion !== null &&
     ["failure", "timed_out", "cancelled", "startup_failure"].includes(conclusion);
-  const workflowPath = (run.path ?? run.name ?? "").toLowerCase();
+  const workflowStage = classifyWorkflowStage(run.path ?? run.name ?? "");
   const failureMsg = isFailure ? `Workflow ${run.name ?? ghRunId} ${conclusion}` : null;
 
   // Tier 1: Direct ghRunId match across plan_runs
@@ -397,7 +410,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
         .update(planRuns)
         .set({ status: "FAILED", failureReason: failureMsg, updatedAt: new Date() })
         .where(eq(planRuns.id, directPlan.id));
-      await updateRequirementStatus(db, req, "FAILED", failureMsg);
+      await updateRequirementStatus(db, req, "FAILED", failureMsg, "planner");
       return `marked plan_run ${ghRunId} FAILED`;
     }
 
@@ -457,17 +470,18 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
 
     if (isCompleted) {
       if (conclusion === "success") {
-        await updateRequirementStatus(db, ctx.req, "DEPLOYED", null);
+        await updateRequirementStatus(db, ctx.req, "DEPLOYED", null, "deploy");
       } else {
         await updateRequirementStatus(
           db,
           ctx.req,
           "FAILED",
           failureMsg ?? `Workflow ${run.name ?? ghRunId} ${conclusion ?? "failed"}`,
+          "deploy",
         );
       }
     } else {
-      await updateRequirementStatus(db, ctx.req, "DEPLOYING");
+      await updateRequirementStatus(db, ctx.req, "DEPLOYING", undefined, "deploy");
     }
     return `correlated deploy run ${ghRunId} for ${ctx.req.slug}`;
   };
@@ -477,10 +491,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
     if (ctx.primaryTask?.mergeCommitSha === run.head_sha && isDeploy) {
       return recordDeployRun(ctx);
     }
-    if (
-      ctx.latestPlan?.mergeCommitSha === run.head_sha &&
-      workflowPath.includes("coder")
-    ) {
+    if (ctx.latestPlan?.mergeCommitSha === run.head_sha && workflowStage === "coder") {
       await db
         .insert(codingTasks)
         .values({
@@ -508,6 +519,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
         ctx.req,
         isFailure ? "FAILED" : "CODING",
         isFailure ? failureMsg : undefined,
+        "coder",
       );
       return `correlated trigger-coder run ${ghRunId} for ${ctx.req.slug}`;
     }
@@ -520,7 +532,8 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
         if (isDeploy) {
           return recordDeployRun(ctx);
         }
-        if (workflowPath.includes("review") && ctx.primaryTask) {
+        if (workflowStage === "review" && ctx.primaryTask) {
+          const isReviewCancelled = action === "completed" && conclusion === "cancelled";
           const testStatus =
             action === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
           await db
@@ -539,17 +552,14 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
                 updatedAt: new Date(),
               },
             });
-          await updateRequirementStatus(
-            db,
-            ctx.req,
-            isFailure ? "FAILED" : "IN_REVIEW",
-            isFailure ? failureMsg : undefined,
-          );
+          if (!isReviewCancelled) {
+            await updateRequirementStatus(db, ctx.req, "IN_REVIEW", undefined, "review");
+          }
           return `correlated pr-review run ${ghRunId} for ${ctx.req.slug}`;
         }
       }
 
-      if (ctx.latestPlan?.branchName === run.head_branch && isFailure) {
+      if (ctx.latestPlan?.branchName === run.head_branch && isFailure && workflowStage === "planner") {
         await db
           .update(planRuns)
           .set({
@@ -560,7 +570,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
             updatedAt: new Date(),
           })
           .where(eq(planRuns.id, ctx.latestPlan.id));
-        await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg);
+        await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg, "planner");
         return `marked plan_run FAILED via exact branch for ${ctx.req.slug}`;
       }
     }
@@ -572,6 +582,9 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
     const isPlanPr = ctx.latestPlan?.prNumber ? prNumbers.has(ctx.latestPlan.prNumber) : false;
 
     if (isPlanBranch || isPlanPr) {
+      if (workflowStage !== "planner") {
+        continue;
+      }
       if (isFailure && ctx.latestPlan) {
         await db
           .update(planRuns)
@@ -583,7 +596,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
             updatedAt: new Date(),
           })
           .where(eq(planRuns.id, ctx.latestPlan.id));
-        await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg);
+        await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg, "planner");
         return `marked plan_run FAILED via branch/PR for ${ctx.req.slug}`;
       }
       continue;
@@ -602,7 +615,8 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
       if (isDeploy) {
         return recordDeployRun(ctx);
       }
-      if (workflowPath.includes("review")) {
+      if (workflowStage === "review") {
+        const isReviewCancelled = action === "completed" && conclusion === "cancelled";
         const testStatus =
           action === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
         await db
@@ -622,10 +636,8 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
             },
           });
 
-        if (isFailure) {
-          await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg);
-        } else {
-          await updateRequirementStatus(db, ctx.req, "IN_REVIEW");
+        if (!isReviewCancelled) {
+          await updateRequirementStatus(db, ctx.req, "IN_REVIEW", undefined, "review");
         }
         return `correlated pr-review run ${ghRunId} for ${ctx.req.slug}`;
       }

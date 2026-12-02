@@ -53,6 +53,192 @@ const LIFECYCLE_RANK: Record<Exclude<RequirementStatus, "FAILED">, number> = {
   READY_FOR_LOCAL: 7,
 };
 
+export type WorkflowStage = "planner" | "coder" | "review" | "deploy" | "ignored";
+
+export const stageRankMap: Record<RequirementStatus, number> = {
+  RECEIVED: 0,
+  PLANNING: 1,
+  AWAITING_PLAN_APPROVAL: 2,
+  PLAN_APPROVED: 3,
+  CODING: 4,
+  IN_REVIEW: 5,
+  DEPLOYING: 6,
+  DEPLOYED: 7,
+  READY_FOR_LOCAL: 7,
+  FAILED: -1,
+};
+
+export const workflowStageRankMap: Record<Exclude<WorkflowStage, "ignored">, number> = {
+  planner: 2,
+  coder: 4,
+  review: 5,
+  deploy: 6,
+};
+
+export function workflowFilenameFromPath(workflowPath: string): string {
+  const trimmed = workflowPath.trim();
+  const slash = trimmed.lastIndexOf("/");
+  const basename = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  return basename.replace(/@.*$/, "").toLowerCase();
+}
+
+/**
+ * Classifies a GitHub Actions workflow path or filename into a factory stage.
+ */
+export function classifyWorkflowStage(workflowPath: string): WorkflowStage {
+  const filename = workflowFilenameFromPath(workflowPath);
+  if (!filename) {
+    return "ignored";
+  }
+
+  if (
+    filename === "planner.yml" ||
+    filename === "planner.yaml" ||
+    filename === "planner-revise.yml" ||
+    filename === "planner-revise.yaml"
+  ) {
+    return "planner";
+  }
+  if (filename === "trigger-coder.yml" || filename === "trigger-coder.yaml") {
+    return "coder";
+  }
+  if (
+    filename === "pr-review.yml" ||
+    filename === "pr-review.yaml" ||
+    filename === "ci.yml" ||
+    filename === "ci.yaml"
+  ) {
+    return "review";
+  }
+  if (filename === "deploy.yml" || filename === "deploy.yaml") {
+    return "deploy";
+  }
+
+  if (filename.includes("plan")) {
+    return "planner";
+  }
+  if (filename.includes("coder")) {
+    return "coder";
+  }
+  if (filename.includes("review")) {
+    return "review";
+  }
+  if (filename.includes("deploy")) {
+    return "deploy";
+  }
+
+  return "ignored";
+}
+
+export interface WorkflowRunLike {
+  id: number;
+  path?: string | null;
+  name?: string | null;
+  created_at: string;
+  run_number?: number;
+}
+
+function compareWorkflowRuns<T extends WorkflowRunLike>(a: T, b: T): number {
+  const aCreated = Date.parse(a.created_at);
+  const bCreated = Date.parse(b.created_at);
+  const aTime = Number.isNaN(aCreated) ? 0 : aCreated;
+  const bTime = Number.isNaN(bCreated) ? 0 : bCreated;
+  if (aTime !== bTime) {
+    return aTime - bTime;
+  }
+  const aNum = a.run_number ?? 0;
+  const bNum = b.run_number ?? 0;
+  if (aNum !== bNum) {
+    return aNum - bNum;
+  }
+  return a.id - b.id;
+}
+
+export function workflowRunDedupKey(run: WorkflowRunLike): string | null {
+  const stage = classifyWorkflowStage(run.path ?? run.name ?? "");
+  if (stage === "ignored") {
+    return null;
+  }
+  if (stage === "review") {
+    const filename = workflowFilenameFromPath(run.path ?? run.name ?? "");
+    return filename ? `review:${filename}` : "review:unknown";
+  }
+  return stage;
+}
+
+/**
+ * Returns the latest workflow run per dedup key (stage, or per review workflow file).
+ */
+export function selectLatestRunPerStage<T extends WorkflowRunLike>(runs: T[]): Map<string, T> {
+  const byKey = new Map<string, T>();
+  for (const run of runs) {
+    const key = workflowRunDedupKey(run);
+    if (!key) {
+      continue;
+    }
+    const existing = byKey.get(key);
+    if (!existing || compareWorkflowRuns(run, existing) > 0) {
+      byKey.set(key, run);
+    }
+  }
+  return byKey;
+}
+
+export interface NextRequirementStatusOptions {
+  stage?: WorkflowStage;
+}
+
+/**
+ * Stage-aware monotonic transition for requirement status.
+ */
+export function transitionRequirementStatus(
+  current: RequirementStatus,
+  candidate: RequirementStatus,
+  stage: WorkflowStage,
+): RequirementStatus {
+  if (stage === "ignored") {
+    return current;
+  }
+
+  if (candidate === "FAILED") {
+    if (stage === "review") {
+      if (current === "CODING" || current === "FAILED") {
+        return "IN_REVIEW";
+      }
+      return current;
+    }
+    const eventRank = workflowStageRankMap[stage];
+    if (stageRankMap[current] <= eventRank) {
+      return "FAILED";
+    }
+    return current;
+  }
+
+  if (current === "FAILED" && stage === "review") {
+    return current;
+  }
+
+  if (stageRankMap[candidate] > stageRankMap[current]) {
+    return candidate;
+  }
+  return current;
+}
+
+export function callbackStageToWorkflowStage(
+  stage: "plan" | "coding" | "review" | "deploy",
+): Exclude<WorkflowStage, "ignored"> {
+  switch (stage) {
+    case "plan":
+      return "planner";
+    case "coding":
+      return "coder";
+    case "review":
+      return "review";
+    case "deploy":
+      return "deploy";
+  }
+}
+
 function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -175,7 +361,12 @@ export function matchPlanReferenceInBody(
 export function nextRequirementStatus(
   current: RequirementStatus,
   candidate: RequirementStatus,
+  options?: NextRequirementStatusOptions,
 ): RequirementStatus {
+  if (options?.stage) {
+    return transitionRequirementStatus(current, candidate, options.stage);
+  }
+
   if (current === "DEPLOYED" || current === "READY_FOR_LOCAL") {
     return current;
   }

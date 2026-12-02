@@ -1,0 +1,62 @@
+{
+  "plan_id": "20261202-064033-centralize-requirement-state-machine",
+  "slug": "centralize-requirement-state-machine",
+  "requirement": "centralize-requirement-state-machine",
+  "tasks": [
+    {
+      "id": "task-status",
+      "title": "Add stage-aware monotonic state machine in status.ts",
+      "type": "general",
+      "description": "Edit src/lib/status.ts additively to add classifyWorkflowStage, stageRankMap, workflowStageRankMap, transitionRequirementStatus, and selectLatestRunPerStage; add unit tests in src/lib/status.test.ts.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/status.ts",
+        "src/lib/status.test.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-webhook",
+      "title": "Wire webhook.ts to stage-aware state machine and plan/ filtering",
+      "type": "api",
+      "description": "Update src/lib/webhook.ts to filter plan/ branches to planner workflows only, keep review failures on reviewRuns only, and pass workflow stage into the centralized transition helper.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/lib/webhook.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-callback",
+      "title": "Wire workflow callback route to stage-aware state machine",
+      "type": "api",
+      "description": "Update src/app/api/callbacks/workflow/route.ts so review-stage failures record on reviewRuns only, keep candidateStatus IN_REVIEW, and pass stage into the shared transition helper.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/app/api/callbacks/workflow/route.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    },
+    {
+      "id": "task-sync",
+      "title": "Update sync route to evaluate latest run per stage",
+      "type": "api",
+      "description": "Update src/app/api/requirements/[id]/sync/route.ts using the verified run path field to classify runs, evaluate only the single latest run per stage, never set FAILED on review failures, and enforce monotonic stage-scoped guards.",
+      "depends_on": [
+        "task-status"
+      ],
+      "owned_paths": [
+        "src/app/api/requirements/[id]/sync/route.ts"
+      ],
+      "skills": [],
+      "acceptance_criteria": []
+    }
+  ]
+}

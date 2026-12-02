@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 
 MAX_REPO_CONTEXT_CHARS = 80_000
 MAX_FILE_CHARS = 24_000
+# Worst-case UTF-8 byte-to-char ratio used to short-circuit oversized files before reading.
+_MAX_UTF8_BYTES_PER_CHAR = 4
+
+_SAFE_EXTENSIONS: frozenset[str] = frozenset(
+    {".ts", ".tsx", ".js", ".jsx", ".py", ".md", ".json", ".yml", ".yaml", ".toml"}
+)
+
+_SECRET_FILE_PATTERNS: tuple[str, ...] = (
+    ".env",
+    ".env.*",
+    "*.key",
+    "*.pem",
+    "*.crt",
+    "*.secret",
+)
 
 _ANCHOR_REL_PATHS: tuple[str, ...] = (
     "package.json",
@@ -24,14 +40,27 @@ _PATH_LIKE_RE = re.compile(
 )
 
 
+def _is_secret_path(rel_path: str) -> bool:
+    name = Path(rel_path).name.lower()
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _SECRET_FILE_PATTERNS)
+
+
+def _is_allowed_context_path(rel_path: str) -> bool:
+    if _is_secret_path(rel_path):
+        return False
+    return Path(rel_path).suffix.lower() in _SAFE_EXTENSIONS
+
+
 def _safe_read_snippet(target_root: Path, rel_path: str, *, max_chars: int) -> str | None:
     clean = rel_path.replace("\\", "/").lstrip("./")
     if not clean or clean.startswith(".."):
         return None
+    if not _is_allowed_context_path(clean):
+        return None
     full = (target_root / clean).resolve()
     if not full.is_relative_to(target_root) or not full.is_file():
         return None
-    if full.stat().st_size > max_chars * 4:
+    if full.stat().st_size > max_chars * _MAX_UTF8_BYTES_PER_CHAR:
         text = full.read_text(encoding="utf-8", errors="replace")[:max_chars]
         return f"{text}\n\n...[truncated — file exceeds planner context budget]...\n"
     text = full.read_text(encoding="utf-8", errors="replace")
@@ -74,6 +103,8 @@ def _shallow_tree_listing(target_root: Path, *, max_lines: int = 120) -> str:
                 continue
             skip_dirs = {".git", "node_modules", ".next", "dist", "__pycache__"}
             if any(part in skip_dirs for part in path.parts):
+                continue
+            if not _is_allowed_context_path(rel):
                 continue
             lines.append(f"  {rel}")
             if len(lines) >= max_lines:
@@ -122,6 +153,23 @@ def build_planner_repo_context(
     if budget > 0:
         for rel in _paths_from_requirement(requirement):
             if rel in listed_paths:
+                continue
+            if not _is_allowed_context_path(rel):
+                clean = rel.replace("\\", "/").lstrip("./")
+                candidate = (
+                    (target_root / clean).resolve()
+                    if clean and not clean.startswith("..")
+                    else None
+                )
+                if _is_secret_path(rel) or (
+                    candidate is not None
+                    and candidate.is_relative_to(target_root)
+                    and candidate.is_file()
+                ):
+                    listed_paths.add(rel)
+                    _append_section(f"File: {rel}", "...[skipped confidential file]...")
+                    if budget <= 0:
+                        break
                 continue
             snippet = _safe_read_snippet(
                 target_root, rel, max_chars=min(MAX_FILE_CHARS, budget)

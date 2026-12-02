@@ -37,6 +37,46 @@ def test_build_planner_repo_context_rejects_path_traversal(tmp_path: Path) -> No
     assert "secret" not in context
 
 
+def test_build_planner_repo_context_skips_secret_and_disallowed_files(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("API_KEY=super-secret-env\n", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("DB_PASS=super-secret-local\n", encoding="utf-8")
+    certs_dir = tmp_path / "certs"
+    certs_dir.mkdir()
+    (certs_dir / "server.key").write_text("PRIVATE-KEY-DATA\n", encoding="utf-8")
+    (certs_dir / "ca.pem").write_text("PEM-CERT-DATA\n", encoding="utf-8")
+    (tmp_path / "data.bin").write_text("BINARY-DATA\n", encoding="utf-8")
+
+    requirement = (
+        "Read `.env`, `.env.local`, `certs/server.key`, `certs/ca.pem`, and `data.bin`."
+    )
+    context = build_planner_repo_context(tmp_path, requirement)
+
+    assert "super-secret-env" not in context
+    assert "super-secret-local" not in context
+    assert "PRIVATE-KEY-DATA" not in context
+    assert "PEM-CERT-DATA" not in context
+    assert "BINARY-DATA" not in context
+    assert "...[skipped confidential file]..." in context
+
+
+def test_shallow_tree_listing_filters_secrets_and_disallowed_extensions(tmp_path: Path) -> None:
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    (src_dir / ".env.production").write_text("SECRET=1\n", encoding="utf-8")
+    (src_dir / "private.key").write_text("KEY=1\n", encoding="utf-8")
+    (src_dir / "notes.secret").write_text("NOTE=1\n", encoding="utf-8")
+    (src_dir / "archive.zip").write_text("ZIP\n", encoding="utf-8")
+
+    context = build_planner_repo_context(tmp_path, "Inspect `src/main.py`.")
+
+    assert "src/main.py" in context
+    assert ".env.production" not in context
+    assert "private.key" not in context
+    assert "notes.secret" not in context
+    assert "archive.zip" not in context
+
+
 def test_build_planner_prompts_appends_repo_context(tmp_path: Path) -> None:
     factory_dir = tmp_path / "factory"
     target_dir = tmp_path / "target"

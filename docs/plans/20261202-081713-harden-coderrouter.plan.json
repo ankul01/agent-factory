@@ -1,0 +1,31 @@
+{
+  "plan_id": "20261202-081713-harden-coderrouter",
+  "slug": "harden-coderrouter",
+  "requirement": "harden-coderrouter",
+  "tasks": [
+    {
+      "id": "task-harden-coder-router",
+      "title": "Harden CoderRouter & GeminiCliCoder",
+      "type": "engine",
+      "description": "All code changes, routing updates, and unit tests for Gemini CLI resolution, protected‑path handling, $0 open‑source mode, and /fix stage integration.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/coders/",
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/tests/"
+      ],
+      "skills": [
+        "python"
+      ],
+      "acceptance_criteria": [
+        "CLI binary resolution works",
+        "Configurable timeout respects env var",
+        "Protected‑path violations raise CoderError",
+        "Cursor skipped without API key",
+        "401/403 auth errors are fatal",
+        "/fix stage includes provider line in PR comment",
+        "All new tests pass and ruff reports zero warnings"
+      ]
+    }
+  ]
+}

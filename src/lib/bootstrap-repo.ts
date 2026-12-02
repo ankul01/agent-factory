@@ -411,6 +411,15 @@ export async function bootstrapRepositoryFiles(options: {
     };
   }
 
+  const treeData = treeRes.json as { truncated?: boolean } | undefined;
+  if (treeData?.truncated === true) {
+    return {
+      httpStatus: 502,
+      status: "error",
+      message: "Repository tree was truncated by GitHub; aborting to avoid overwriting existing files.",
+    };
+  }
+
   const existing = existingBlobPaths(treeRes);
   const { toWrite, skipped } = partitionPaths(paths, existing, overwrite);
 
@@ -548,10 +557,29 @@ async function bootstrapEmptyRepository(
   }
 
   const seedCommitSha = parsePutCommitSha(putRes);
+  const seedRefRes = await client.getRef(owner, repo, BOOTSTRAP_BRANCH);
+  if (seedRefRes.status === 401 || seedRefRes.status === 403) {
+    return permissionAbort(seedRefRes, false);
+  }
+  const parentSha = parseRefSha(seedRefRes) ?? seedCommitSha;
+  if (!parentSha) {
+    return {
+      httpStatus: 502,
+      status: "error",
+      message: "Unable to resolve seeded branch tip for bootstrap commit.",
+    };
+  }
+
+  const parentCommitRes = await client.getCommit(owner, repo, parentSha);
+  if (parentCommitRes.status === 401 || parentCommitRes.status === 403) {
+    return permissionAbort(parentCommitRes, false);
+  }
+  const parentTreeSha = parseCommitTreeSha(parentCommitRes);
 
   const workflowInWrite = paths.some(isWorkflowPath);
 
   const treeRes = await client.createTree(owner, repo, {
+    ...(parentTreeSha ? { base_tree: parentTreeSha } : {}),
     tree: treeItemsForPaths(templates, paths),
   });
   if (treeRes.status === 401) {
@@ -580,7 +608,7 @@ async function bootstrapEmptyRepository(
   const commitRes = await client.createCommit(owner, repo, {
     message: BOOTSTRAP_COMMIT_MESSAGE,
     tree: newTreeSha,
-    parents: [],
+    parents: [parentSha],
   });
   if (commitRes.status === 401) {
     return permissionAbort(commitRes, workflowInWrite);
@@ -605,113 +633,23 @@ async function bootstrapEmptyRepository(
     };
   }
 
-  const forceRefRes = await client.updateRef(owner, repo, BOOTSTRAP_BRANCH, {
+  const refUpdateRes = await client.updateRef(owner, repo, BOOTSTRAP_BRANCH, {
     sha: newCommitSha,
-    force: true,
+    force: false,
   });
 
-  if (forceRefRes.status === 401) {
-    return permissionAbort(forceRefRes, workflowInWrite);
+  if (refUpdateRes.status === 401) {
+    return permissionAbort(refUpdateRes, workflowInWrite);
   }
-  if (forceRefRes.status === 403) {
-    return permissionAbort(forceRefRes, workflowInWrite);
+  if (refUpdateRes.status === 403) {
+    return permissionAbort(refUpdateRes, workflowInWrite);
   }
-
-  if (forceRefRes.status === 422 && seedCommitSha) {
-    const seedRefRes = await client.getRef(owner, repo, BOOTSTRAP_BRANCH);
-    const parentSha = parseRefSha(seedRefRes) ?? seedCommitSha;
-    const parentCommitRes = await client.getCommit(owner, repo, parentSha);
-    const parentTreeSha = parseCommitTreeSha(parentCommitRes);
-
-    const childTreeRes = await client.createTree(owner, repo, {
-      ...(parentTreeSha ? { base_tree: parentTreeSha } : {}),
-      tree: treeItemsForPaths(templates, paths),
-    });
-    if (childTreeRes.status === 401) {
-      return permissionAbort(childTreeRes, workflowInWrite);
-    }
-    if (childTreeRes.status === 403) {
-      return permissionAbort(childTreeRes, workflowInWrite);
-    }
-    if (childTreeRes.status < 200 || childTreeRes.status >= 300) {
-      return {
-        httpStatus: 502,
-        status: "error",
-        message: "Failed to create fallback bootstrap tree.",
-        details: messageFromResponse(childTreeRes),
-      };
-    }
-    const childTreeSha = parseTreeSha(childTreeRes);
-    if (!childTreeSha) {
-      return {
-        httpStatus: 502,
-        status: "error",
-        message: "GitHub did not return a tree SHA for fallback bootstrap.",
-      };
-    }
-
-    const childCommitRes = await client.createCommit(owner, repo, {
-      message: BOOTSTRAP_COMMIT_MESSAGE,
-      tree: childTreeSha,
-      parents: [parentSha],
-    });
-    if (childCommitRes.status === 401) {
-      return permissionAbort(childCommitRes, workflowInWrite);
-    }
-    if (childCommitRes.status === 403) {
-      return permissionAbort(childCommitRes, workflowInWrite);
-    }
-    if (childCommitRes.status < 200 || childCommitRes.status >= 300) {
-      return {
-        httpStatus: 502,
-        status: "error",
-        message: "Failed to create fallback bootstrap commit.",
-        details: messageFromResponse(childCommitRes),
-      };
-    }
-    const childCommitSha = parseCommitSha(childCommitRes);
-    if (!childCommitSha) {
-      return {
-        httpStatus: 502,
-        status: "error",
-        message: "GitHub did not return a commit SHA for fallback bootstrap.",
-      };
-    }
-
-    const childRefRes = await client.updateRef(owner, repo, BOOTSTRAP_BRANCH, {
-      sha: childCommitSha,
-    });
-    if (childRefRes.status === 401) {
-      return permissionAbort(childRefRes, workflowInWrite);
-    }
-    if (childRefRes.status === 403) {
-      return permissionAbort(childRefRes, workflowInWrite);
-    }
-    if (childRefRes.status < 200 || childRefRes.status >= 300) {
-      return {
-        httpStatus: 502,
-        status: "error",
-        message: "Failed to update branch after fallback bootstrap commit.",
-        details: messageFromResponse(childRefRes),
-      };
-    }
-
-    return {
-      status: "ok",
-      created: paths,
-      skipped: [],
-      failed: [],
-      branch: BOOTSTRAP_BRANCH,
-      commitSha: childCommitSha,
-    };
-  }
-
-  if (forceRefRes.status < 200 || forceRefRes.status >= 300) {
+  if (refUpdateRes.status < 200 || refUpdateRes.status >= 300) {
     return {
       httpStatus: 502,
       status: "error",
       message: "Failed to update branch ref after bootstrap commit.",
-      details: messageFromResponse(forceRefRes),
+      details: messageFromResponse(refUpdateRes),
     };
   }
 

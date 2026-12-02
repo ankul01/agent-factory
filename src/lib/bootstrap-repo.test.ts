@@ -29,6 +29,10 @@ function mockClient(handlers: Partial<{
   updateRef: (body: Record<string, unknown>) => GitHubHttpResponse;
   putContent: (path: string, body: Record<string, unknown>) => GitHubHttpResponse;
   getContent: (path: string) => GitHubHttpResponse;
+  setWorkflowPermissions: (body: {
+    default_workflow_permissions: "write" | "read";
+    can_approve_pull_request_reviews: boolean;
+  }) => GitHubHttpResponse;
 }>): GitHubClient & {
   calls: {
     getRef: number;
@@ -36,6 +40,7 @@ function mockClient(handlers: Partial<{
     createCommit: number;
     updateRef: number;
     putContent: number;
+    setWorkflowPermissions: number;
   };
 } {
   const calls = {
@@ -44,6 +49,7 @@ function mockClient(handlers: Partial<{
     createCommit: 0,
     updateRef: 0,
     putContent: 0,
+    setWorkflowPermissions: 0,
   };
 
   return {
@@ -85,6 +91,10 @@ function mockClient(handlers: Partial<{
     },
     getContent: async (_o, _r, path) =>
       handlers.getContent?.(path) ?? res(404, { message: "Not Found" }),
+    setWorkflowPermissions: async (_o, _r, body) => {
+      calls.setWorkflowPermissions += 1;
+      return handlers.setWorkflowPermissions?.(body) ?? res(204);
+    },
   };
 }
 
@@ -347,4 +357,84 @@ test("non-fast-forward updateRef 422 on seeded main returns 502 without force-pu
   assert.equal(outcome.httpStatus, 502);
   assert.equal(client.calls.createCommit, 1);
   assert.equal(client.calls.updateRef, 1);
+});
+
+test("successful bootstrap enables Actions PR permissions", async () => {
+  let permsBody:
+    | {
+        default_workflow_permissions: "write" | "read";
+        can_approve_pull_request_reviews: boolean;
+      }
+    | undefined;
+  const client = mockClient({
+    setWorkflowPermissions: (body) => {
+      permsBody = body;
+      return res(204);
+    },
+  });
+
+  const outcome = await bootstrapRepositoryFiles({
+    owner: "owner",
+    repo: "repo",
+    preset: "generic-local",
+    overwrite: false,
+    client,
+  });
+
+  assert.equal(outcome.status, "ok");
+  if (outcome.status !== "ok") return;
+  assert.equal(client.calls.setWorkflowPermissions, 1);
+  assert.deepEqual(permsBody, {
+    default_workflow_permissions: "write",
+    can_approve_pull_request_reviews: true,
+  });
+  assert.deepEqual(outcome.workflowPermissions, { status: "enabled" });
+});
+
+test("403 from setWorkflowPermissions does not abort bootstrap", async () => {
+  const client = mockClient({
+    setWorkflowPermissions: () =>
+      res(403, { message: "Resource not accessible by personal access token" }),
+  });
+
+  const outcome = await bootstrapRepositoryFiles({
+    owner: "owner",
+    repo: "repo",
+    preset: "generic-local",
+    overwrite: false,
+    client,
+  });
+
+  assert.equal(outcome.status, "ok");
+  if (outcome.status !== "ok") return;
+  assert.equal(outcome.workflowPermissions?.status, "failed");
+  assert.match(outcome.workflowPermissions?.warning ?? "", /administration: write/);
+});
+
+test("zero-write re-sync still calls setWorkflowPermissions", async () => {
+  const templates = getBootstrapTemplates("generic-local");
+  const allExistingTree = Object.keys(templates).map((path) => ({
+    path,
+    type: "blob",
+    sha: "existing-sha",
+  }));
+
+  const client = mockClient({
+    getTree: (treeSha) => res(200, { sha: treeSha, tree: allExistingTree }),
+  });
+
+  const outcome = await bootstrapRepositoryFiles({
+    owner: "owner",
+    repo: "repo",
+    preset: "generic-local",
+    overwrite: false,
+    client,
+  });
+
+  assert.equal(outcome.status, "ok");
+  if (outcome.status !== "ok") return;
+  assert.equal(outcome.created.length, 0);
+  assert.equal(client.calls.createCommit, 0);
+  assert.equal(client.calls.setWorkflowPermissions, 1);
+  assert.deepEqual(outcome.workflowPermissions, { status: "enabled" });
 });

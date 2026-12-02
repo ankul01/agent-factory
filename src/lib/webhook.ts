@@ -188,11 +188,17 @@ async function updateRequirementStatus(
     candidate,
     stage ? { stage } : undefined,
   );
+  const failureReasonUpdate =
+    failureReason === null
+      ? { failureReason: null as string | null }
+      : failureReason !== undefined && nextStatus === "FAILED"
+        ? { failureReason }
+        : {};
   await db
     .update(requirements)
     .set({
       status: nextStatus,
-      ...(failureReason !== undefined ? { failureReason } : {}),
+      ...failureReasonUpdate,
       updatedAt: new Date(),
     })
     .where(eq(requirements.id, req.id));
@@ -527,6 +533,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
           return recordDeployRun(ctx);
         }
         if (workflowStage === "review" && ctx.primaryTask) {
+          const isReviewCancelled = action === "completed" && conclusion === "cancelled";
           const testStatus =
             action === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
           await db
@@ -545,13 +552,9 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
                 updatedAt: new Date(),
               },
             });
-          await updateRequirementStatus(
-            db,
-            ctx.req,
-            isFailure ? "FAILED" : "IN_REVIEW",
-            isFailure ? failureMsg : undefined,
-            "review",
-          );
+          if (!isReviewCancelled) {
+            await updateRequirementStatus(db, ctx.req, "IN_REVIEW", undefined, "review");
+          }
           return `correlated pr-review run ${ghRunId} for ${ctx.req.slug}`;
         }
       }
@@ -613,6 +616,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
         return recordDeployRun(ctx);
       }
       if (workflowStage === "review") {
+        const isReviewCancelled = action === "completed" && conclusion === "cancelled";
         const testStatus =
           action === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
         await db
@@ -632,9 +636,7 @@ export async function handleWorkflowRunWebhook(db: AppDb, payload: unknown): Pro
             },
           });
 
-        if (isFailure) {
-          await updateRequirementStatus(db, ctx.req, "FAILED", failureMsg, "review");
-        } else if (action === "completed" && conclusion === "success") {
+        if (!isReviewCancelled) {
           await updateRequirementStatus(db, ctx.req, "IN_REVIEW", undefined, "review");
         }
         return `correlated pr-review run ${ghRunId} for ${ctx.req.slug}`;

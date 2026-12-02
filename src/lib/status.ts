@@ -154,24 +154,34 @@ function compareWorkflowRuns<T extends WorkflowRunLike>(a: T, b: T): number {
   return a.id - b.id;
 }
 
+export function workflowRunDedupKey(run: WorkflowRunLike): string | null {
+  const stage = classifyWorkflowStage(run.path ?? run.name ?? "");
+  if (stage === "ignored") {
+    return null;
+  }
+  if (stage === "review") {
+    const filename = workflowFilenameFromPath(run.path ?? run.name ?? "");
+    return filename ? `review:${filename}` : "review:unknown";
+  }
+  return stage;
+}
+
 /**
- * Returns the latest workflow run per classified stage (by created_at, run_number, id).
+ * Returns the latest workflow run per dedup key (stage, or per review workflow file).
  */
-export function selectLatestRunPerStage<T extends WorkflowRunLike>(
-  runs: T[],
-): Map<Exclude<WorkflowStage, "ignored">, T> {
-  const byStage = new Map<Exclude<WorkflowStage, "ignored">, T>();
+export function selectLatestRunPerStage<T extends WorkflowRunLike>(runs: T[]): Map<string, T> {
+  const byKey = new Map<string, T>();
   for (const run of runs) {
-    const stage = classifyWorkflowStage(run.path ?? run.name ?? "");
-    if (stage === "ignored") {
+    const key = workflowRunDedupKey(run);
+    if (!key) {
       continue;
     }
-    const existing = byStage.get(stage);
+    const existing = byKey.get(key);
     if (!existing || compareWorkflowRuns(run, existing) > 0) {
-      byStage.set(stage, run);
+      byKey.set(key, run);
     }
   }
-  return byStage;
+  return byKey;
 }
 
 export interface NextRequirementStatusOptions {
@@ -201,6 +211,10 @@ export function transitionRequirementStatus(
     if (stageRankMap[current] <= eventRank) {
       return "FAILED";
     }
+    return current;
+  }
+
+  if (current === "FAILED" && stage === "review") {
     return current;
   }
 

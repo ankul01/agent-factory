@@ -91,7 +91,9 @@ export async function POST(
       candidate,
       stage ? { stage } : undefined,
     );
-    if (reason !== undefined) {
+    if (reason === null) {
+      failureReason = null;
+    } else if (reason !== undefined && currentStatus === "FAILED") {
       failureReason = reason;
     }
   };
@@ -358,9 +360,9 @@ export async function POST(
     }
   }
 
-  const latestByStage = selectLatestRunPerStage(relevantWorkflowRuns);
+  const latestByKey = selectLatestRunPerStage(relevantWorkflowRuns);
 
-  const plannerRun = latestByStage.get("planner");
+  const plannerRun = latestByKey.get("planner");
   if (plannerRun && latestPlan) {
     const ghRunId = String(plannerRun.id);
     const conclusion = plannerRun.conclusion ?? null;
@@ -384,7 +386,7 @@ export async function POST(
     }
   }
 
-  const coderRun = latestByStage.get("coder");
+  const coderRun = latestByKey.get("coder");
   if (coderRun && latestPlan?.mergeCommitSha === coderRun.head_sha) {
     const ghRunId = String(coderRun.id);
     const conclusion = coderRun.conclusion ?? null;
@@ -418,12 +420,13 @@ export async function POST(
     advance(isFailure ? "FAILED" : "CODING", isFailure ? failureMsg : undefined, "coder");
   }
 
-  const reviewRun = latestByStage.get("review");
-  if (reviewRun && primaryTask) {
+  for (const [dedupKey, reviewRun] of latestByKey) {
+    if (!dedupKey.startsWith("review:") || !primaryTask) {
+      continue;
+    }
     const ghRunId = String(reviewRun.id);
     const conclusion = reviewRun.conclusion ?? null;
-    const isFailure = isRunFailure(reviewRun);
-    const failureMsg = isFailure ? `Workflow ${reviewRun.name ?? ghRunId} ${conclusion}` : null;
+    const isReviewCancelled = reviewRun.status === "completed" && conclusion === "cancelled";
     const testStatus =
       reviewRun.status === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
 
@@ -444,10 +447,12 @@ export async function POST(
         },
       });
 
-    advance("IN_REVIEW", isFailure ? failureMsg : undefined, "review");
+    if (!isReviewCancelled) {
+      advance("IN_REVIEW", null, "review");
+    }
   }
 
-  const deployRun = latestByStage.get("deploy");
+  const deployRun = latestByKey.get("deploy");
   if (
     deployRun &&
     primaryTask &&
@@ -615,7 +620,7 @@ export async function POST(
     .update(requirements)
     .set({
       status: currentStatus,
-      failureReason,
+      failureReason: currentStatus === "FAILED" ? failureReason : null,
       updatedAt: new Date(),
     })
     .where(eq(requirements.id, req.id));

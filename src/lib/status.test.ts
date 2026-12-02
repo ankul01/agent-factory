@@ -102,6 +102,20 @@ test("classifyWorkflowStage maps standard workflow filenames and ignores unknown
   assert.equal(classifyWorkflowStage(""), "ignored");
 });
 
+test("transitionRequirementStatus returns current when stage is ignored", () => {
+  assert.equal(transitionRequirementStatus("DEPLOYING", "IN_REVIEW", "ignored"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("FAILED", "CODING", "ignored"), "FAILED");
+});
+
+test("transitionRequirementStatus ignores out-of-order lower-rank non-failure events", () => {
+  assert.equal(transitionRequirementStatus("DEPLOYING", "IN_REVIEW", "review"), "DEPLOYING");
+  assert.equal(transitionRequirementStatus("DEPLOYED", "CODING", "coder"), "DEPLOYED");
+});
+
+test("transitionRequirementStatus preserves FAILED when a delayed review event arrives", () => {
+  assert.equal(transitionRequirementStatus("FAILED", "IN_REVIEW", "review"), "FAILED");
+});
+
 test("transitionRequirementStatus enforces review non-terminal rule and stage-scoped failures", () => {
   assert.equal(transitionRequirementStatus("IN_REVIEW", "FAILED", "review"), "IN_REVIEW");
   assert.equal(transitionRequirementStatus("CODING", "FAILED", "review"), "IN_REVIEW");
@@ -116,12 +130,11 @@ test("transitionRequirementStatus enforces review non-terminal rule and stage-sc
   assert.equal(transitionRequirementStatus("DEPLOYED", "FAILED", "coder"), "DEPLOYED");
 
   assert.equal(transitionRequirementStatus("FAILED", "PLANNING", "planner"), "PLANNING");
-  assert.equal(transitionRequirementStatus("FAILED", "IN_REVIEW", "review"), "IN_REVIEW");
   assert.equal(transitionRequirementStatus("FAILED", "DEPLOYING", "deploy"), "DEPLOYING");
   assert.equal(transitionRequirementStatus("FAILED", "DEPLOYED", "deploy"), "DEPLOYED");
 });
 
-test("selectLatestRunPerStage keeps the newest run per workflow stage", () => {
+test("selectLatestRunPerStage keeps the newest run per workflow stage and review workflow file", () => {
   const runs = [
     {
       id: 1,
@@ -139,6 +152,20 @@ test("selectLatestRunPerStage keeps the newest run per workflow stage", () => {
     },
     {
       id: 3,
+      path: ".github/workflows/ci.yml",
+      created_at: "2026-01-02T12:00:00Z",
+      conclusion: "failure",
+      status: "completed",
+    },
+    {
+      id: 4,
+      path: ".github/workflows/ci.yml",
+      created_at: "2026-01-01T00:00:00Z",
+      conclusion: "success",
+      status: "completed",
+    },
+    {
+      id: 5,
       path: ".github/workflows/planner.yml",
       created_at: "2026-01-01T00:00:00Z",
       status: "completed",
@@ -146,8 +173,9 @@ test("selectLatestRunPerStage keeps the newest run per workflow stage", () => {
   ];
 
   const latest = selectLatestRunPerStage(runs);
-  assert.equal(latest.get("review")?.id, 2);
-  assert.equal(latest.get("planner")?.id, 3);
+  assert.equal(latest.get("review:pr-review.yml")?.id, 2);
+  assert.equal(latest.get("review:ci.yml")?.id, 3);
+  assert.equal(latest.get("planner")?.id, 5);
 });
 
 test("parseReviewComment and extractCursorTrackingUrl extract metadata accurately", () => {

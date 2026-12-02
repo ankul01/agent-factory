@@ -18,6 +18,10 @@ interface BootstrapSuccess {
   failed: Array<{ path: string; error: string }>;
   branch: string;
   commitSha?: string;
+  workflowPermissions?: {
+    status: "enabled" | "failed";
+    warning?: string;
+  };
 }
 
 interface BootstrapErrorBody {
@@ -195,6 +199,17 @@ export function BootstrapRepoButton({
                     <p className="font-mono text-xs text-emerald-900">
                       Commit {result.commitSha.slice(0, 12)}…
                     </p>
+                  )}
+                  {result.workflowPermissions?.status === "enabled" && (
+                    <p className="text-xs text-emerald-900">
+                      Actions PR permissions: enabled
+                    </p>
+                  )}
+                  {result.workflowPermissions?.status === "failed" && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      {result.workflowPermissions.warning ??
+                        "Could not enable Actions PR permissions automatically."}
+                    </div>
                   )}
                   {result.created.length > 0 && (
                     <div>

@@ -17,6 +17,11 @@ export interface BootstrapFileFailure {
   error: string;
 }
 
+export interface WorkflowPermissionsStatus {
+  status: "enabled" | "failed";
+  warning?: string;
+}
+
 export interface BootstrapOkResult {
   status: "ok";
   created: string[];
@@ -24,6 +29,7 @@ export interface BootstrapOkResult {
   failed: BootstrapFileFailure[];
   branch: typeof BOOTSTRAP_BRANCH;
   commitSha?: string;
+  workflowPermissions?: WorkflowPermissionsStatus;
 }
 
 export interface BootstrapAbortError {
@@ -77,6 +83,14 @@ export type GitHubClient = {
     repo: string,
     ref: string,
     body: Record<string, unknown>,
+  ) => Promise<GitHubHttpResponse>;
+  setWorkflowPermissions: (
+    owner: string,
+    repo: string,
+    body: {
+      default_workflow_permissions: "write" | "read";
+      can_approve_pull_request_reviews: boolean;
+    },
   ) => Promise<GitHubHttpResponse>;
 };
 
@@ -141,6 +155,16 @@ export const defaultGitHubClient: GitHubClient = {
       `${repoPath(owner, repo)}/git/refs/heads/${encodeURIComponent(ref)}`,
       {
         method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+  },
+  setWorkflowPermissions(owner, repo, body) {
+    return githubHttpRequest(
+      `${repoPath(owner, repo)}/actions/permissions/workflow`,
+      {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       },
@@ -288,6 +312,38 @@ function partitionPaths(
   return { toWrite, skipped };
 }
 
+async function enableWorkflowPermissions(
+  client: GitHubClient,
+  owner: string,
+  repo: string,
+): Promise<WorkflowPermissionsStatus> {
+  try {
+    const res = await client.setWorkflowPermissions(owner, repo, {
+      default_workflow_permissions: "write",
+      can_approve_pull_request_reviews: true,
+    });
+    if (res.status >= 200 && res.status < 300) {
+      return { status: "enabled" };
+    }
+    if (res.status === 403) {
+      return {
+        status: "failed",
+        warning:
+          "Missing permission: administration: write — enable 'Allow GitHub Actions to create and approve pull requests' manually in repo Settings > Actions > General.",
+      };
+    }
+    return {
+      status: "failed",
+      warning: `Could not enable Actions PR permissions automatically (HTTP ${res.status}).`,
+    };
+  } catch {
+    return {
+      status: "failed",
+      warning: "Could not enable Actions PR permissions automatically (HTTP error).",
+    };
+  }
+}
+
 export async function isProjectBootstrapped(
   owner: string,
   repo: string,
@@ -424,12 +480,14 @@ export async function bootstrapRepositoryFiles(options: {
   const { toWrite, skipped } = partitionPaths(paths, existing, overwrite);
 
   if (toWrite.length === 0) {
+    const workflowPermissions = await enableWorkflowPermissions(client, owner, repo);
     return {
       status: "ok",
       created: [],
       skipped,
       failed: [],
       branch: BOOTSTRAP_BRANCH,
+      workflowPermissions,
     };
   }
 
@@ -509,6 +567,8 @@ export async function bootstrapRepositoryFiles(options: {
     };
   }
 
+  const workflowPermissions = await enableWorkflowPermissions(client, owner, repo);
+
   return {
     status: "ok",
     created: toWrite,
@@ -516,6 +576,7 @@ export async function bootstrapRepositoryFiles(options: {
     failed: [],
     branch: BOOTSTRAP_BRANCH,
     commitSha: newCommitSha,
+    workflowPermissions,
   };
 }
 
@@ -653,6 +714,8 @@ async function bootstrapEmptyRepository(
     };
   }
 
+  const workflowPermissions = await enableWorkflowPermissions(client, owner, repo);
+
   return {
     status: "ok",
     created: paths,
@@ -660,5 +723,6 @@ async function bootstrapEmptyRepository(
     failed: [],
     branch: BOOTSTRAP_BRANCH,
     commitSha: newCommitSha,
+    workflowPermissions,
   };
 }

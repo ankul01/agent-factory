@@ -18,9 +18,11 @@ import {
   listWorkflowRuns,
   searchPullRequestsBySlug,
   type GitHubPullRequest,
+  type GitHubWorkflowRun,
 } from "@/lib/github";
 import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "@/lib/factory-config";
 import {
+  classifyWorkflowStage,
   extractCursorTrackingUrl,
   isDeployWorkflow,
   isRequirementStatus,
@@ -29,7 +31,9 @@ import {
   matchPlanReferenceInBody,
   nextRequirementStatus,
   parseReviewComment,
+  selectLatestRunPerStage,
   type RequirementStatus,
+  type WorkflowStage,
 } from "@/lib/status";
 
 const uuidSchema = z.string().uuid();
@@ -77,8 +81,16 @@ export async function POST(
     : "RECEIVED";
   let failureReason: string | null = req.failureReason;
 
-  const advance = (candidate: RequirementStatus, reason?: string | null) => {
-    currentStatus = nextRequirementStatus(currentStatus, candidate);
+  const advance = (
+    candidate: RequirementStatus,
+    reason?: string | null,
+    stage?: WorkflowStage,
+  ) => {
+    currentStatus = nextRequirementStatus(
+      currentStatus,
+      candidate,
+      stage ? { stage } : undefined,
+    );
     if (reason !== undefined) {
       failureReason = reason;
     }
@@ -280,142 +292,204 @@ export async function POST(
     break;
   }
 
-  // 3. Reconcile Workflow Runs (planner, trigger-coder, pr-review, deploy)
+  // 3. Reconcile Workflow Runs — latest run per classified stage only
   let matchedDeployRun = false;
-  for (const run of workflowRuns) {
-    const ghRunId = String(run.id);
+
+  const workflowFailureConclusions = [
+    "failure",
+    "timed_out",
+    "cancelled",
+    "startup_failure",
+  ] as const;
+
+  const isRunFailure = (run: GitHubWorkflowRun): boolean => {
     const conclusion = run.conclusion ?? null;
-    const isFailure =
+    return (
       run.status === "completed" &&
       conclusion !== null &&
-      ["failure", "timed_out", "cancelled", "startup_failure"].includes(conclusion);
-    const workflowPath = (run.path ?? run.name ?? "").toLowerCase();
-    const isDeploy = isDeployWorkflow(run.path, run.name);
-    const failureMsg = isFailure ? `Workflow ${run.name ?? ghRunId} ${conclusion}` : null;
+      (workflowFailureConclusions as readonly string[]).includes(conclusion)
+    );
+  };
 
-    if (latestPlan?.ghRunId === ghRunId || matchPlanBranch(run.head_branch, req.slug).matched) {
-      if (isFailure && latestPlan) {
-        await db
-          .update(planRuns)
-          .set({
-            ghRunId,
-            ghRunUrl: run.html_url,
-            status: "FAILED",
-            failureReason: failureMsg,
-            updatedAt: new Date(),
-          })
-          .where(eq(planRuns.id, latestPlan.id));
-        advance("FAILED", failureMsg);
-      }
+  const relevantWorkflowRuns: GitHubWorkflowRun[] = [];
+  for (const run of workflowRuns) {
+    const stage = classifyWorkflowStage(run.path ?? run.name ?? "");
+    if (stage === "ignored") {
+      continue;
+    }
+
+    const ghRunId = String(run.id);
+    const planBranchMatch = matchPlanBranch(run.head_branch, req.slug).matched;
+
+    if (latestPlan?.ghRunId === ghRunId || (planBranchMatch && stage === "planner")) {
+      relevantWorkflowRuns.push(run);
       continue;
     }
 
     if (
+      stage === "coder" &&
       latestPlan?.mergeCommitSha &&
-      latestPlan.mergeCommitSha === run.head_sha &&
-      workflowPath.includes("coder")
+      latestPlan.mergeCommitSha === run.head_sha
     ) {
-      await db
-        .insert(codingTasks)
-        .values({
-          requirementId: req.id,
-          planRunId: latestPlan.id,
-          featureSlug: req.slug,
-          ghRunId,
-          ghRunUrl: run.html_url,
-          status: isFailure ? "FAILED" : "RUNNING",
-          failureReason: failureMsg,
-        })
-        .onConflictDoUpdate({
-          target: [codingTasks.requirementId, codingTasks.featureSlug],
-          set: {
-            ghRunId,
-            ghRunUrl: run.html_url,
-            ...(isFailure
-              ? { status: "FAILED", failureReason: failureMsg }
-              : primaryTask?.status === "QUEUED"
-                ? { status: "RUNNING" }
-                : {}),
-            updatedAt: new Date(),
-          },
-        });
-      advance(isFailure ? "FAILED" : "CODING", isFailure ? failureMsg : undefined);
+      relevantWorkflowRuns.push(run);
       continue;
     }
 
     const prNumbers = new Set((run.pull_requests ?? []).map((p) => p.number));
     if (
+      stage === "review" &&
       primaryTask &&
       (primaryTask.branchName === run.head_branch ||
         matchFeatureBranch(run.head_branch, req.slug, latestPlan?.planId) ||
-        (primaryTask.prNumber !== null && prNumbers.has(primaryTask.prNumber))) &&
-      workflowPath.includes("review")
+        (primaryTask.prNumber !== null && prNumbers.has(primaryTask.prNumber)))
     ) {
-      const testStatus =
-        run.status === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
-      await db
-        .insert(reviewRuns)
-        .values({
-          codingTaskId: primaryTask.id,
-          ghRunId,
-          ghRunUrl: run.html_url,
-          testStatus,
-        })
-        .onConflictDoUpdate({
-          target: [reviewRuns.codingTaskId, reviewRuns.ghRunId],
-          set: {
-            ghRunUrl: run.html_url,
-            testStatus,
-            updatedAt: new Date(),
-          },
-        });
-
-      if (isFailure) {
-        advance("FAILED", failureMsg);
-      } else {
-        advance("IN_REVIEW");
-      }
+      relevantWorkflowRuns.push(run);
       continue;
     }
 
     if (
-      isDeploy &&
+      stage === "deploy" &&
+      isDeployWorkflow(run.path, run.name) &&
       primaryTask &&
       ((primaryTask.mergeCommitSha && primaryTask.mergeCommitSha === run.head_sha) ||
         (primaryTask.branchName && primaryTask.branchName === run.head_branch))
     ) {
-      matchedDeployRun = true;
-      const smokeTestStatus =
-        run.status === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
-      await db
-        .insert(deployments)
-        .values({
-          requirementId: req.id,
-          codingTaskId: primaryTask.id,
-          commitSha: run.head_sha,
-          ghRunId,
-          ghRunUrl: run.html_url,
-          smokeTestStatus,
-          deployedAt: smokeTestStatus === "PASSED" ? new Date(run.updated_at) : null,
-        })
-        .onConflictDoUpdate({
-          target: [deployments.requirementId, deployments.ghRunId],
-          set: {
-            ghRunUrl: run.html_url,
-            smokeTestStatus,
-            ...(smokeTestStatus === "PASSED"
-              ? { deployedAt: new Date(run.updated_at) }
-              : {}),
-          },
-        });
+      relevantWorkflowRuns.push(run);
+    }
+  }
 
+  const latestByStage = selectLatestRunPerStage(relevantWorkflowRuns);
+
+  const plannerRun = latestByStage.get("planner");
+  if (plannerRun && latestPlan) {
+    const ghRunId = String(plannerRun.id);
+    const conclusion = plannerRun.conclusion ?? null;
+    const isFailure = isRunFailure(plannerRun);
+    const failureMsg = isFailure ? `Workflow ${plannerRun.name ?? ghRunId} ${conclusion}` : null;
+
+    if (latestPlan.ghRunId === ghRunId || matchPlanBranch(plannerRun.head_branch, req.slug).matched) {
       if (isFailure) {
-        advance("FAILED", failureMsg);
-      } else if (smokeTestStatus === "PASSED") {
-        advance("DEPLOYED", null);
-      } else {
-        advance("DEPLOYING");
+        await db
+          .update(planRuns)
+          .set({
+            ghRunId,
+            ghRunUrl: plannerRun.html_url,
+            status: "FAILED",
+            failureReason: failureMsg,
+            updatedAt: new Date(),
+          })
+          .where(eq(planRuns.id, latestPlan.id));
+        advance("FAILED", failureMsg, "planner");
       }
+    }
+  }
+
+  const coderRun = latestByStage.get("coder");
+  if (coderRun && latestPlan?.mergeCommitSha === coderRun.head_sha) {
+    const ghRunId = String(coderRun.id);
+    const conclusion = coderRun.conclusion ?? null;
+    const isFailure = isRunFailure(coderRun);
+    const failureMsg = isFailure ? `Workflow ${coderRun.name ?? ghRunId} ${conclusion}` : null;
+
+    await db
+      .insert(codingTasks)
+      .values({
+        requirementId: req.id,
+        planRunId: latestPlan.id,
+        featureSlug: req.slug,
+        ghRunId,
+        ghRunUrl: coderRun.html_url,
+        status: isFailure ? "FAILED" : "RUNNING",
+        failureReason: failureMsg,
+      })
+      .onConflictDoUpdate({
+        target: [codingTasks.requirementId, codingTasks.featureSlug],
+        set: {
+          ghRunId,
+          ghRunUrl: coderRun.html_url,
+          ...(isFailure
+            ? { status: "FAILED", failureReason: failureMsg }
+            : primaryTask?.status === "QUEUED"
+              ? { status: "RUNNING" }
+              : {}),
+          updatedAt: new Date(),
+        },
+      });
+    advance(isFailure ? "FAILED" : "CODING", isFailure ? failureMsg : undefined, "coder");
+  }
+
+  const reviewRun = latestByStage.get("review");
+  if (reviewRun && primaryTask) {
+    const ghRunId = String(reviewRun.id);
+    const conclusion = reviewRun.conclusion ?? null;
+    const isFailure = isRunFailure(reviewRun);
+    const failureMsg = isFailure ? `Workflow ${reviewRun.name ?? ghRunId} ${conclusion}` : null;
+    const testStatus =
+      reviewRun.status === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
+
+    await db
+      .insert(reviewRuns)
+      .values({
+        codingTaskId: primaryTask.id,
+        ghRunId,
+        ghRunUrl: reviewRun.html_url,
+        testStatus,
+      })
+      .onConflictDoUpdate({
+        target: [reviewRuns.codingTaskId, reviewRuns.ghRunId],
+        set: {
+          ghRunUrl: reviewRun.html_url,
+          testStatus,
+          updatedAt: new Date(),
+        },
+      });
+
+    advance("IN_REVIEW", isFailure ? failureMsg : undefined, "review");
+  }
+
+  const deployRun = latestByStage.get("deploy");
+  if (
+    deployRun &&
+    primaryTask &&
+    ((primaryTask.mergeCommitSha && primaryTask.mergeCommitSha === deployRun.head_sha) ||
+      (primaryTask.branchName && primaryTask.branchName === deployRun.head_branch))
+  ) {
+    matchedDeployRun = true;
+    const ghRunId = String(deployRun.id);
+    const conclusion = deployRun.conclusion ?? null;
+    const isFailure = isRunFailure(deployRun);
+    const failureMsg = isFailure ? `Workflow ${deployRun.name ?? ghRunId} ${conclusion}` : null;
+    const smokeTestStatus =
+      deployRun.status === "completed" ? (conclusion === "success" ? "PASSED" : "FAILED") : "PENDING";
+
+    await db
+      .insert(deployments)
+      .values({
+        requirementId: req.id,
+        codingTaskId: primaryTask.id,
+        commitSha: deployRun.head_sha,
+        ghRunId,
+        ghRunUrl: deployRun.html_url,
+        smokeTestStatus,
+        deployedAt: smokeTestStatus === "PASSED" ? new Date(deployRun.updated_at) : null,
+      })
+      .onConflictDoUpdate({
+        target: [deployments.requirementId, deployments.ghRunId],
+        set: {
+          ghRunUrl: deployRun.html_url,
+          smokeTestStatus,
+          ...(smokeTestStatus === "PASSED"
+            ? { deployedAt: new Date(deployRun.updated_at) }
+            : {}),
+        },
+      });
+
+    if (isFailure) {
+      advance("FAILED", failureMsg, "deploy");
+    } else if (smokeTestStatus === "PASSED") {
+      advance("DEPLOYED", null, "deploy");
+    } else {
+      advance("DEPLOYING", undefined, "deploy");
     }
   }
 
@@ -468,9 +542,9 @@ export async function POST(
         });
 
       if (isFailure) {
-        advance("FAILED", failureMsg);
+        advance("FAILED", failureMsg, "deploy");
       } else if (smokeTestStatus === "PASSED") {
-        advance("DEPLOYED", null);
+        advance("DEPLOYED", null, "deploy");
       }
     }
     }

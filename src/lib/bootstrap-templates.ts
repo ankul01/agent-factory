@@ -61,6 +61,65 @@ jobs:
     secrets: inherit
 `;
 
+const PLANNER_REVISE_YML = `name: Revise Plan from PR Feedback
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  revise:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.sender.type != 'Bot' &&
+      github.actor == github.repository_owner &&
+      startsWith(github.event.comment.body, '/revise')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    uses: ${FACTORY_REF}/reusable-planner-revise.yml@main
+    with:
+      pr_number: \${{ github.event.issue.number }}
+      comment_body: \${{ github.event.comment.body }}
+    secrets: inherit
+`;
+
+const CODE_FIX_YML = `name: Fix PR from /fix Comment
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  code-fix:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.sender.type != 'Bot' &&
+      github.actor == github.repository_owner &&
+      startsWith(github.event.comment.body, '/fix')
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: ${FACTORY_REF}/reusable-code-fix.yml@main
+    with:
+      pr_number: "\${{ github.event.issue.number }}"
+      comment_body: \${{ github.event.comment.body }}
+      cursor_model: \${{ vars.CURSOR_MODEL }}
+    secrets: inherit
+`;
+
 const TRIGGER_CODER_YML = `name: Trigger Cursor Coding Agent on Approved Plan
 
 on:
@@ -184,7 +243,9 @@ def test_smoke() -> None:
 export function getBootstrapTemplates(preset: BootstrapPreset): Record<string, string> {
   const shared: Record<string, string> = {
     ".agent-factory.yml": agentFactoryYaml(preset),
+    ".github/workflows/code-fix.yml": CODE_FIX_YML,
     ".github/workflows/planner.yml": PLANNER_YML,
+    ".github/workflows/planner-revise.yml": PLANNER_REVISE_YML,
     ".github/workflows/trigger-coder.yml": TRIGGER_CODER_YML,
     ".github/workflows/pr-review.yml":
       preset === "python-local" ? prReviewYml("python312") : prReviewYml("none"),

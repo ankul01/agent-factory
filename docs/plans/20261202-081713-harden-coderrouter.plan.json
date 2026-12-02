@@ -1,0 +1,91 @@
+{
+  "plan_id": "20261202-081713-harden-coderrouter",
+  "slug": "harden-coderrouter",
+  "requirement": "Harden the existing pluggable `CoderRouter` and `GeminiCliCoder` implementation (in `engine/factory_engine/coders/`) so it works reliably in live GitHub Actions runners, supports `/fix` PR loops, and runs out of the box for $0 open-source users without a Cursor API key.\n\nIncremental Scope & Deliverables (strictly inside `engine/`):\n1. CI-Safe Gemini CLI Resolution & Configurable Timeout (`engine/factory_engine/coders/gemini_cli.py`):\n   - When resolving the CLI binary at dispatch time: use `gemini` if `shutil.which(\"gemini\")` succeeds; otherwise fall back to `[\"npx\", \"--yes\", \"@google/gemini-cli\"]` if `shutil.which(\"npx\")` succeeds (failing with a clear error only if neither is available).\n   - Increase the default subprocess timeout from `120s` to `600s`, configurable via `GEMINI_CLI_TIMEOUT_SEC` (falling back to `600` if unset or invalid).\n   - Before committing changes in `GeminiCliCoder`, check modified/untracked files against the repository's `protected_paths` (from `.agent-factory.yml` / task context) and abort cleanly without committing or pushing if any protected path was touched.\n   - Support both feature-task mode (create feature branch, commit, push, open PR) and PR-fix mode (checkout existing PR head branch, commit fixes, push to the existing PR branch without opening a new PR).\n\n2. $0 Open-Source Mode & Auth Error Handling (`engine/factory_engine/coders/router.py` & `cursor.py`):\n   - If `CURSOR_API_KEY` is unset or empty, skip `CursorCloudCoder` cleanly in `CoderRouter` and route directly to `GeminiCliCoder` (logging that Cursor was skipped because no API key is configured).\n   - Ensure HTTP `401` and `403` errors from Cursor are treated as non-fallback auth errors (fail fast) rather than silently falling back, while keeping HTTP `400` (concurrency/quota limits), `429`, `5xx`, and timeouts fallback-eligible.\n\n3. Wire `/fix` Stage to `CoderRouter` (`engine/factory_engine/stages/code_fix.py`):\n   - Route `code_fix.py` through `CoderRouter` instead of calling Cursor directly, so `/fix` comments automatically fall back to `GeminiCliCoder` when Cursor hits concurrency limits.\n   - Include the active provider name (and fallback note if applicable, e.g., `Provider: gemini_cli (fallback from cursor)`) in the PR comment and stage logs.\n\n4. Unit Tests (`engine/tests/test_coder_router.py` and `engine/tests/test_code_fix.py`):\n   - Add tests covering:\n     - `shutil.which(\"gemini\") is None` falling back cleanly to `[\"npx\", \"--yes\", \"@google/gemini-cli\"]`.\n     - `GEMINI_CLI_TIMEOUT_SEC` override and `600s` default.\n     - Protected-path violation aborting before commit/push.\n     - Missing `CURSOR_API_KEY` skipping Cursor and invoking `GeminiCliCoder` directly.\n     - Cursor `401`/`403` failing fast without fallback.\n     - `code_fix.py` falling back to `GeminiCliCoder` in PR-fix mode (pushing to the existing PR branch) on Cursor HTTP `400`.\n   - Verify `cd engine && uv run ruff check . && uv run pytest -v` passes with zero warnings or errors.\n\nHard Constraints:\n- Do NOT modify `.github/workflows/**`, `.agent-factory.yml`, `src/proxy.ts`, or `src/db/schema.ts`.\n- Keep all changes strictly inside `engine/`.\n- Never log or expose `GEMINI_API_KEY`, `CURSOR_API_KEY`, or `GITHUB_TOKEN` in stdout, exceptions, or PR comments.",
+  "tasks": [
+    {
+      "id": "task-gemini-cli",
+      "title": "Enhance Gemini CLI coder",
+      "type": "engine",
+      "description": "Add binary resolution, configurable timeout, protected‑path guard, and dual mode commit logic.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/coders/gemini_cli.py"
+      ],
+      "skills": [
+        "python"
+      ],
+      "acceptance_criteria": [
+        "Binary fallback works as specified",
+        "Timeout env var respected",
+        "Protected‑path aborts commit",
+        "Feature vs fix mode branching correct"
+      ]
+    },
+    {
+      "id": "task-router",
+      "title": "Update CoderRouter for auth & fallback handling",
+      "type": "engine",
+      "description": "Skip Cursor when no API key, treat 401/403 as fatal, expose provider tracking.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/coders/router.py",
+        "engine/factory_engine/coders/cursor.py"
+      ],
+      "skills": [
+        "python"
+      ],
+      "acceptance_criteria": [
+        "Cursor skipped without API key",
+        "401/403 errors propagate",
+        "Fallback on 400/429/5xx works"
+      ]
+    },
+    {
+      "id": "task-fix-stage",
+      "title": "Wire /fix stage through CoderRouter",
+      "type": "engine",
+      "description": "Route code_fix through router and annotate PR comments with provider info.",
+      "depends_on": [
+        "task-router"
+      ],
+      "owned_paths": [
+        "engine/factory_engine/stages/code_fix.py"
+      ],
+      "skills": [
+        "python"
+      ],
+      "acceptance_criteria": [
+        "Provider line appears in PR comment",
+        "Logs contain provider info"
+      ]
+    },
+    {
+      "id": "task-tests",
+      "title": "Add unit tests for new behaviors",
+      "type": "engine",
+      "description": "Cover CLI resolution, timeout, protected paths, router auth handling, and fix‑stage fallback.",
+      "depends_on": [
+        "task-gemini-cli",
+        "task-router",
+        "task-fix-stage"
+      ],
+      "owned_paths": [
+        "engine/tests/test_gemini_cli_resolution.py",
+        "engine/tests/test_gemini_cli_timeout.py",
+        "engine/tests/test_protected_path_guard.py",
+        "engine/tests/test_cursor_key_absence.py",
+        "engine/tests/test_cursor_auth_error.py",
+        "engine/tests/test_code_fix_fallback.py"
+      ],
+      "skills": [
+        "python",
+        "pytest"
+      ],
+      "acceptance_criteria": [
+        "All new tests pass",
+        "Ruff reports zero warnings"
+      ]
+    }
+  ]
+}

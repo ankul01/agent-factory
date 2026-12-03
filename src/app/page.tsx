@@ -1,4 +1,4 @@
-import { asc, desc, inArray } from "drizzle-orm";
+import { asc, desc, inArray, ne } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { DashboardClient } from "@/components/DashboardClient";
 import type { ProjectOption } from "@/components/NewRequirementModal";
@@ -49,6 +49,7 @@ export default async function DashboardPage() {
   const reqRows = await db
     .select()
     .from(requirements)
+    .where(ne(requirements.status, "BACKLOG"))
     .orderBy(desc(requirements.createdAt))
     .limit(50);
 

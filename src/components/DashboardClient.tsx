@@ -158,6 +158,13 @@ export function DashboardClient({
               ))}
             </select>
 
+            <Link
+              href="/backlog"
+              className="rounded-lg border border-violet-500/50 bg-violet-500/10 px-3 py-1.5 text-sm font-medium text-violet-200 hover:bg-violet-500/20"
+            >
+              Backlog
+            </Link>
+
             {selectedProjectId !== "all" && (
               <Link
                 href={`/projects/${selectedProjectId}`}

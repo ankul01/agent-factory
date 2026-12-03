@@ -91,6 +91,13 @@ test("nextRequirementStatus enforces monotonic progression, failure propagation,
   assert.equal(nextRequirementStatus("FAILED", "DEPLOYING"), "DEPLOYING");
 });
 
+test("BACKLOG ignores FAILED and advances to PLANNING", () => {
+  assert.equal(nextRequirementStatus("BACKLOG", "FAILED"), "BACKLOG");
+  assert.equal(nextRequirementStatus("BACKLOG", "PLANNING"), "PLANNING");
+  assert.equal(transitionRequirementStatus("BACKLOG", "FAILED", "planner"), "BACKLOG");
+  assert.equal(transitionRequirementStatus("BACKLOG", "PLANNING", "planner"), "PLANNING");
+});
+
 test("classifyWorkflowStage maps standard workflow filenames and ignores unknown paths", () => {
   assert.equal(classifyWorkflowStage(".github/workflows/planner.yml"), "planner");
   assert.equal(classifyWorkflowStage(".github/workflows/planner-revise.yml"), "planner");

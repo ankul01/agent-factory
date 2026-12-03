@@ -12,7 +12,7 @@ import httpx
 
 from factory_engine.coders.base import CoderResult
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config
+from factory_engine.config import FactoryConfig, load_config, resolve_coder_stage
 from factory_engine.cursor.client import (
     CURSOR_AGENTS_URL,
     CursorClient,
@@ -256,7 +256,14 @@ def run_trigger_coder(
         raise ValueError("merge_commit_sha is required.")
 
     gh_token = github_client.token if github_client is not None else ""
-    router = coder_router if coder_router is not None else CoderRouter()
+    stage_model = None
+    if config.stages and config.stages.code and config.stages.code.model:
+        stage_model = config.stages.code.model
+    effective_cursor_model = stage_model or (cursor_model.strip() if cursor_model else "") or None
+
+    router = coder_router
+    if router is None:
+        router = CoderRouter(candidates=resolve_coder_stage(config, "code"))
 
     manifest = _load_plan_manifest_if_multi_task(full_plan_path)
     if manifest is not None:
@@ -324,7 +331,7 @@ def run_trigger_coder(
                     repo=repo,
                     repo_url=repo_url,
                     starting_ref=merge_sha,
-                    model=cursor_model or None,
+                    model=effective_cursor_model,
                     base_branch=base_branch,
                     plan_id=plan_id,
                     plan_path=rel_plan_path,
@@ -440,7 +447,7 @@ def run_trigger_coder(
             repo=repo,
             repo_url=repo_url,
             starting_ref=merge_sha,
-            model=cursor_model or None,
+            model=effective_cursor_model,
             base_branch=base_branch,
             plan_id=plan_id,
             plan_path=rel_plan_path,

@@ -404,3 +404,26 @@ def test_gemini_cli_fix_mode_fetch_checkout_commit_without_new_pr(
     assert ["push", "-u", "origin", "cursor/fix-branch"] in git_calls
     create_pr.assert_not_called()
     assert result.branch_name == "cursor/fix-branch"
+
+
+@respx.mock
+def test_coder_router_candidates_sets_fallback_from() -> None:
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(429, text="busy"))
+    router = CoderRouter(
+        candidates=[("cursor", "composer-2.5"), ("gemini_cli", None)],
+    )
+    router._providers[1] = _StubProvider(
+        "gemini_cli",
+        lambda _c: CoderResult(provider="gemini_cli", branch_name="feature/x"),
+    )
+    result = router.dispatch(
+        {
+            "name": "Implement",
+            "prompt": "work",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "abc",
+            "cursor_api_key": "cur_test_key",
+        }
+    )
+    assert result.provider == "gemini_cli"
+    assert router.fallback_from == "cursor"

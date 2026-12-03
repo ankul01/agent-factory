@@ -369,6 +369,8 @@ class LLMClient:
         error_type: str | None = None,
         tokens_in: int | None = None,
         tokens_out: int | None = None,
+        provider: str | None = None,
+        fallback_from: str | None = None,
     ) -> None:
         latency_ms = max(0, int((time.monotonic() - started) * 1000))
         self._last_attempts.append(
@@ -380,8 +382,57 @@ class LLMClient:
                 error_type=error_type,
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
+                provider=provider,
+                fallback_from=fallback_from,
             )
         )
+
+    def generate_from_routes(
+        self,
+        routes: list[RouteConfig],
+        *,
+        profile_label: str,
+        system_prompt: str,
+        user_prompt: str,
+        global_timeout_sec: float | None = None,
+        provider_label: str | None = None,
+        fallback_from: str | None = None,
+    ) -> LLMResponse:
+        """Run a single-route or short list waterfall without mutating default profiles."""
+        if not routes:
+            raise LLMError("generate_from_routes called with empty routes")
+        timeout = global_timeout_sec or self._config.global_timeout_sec
+        global_deadline = time.monotonic() + timeout
+        attempt_log: list[str] = []
+        self._last_attempts = []
+        self._last_call_started = time.monotonic()
+        self.last_telemetry = None
+
+        if self._external_client is not None:
+            return self._run_waterfall(
+                self._external_client,
+                profile_label,
+                routes,
+                system_prompt,
+                user_prompt,
+                global_deadline,
+                attempt_log,
+                provider_label=provider_label,
+                fallback_from=fallback_from,
+            )
+
+        with httpx.Client() as client:
+            return self._run_waterfall(
+                client,
+                profile_label,
+                routes,
+                system_prompt,
+                user_prompt,
+                global_deadline,
+                attempt_log,
+                provider_label=provider_label,
+                fallback_from=fallback_from,
+            )
 
     def _run_waterfall(
         self,
@@ -392,6 +443,9 @@ class LLMClient:
         user_prompt: str,
         global_deadline: float,
         attempt_log: list[str],
+        *,
+        provider_label: str | None = None,
+        fallback_from: str | None = None,
     ) -> LLMResponse:
         for tier_index, route in enumerate(routes):
             api_key = os.environ.get(route.api_key_env, "").strip()
@@ -449,6 +503,8 @@ class LLMClient:
                         status="success",
                         tokens_in=adapter_result.tokens_in,
                         tokens_out=adapter_result.tokens_out,
+                        provider=provider_label,
+                        fallback_from=fallback_from,
                     )
                     elapsed = time.monotonic() - route_start
                     return LLMResponse(
@@ -470,6 +526,8 @@ class LLMClient:
                         attempt_started,
                         status=attempt_status,
                         error_type=err_type,
+                        provider=provider_label,
+                        fallback_from=fallback_from,
                     )
                     if code in _FATAL_CODES:
                         break
@@ -485,6 +543,8 @@ class LLMClient:
                         attempt_started,
                         status=attempt_status,
                         error_type=err_type,
+                        provider=provider_label,
+                        fallback_from=fallback_from,
                     )
                     if attempt < route.retries:
                         self._sleep_backoff(route.backoff_sec, attempt, global_deadline)
@@ -498,6 +558,8 @@ class LLMClient:
                         attempt_started,
                         status=attempt_status,
                         error_type=err_type,
+                        provider=provider_label,
+                        fallback_from=fallback_from,
                     )
                     break
 

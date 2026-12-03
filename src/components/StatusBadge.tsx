@@ -4,6 +4,7 @@ interface StatusBadgeProps {
 }
 
 const STATUS_STYLES: Record<string, string> = {
+  BACKLOG: "bg-violet-50 text-violet-900 ring-violet-200",
   RECEIVED: "bg-slate-100 text-slate-700 ring-slate-300",
   QUEUED: "bg-slate-100 text-slate-700 ring-slate-300",
   PENDING: "bg-slate-100 text-slate-700 ring-slate-300",

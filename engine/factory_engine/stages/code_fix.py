@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -10,8 +11,8 @@ from typing import Any, Literal
 
 import httpx
 
+from factory_engine.coders.router import CoderRouter
 from factory_engine.config import FactoryConfig, load_config
-from factory_engine.cursor.client import CursorClient, CursorClientError
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
@@ -20,6 +21,8 @@ from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
 TriggerSource = Literal["auto", "manual"]
 _AUTOFIX_MARKER_RE = re.compile(r"<!--\s*factory-autofix-attempt:\s*(\d+)\s*-->")
+
+logger = logging.getLogger(__name__)
 
 
 class CodeFixError(RuntimeError):
@@ -119,23 +122,26 @@ def _format_dispatch_comment(
     attempt_number: int,
     max_retries: int,
     tracking_url: str | None,
+    provider_line: str,
 ) -> str:
     tracking_line = (
-        f"- **Cursor Agent:** [Track progress]({tracking_url})"
+        f"- **Track progress:** {tracking_url}"
         if tracking_url
-        else "- **Cursor Agent:** Dispatched"
+        else "- **Dispatch:** In progress on the runner"
     )
     if trigger_source == "auto":
         return (
             f"<!-- factory-autofix-attempt: {attempt_number} -->\n"
+            f"{provider_line}\n"
             f"## Automated PR Fix Dispatched (Attempt {attempt_number}/{max_retries})\n\n"
             "Blocking CI or `[P0]` review issues were detected. "
-            "A Cursor Cloud Agent has been dispatched to push fixes to this branch.\n\n"
+            "A coding agent has been dispatched to push fixes to this branch.\n\n"
             f"{tracking_line}\n"
         )
     return (
+        f"{provider_line}\n"
         "## Manual `/fix` Dispatched\n\n"
-        "A Cursor Cloud Agent has been dispatched from your `/fix` comment "
+        "A coding agent has been dispatched from your `/fix` comment "
         "to push updates to this branch.\n\n"
         f"{tracking_line}\n"
     )
@@ -170,10 +176,11 @@ def run_code_fix(
     gh_run_id: str | None = None,
     timeout_sec: float = 60.0,
     github_client: GitHubClient | None = None,
-    cursor_client: CursorClient | None = None,
     http_client: httpx.Client | None = None,
     dry_run: bool = False,
     telemetry_holder: list[StageTelemetry] | None = None,
+    coder_router: CoderRouter | None = None,
+    github_token: str | None = None,
 ) -> CodeFixResult:
     """Dispatch a Cursor Cloud Agent to fix an open PR, enforcing auto-fix retry caps."""
     if max_retries < 0:
@@ -257,20 +264,30 @@ def run_code_fix(
             stage_telemetry=_code_fix_telemetry(stage_started, dispatched=False),
         )
 
-    client = cursor_client or CursorClient(
-        api_key=cursor_api_key,
-        timeout_sec=timeout_sec,
-        http_client=http_client,
-    )
+    router = coder_router if coder_router is not None else CoderRouter()
+    token = (github_token or getattr(gh, "token", None) or "").strip()
+
+    task_context = {
+        "name": f"Fix PR #{pr_number} ({slug})",
+        "prompt": prompt_text,
+        "repo_url": effective_repo_url,
+        "pr_url": effective_pr_url,
+        "repo": repo,
+        "mode": "fix",
+        "pr_head_ref": head_ref,
+        "model": cursor_model or None,
+        "target_dir": str(target_path),
+        "cursor_api_key": cursor_api_key,
+        "timeout_sec": timeout_sec,
+        "http_client": http_client,
+        "protected_paths": config.protected_paths,
+        "github_token": token,
+        "plan_id": slug,
+        "gemini_cli_timeout_sec": 540,
+    }
     try:
-        launch = client.launch_pr_fix_agent(
-            name=f"Fix PR #{pr_number} ({slug})",
-            repo_url=effective_repo_url,
-            pr_url=effective_pr_url,
-            prompt=prompt_text,
-            model=cursor_model or None,
-        )
-    except CursorClientError as exc:
+        launch = router.dispatch(task_context)
+    except Exception as exc:  # noqa: BLE001
         err_msg = str(exc)
         failed_telemetry = _code_fix_telemetry(stage_started, dispatched=False)
         if telemetry_holder is not None:
@@ -288,12 +305,18 @@ def run_code_fix(
         )
         raise CodeFixError(err_msg) from exc
 
+    provider_line = f"Provider: {router.last_used_provider or launch.provider}"
+    if router.fallback_occurred:
+        provider_line += " (fallback from cursor)"
+    logger.info("%s", provider_line)
+
     next_attempt = attempt_count + 1 if trigger_source == "auto" else attempt_count
     ack_body = _format_dispatch_comment(
         trigger_source=trigger_source,
         attempt_number=next_attempt,
         max_retries=max_retries,
         tracking_url=launch.tracking_url,
+        provider_line=provider_line,
     )
     created_comment = gh.comment_on_pr(pr_number, ack_body)
     comment_url = created_comment.get("html_url")
@@ -312,6 +335,10 @@ def run_code_fix(
         cursor_tracking_url=launch.tracking_url,
     )
 
+    agent_id = launch.agent_id
+    run_id = launch.run_id
+    tracking_url = launch.tracking_url
+
     return CodeFixResult(
         pr_number=pr_number,
         head_ref=head_ref,
@@ -321,9 +348,9 @@ def run_code_fix(
         max_retries=max_retries,
         dispatched=True,
         limit_reached=False,
-        cursor_agent_id=launch.agent_id,
-        cursor_run_id=launch.run_id,
-        cursor_tracking_url=launch.tracking_url,
+        cursor_agent_id=agent_id,
+        cursor_run_id=run_id,
+        cursor_tracking_url=tracking_url,
         comment_url=comment_url,
         stage_telemetry=_code_fix_telemetry(stage_started, dispatched=True),
     )

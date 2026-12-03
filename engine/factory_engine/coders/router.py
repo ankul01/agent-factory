@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any
 
 import httpx
 
-from factory_engine.coders.base import CoderProvider, CoderResult
+from factory_engine.coders.base import CoderError, CoderProvider, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
 from factory_engine.coders.gemini_cli import GeminiCliCoder
 from factory_engine.cursor.client import CursorClientError
@@ -30,7 +31,20 @@ def _http_status_from_cursor_error(exc: CursorClientError) -> int | None:
     return int(match.group(1))
 
 
+def _auth_fatal_status(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (401, 403)
+    if isinstance(exc, CursorClientError):
+        code = _http_status_from_cursor_error(exc)
+        return code in (401, 403)
+    return False
+
+
 def _is_fallback_error(exc: BaseException) -> bool:
+    if isinstance(exc, CoderError):
+        return False
+    if _auth_fatal_status(exc):
+        return False
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
@@ -50,15 +64,23 @@ def _is_fallback_error(exc: BaseException) -> bool:
 class CoderRouter:
     """Try coder providers in order until one succeeds."""
 
+    last_used_provider: str | None
+    fallback_occurred: bool
+
     def __init__(
         self,
         providers: list[CoderProvider] | None = None,
         provider_names: list[str] | None = None,
     ) -> None:
+        self.last_used_provider = None
+        self.fallback_occurred = False
         if providers is not None:
             self._providers = providers
             return
-        names = provider_names if provider_names is not None else DEFAULT_ORDER
+        if provider_names is not None:
+            names = provider_names
+        else:
+            names = list(DEFAULT_ORDER)
         built: list[CoderProvider] = []
         for name in names:
             cls = _PROVIDER_REGISTRY.get(name)
@@ -70,7 +92,16 @@ class CoderRouter:
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
         last_exc: BaseException | None = None
+        self.last_used_provider = None
+        self.fallback_occurred = False
         for provider in self._providers:
+            if isinstance(provider, CursorCloudCoder):
+                cursor_key = (
+                    task_context.get("cursor_api_key") or os.getenv("CURSOR_API_KEY") or ""
+                ).strip()
+                if not cursor_key:
+                    logger.info("Cursor skipped – no API key")
+                    continue
             ctx = task_context
             if provider.name == "gemini_cli":
                 gemini_prompt = task_context.get("prompt_gemini_cli")
@@ -82,13 +113,24 @@ class CoderRouter:
                 last_exc = exc
                 err_summary = f"{provider.name}: {exc}"
                 errors.append(err_summary)
+                if _auth_fatal_status(exc):
+                    logger.error(
+                        "Coder provider %s auth failure; not falling back",
+                        provider.name,
+                    )
+                    raise
                 logger.warning("Coder provider %s failed: %s", provider.name, type(exc).__name__)
+                if isinstance(exc, CoderError):
+                    raise
                 if _is_fallback_error(exc):
                     continue
                 if len(errors) == 1:
                     raise
                 continue
+            self.last_used_provider = provider.name
             logger.info("Coder dispatch succeeded via provider %s", provider.name)
+            if errors:
+                self.fallback_occurred = True
             return result
 
         detail = "; ".join(errors) if errors else "no providers configured"

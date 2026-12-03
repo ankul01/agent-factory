@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 
+class CoderError(RuntimeError):
+    """Non-fallback coder failure (e.g. protected-path violation)."""
+
+
 @dataclass(frozen=True)
 class CoderResult:
     """Outcome of a successful coder provider dispatch."""

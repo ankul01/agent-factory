@@ -63,6 +63,11 @@ export async function POST(
     return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
   }
 
+  if (req.status === "BACKLOG") {
+    const backlogDetail = await getRequirementDetail(req.id);
+    return NextResponse.json({ requirement: backlogDetail });
+  }
+
   const [project] = await db
     .select()
     .from(projects)

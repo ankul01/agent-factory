@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory_engine.coders.cursor import CursorCloudCoder
-from factory_engine.coders.router import _is_fallback_error
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
@@ -230,20 +229,24 @@ def run_revise(
         )
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")
+        pr_url = f"{repo_url.rstrip('/')}/pull/{pr_number}" if repo_url else ""
         coder = cursor_coder or CursorCloudCoder(model=plan_model)
         try:
             launch = coder.dispatch(
                 {
+                    "mode": "fix",
                     "name": f"Revise Plan {plan_id}",
                     "prompt": cursor_prompt,
                     "repo_url": repo_url,
+                    "pr_url": pr_url,
                     "starting_ref": head_ref,
                     "model": plan_model,
-                    "auto_create_pr": False,
                     "cursor_api_key": cursor_key,
                 }
             )
         except Exception as exc:  # noqa: BLE001
+            from factory_engine.coders.router import _is_fallback_error
+
             if plan_provider == "auto" and _is_fallback_error(exc):
                 logger.warning(
                     "Cursor revise dispatch failed (%s); falling back to HTTP LLM waterfall.",

@@ -34,6 +34,17 @@ def _init_git_repo(repo_dir: Path) -> None:
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo_dir, check=True, capture_output=True)
 
 
+def _stub_git_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_run = subprocess.run
+
+    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        if cmd[:2] == ["git", "push"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+
 def _planner_llm_client() -> LLMClient:
     route = RouteConfig(
         name="gemini-planner",
@@ -51,7 +62,7 @@ def _planner_llm_client() -> LLMClient:
 
 
 @respx.mock
-def test_planner_dispatches_cursor_on_plan_branch_with_plan_model(
+def test_planner_dispatches_cursor_on_seeded_plan_pr_with_plan_model(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -64,6 +75,7 @@ def test_planner_dispatches_cursor_on_plan_branch_with_plan_model(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     prompts_dir = factory_dir / ".agent-factory" / "prompts"
@@ -86,6 +98,13 @@ def test_planner_dispatches_cursor_on_plan_branch_with_plan_model(
     gh = MagicMock()
     gh.repo = "ankul01/task-manager"
     gh.token = "gh-secret-token"
+    gh.create_pull_request.return_value = {
+        "number": 77,
+        "html_url": "https://github.com/ankul01/task-manager/pull/77",
+    }
+    gh.comment_on_pr.return_value = {
+        "html_url": "https://github.com/ankul01/task-manager/pull/77#issuecomment-1"
+    }
 
     result = run_plan(
         target_dir=target_dir,
@@ -99,18 +118,28 @@ def test_planner_dispatches_cursor_on_plan_branch_with_plan_model(
     assert cursor_route.call_count == 1
     sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
     assert sent["model"] == {"id": "claude-4-sonnet"}
-    assert sent["repos"][0]["startingRef"].startswith("plan/")
-    assert sent["repos"][0]["startingRef"].endswith("-add-due-dates")
+    assert sent["repos"][0]["prUrl"] == "https://github.com/ankul01/task-manager/pull/77"
+    assert sent["workOnCurrentBranch"] is True
+    assert sent["autoCreatePR"] is False
     assert "SYSTEM PLANNER CONTRACT" in sent["prompt"]["text"]
     assert "Add due dates to tasks" in sent["prompt"]["text"]
     assert "docs/plans/" in sent["prompt"]["text"]
     assert ".plan.json" in sent["prompt"]["text"]
     assert "depends_on: []" in sent["prompt"]["text"]
 
+    gh.create_pull_request.assert_called_once()
+    assert gh.create_pull_request.call_args.kwargs["head"].startswith("plan/")
+    gh.comment_on_pr.assert_called_once_with(
+        77,
+        "Cursor Cloud Agent started: https://cursor.com/agents/agent-plan-1",
+    )
+
+    assert (target_dir / result.plan_path).is_file()
     assert result.route_name == "cursor"
     assert result.model_used == "claude-4-sonnet"
     assert result.branch_name.startswith("plan/")
-    gh.create_pull_request.assert_not_called()
+    assert result.pr_number == 77
+    assert result.pr_url == "https://github.com/ankul01/task-manager/pull/77"
 
 
 @respx.mock
@@ -126,6 +155,7 @@ def test_planner_omits_model_when_plan_and_cursor_model_unset(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     factory_dir.mkdir()
@@ -140,6 +170,10 @@ def test_planner_omits_model_when_plan_and_cursor_model_unset(
     gh = MagicMock()
     gh.repo = "ankul01/task-manager"
     gh.token = "gh-secret-token"
+    gh.create_pull_request.return_value = {
+        "number": 78,
+        "html_url": "https://github.com/ankul01/task-manager/pull/78",
+    }
 
     result = run_plan(
         target_dir=target_dir,
@@ -152,8 +186,10 @@ def test_planner_omits_model_when_plan_and_cursor_model_unset(
 
     sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
     assert "model" not in sent
+    assert sent["repos"][0]["prUrl"] == "https://github.com/ankul01/task-manager/pull/78"
     assert result.route_name == "cursor"
     assert result.model_used == "cursor"
+    assert result.pr_number == 78
 
 
 @respx.mock
@@ -170,6 +206,7 @@ def test_planner_falls_back_to_llm_on_cursor_400_concurrency_limit(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     factory_dir.mkdir()
@@ -197,15 +234,6 @@ def test_planner_falls_back_to_llm_on_cursor_400_concurrency_limit(
         "html_url": "https://github.com/ankul01/task-manager/pull/42",
     }
 
-    original_run = subprocess.run
-
-    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        if cmd[:2] == ["git", "push"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
     result = run_plan(
         target_dir=target_dir,
         factory_dir=factory_dir,
@@ -220,6 +248,7 @@ def test_planner_falls_back_to_llm_on_cursor_400_concurrency_limit(
     assert result.route_name == "gemini-planner"
     assert result.model_used == "gemini-4-hydrogen"
     assert result.pr_number == 42
+    assert result.pr_url == "https://github.com/ankul01/task-manager/pull/42"
     gh.create_pull_request.assert_called_once()
 
 
@@ -282,7 +311,8 @@ def test_planner_revise_dispatches_cursor_onto_existing_pr_branch_and_comments(
 
     assert cursor_route.call_count == 1
     sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
-    assert sent["repos"][0]["startingRef"] == head_ref
+    assert sent["repos"][0]["prUrl"] == "https://github.com/ankul01/task-manager/pull/15"
+    assert sent["workOnCurrentBranch"] is True
     assert sent["autoCreatePR"] is False
     assert sent["model"] == {"id": "gpt-5"}
     assert "Add timezone validation" in sent["prompt"]["text"]

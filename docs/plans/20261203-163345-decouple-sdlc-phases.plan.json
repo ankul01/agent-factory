@@ -7,7 +7,7 @@
       "id": "task-decouple-sdlc-stages",
       "title": "Declarative per-project stage routing (engine)",
       "type": "engine",
-      "description": "Extend FactoryConfig with stages, wire LLM and coder stages to per-repo provider/model/fallback chains, add openai_compat and headless Cursor CLI planning, enrich telemetry, and add offline unit tests.",
+      "description": "Extend FactoryConfig with stages, wire LLM and coder stages to per-repo provider/model/fallback chains, add openai_compat, headless Cursor CLI with plan Cloud-Agent bridge when CLI missing, CURSOR_CONFIG_DIR cleanup, CoderRouter fallback_from and dynamic Provider comments in code_fix, enrich telemetry, and add offline unit tests.",
       "depends_on": [],
       "owned_paths": [
         "engine/factory_engine/config.py",
@@ -25,10 +25,12 @@
       "acceptance_criteria": [
         "Parses valid stages configs and fix inherits code when fix is omitted",
         "Backward compatible when stages is omitted",
+        "stages.plan cursor tries CLI, then Cloud seeded-PR when agent absent, then YAML fallback; stages.review cursor is CLI-only then YAML fallback",
+        "Cursor CLI removes per-invocation CURSOR_CONFIG_DIR in a finally shutil.rmtree",
+        "CoderRouter tracks fallback_from; code_fix formats Provider with dynamic fallback_from",
         "CursorCloudCoder sends model.id only when model is configured",
         "CoderRouter and LLM stages honor fallback on 400/429/5xx/timeout; 401/403 fail fast",
         "openai_compat uses OPENAI_COMPATIBLE_BASE_URL and OPENAI_COMPATIBLE_API_KEY",
-        "Cursor CLI plan/review uses isolated CURSOR_CONFIG_DIR temp dirs",
         "Telemetry and PR comments record provider, model, and fallback_from without secrets",
         "cd engine && uv run ruff check . && uv run pytest -v passes with zero errors"
       ]

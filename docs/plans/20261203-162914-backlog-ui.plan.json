@@ -1,0 +1,37 @@
+{
+  "plan_id": "20261203-162914-backlog-ui",
+  "slug": "backlog-ui",
+  "requirement": "backlog-ui",
+  "tasks": [
+    {
+      "id": "task-backlog-wave1",
+      "title": "Backlog queue: state machine, API, and /backlog UI",
+      "type": "ui",
+      "description": "Add BACKLOG status and backlog-priority helpers in src/lib; implement authenticated /api/backlog CRUD + trigger with planner dispatch rollback; add /backlog page and dashboard nav; guard sync/webhooks from marking BACKLOG as FAILED; add node:test coverage.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/backlog-priority.ts",
+        "src/lib/backlog-priority.test.ts",
+        "src/lib/backlog-trigger.ts",
+        "src/lib/status.ts",
+        "src/lib/status.test.ts",
+        "src/app/api/backlog/",
+        "src/app/api/requirements/[id]/sync/route.ts",
+        "src/lib/webhook.ts",
+        "src/app/backlog/",
+        "src/components/BacklogClient.tsx",
+        "src/components/StatusBadge.tsx",
+        "src/components/DashboardClient.tsx",
+        "src/app/page.tsx"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "BACKLOG requirements can be created, sorted by P0–P3 prefix, edited, and deleted without dispatching planner.yml.",
+        "POST /api/backlog/[id]/trigger atomically moves BACKLOG to PLANNING, creates planRuns, dispatches planner.yml, and rolls back to BACKLOG on dispatch failure.",
+        "Sync and state machine never transition BACKLOG to FAILED from reconciliation alone.",
+        "/backlog provides quick-add, queue list, Trigger Next, and per-row Trigger Plan with admin session protection.",
+        "npm run lint, npx tsc --noEmit, npm run build, and npm test pass."
+      ]
+    }
+  ]
+}

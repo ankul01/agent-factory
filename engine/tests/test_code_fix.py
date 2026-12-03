@@ -285,13 +285,9 @@ def test_code_fix_scrubs_secret_and_supports_dry_run(
         return_value=httpx.Response(500, text=f"Upstream error with {secret_key}")
     )
 
-    class _FailingCursor:
-        name = "cursor"
+    from factory_engine.coders.cursor import CursorCloudCoder
 
-        def dispatch(self, _ctx: dict) -> CoderResult:
-            raise RuntimeError("Cursor API error HTTP 500: [REDACTED]")
-
-    fail_router = CoderRouter(providers=[_FailingCursor()])
+    fail_router = CoderRouter(providers=[CursorCloudCoder()])
 
     with pytest.raises(CodeFixError) as exc_info:
         run_code_fix(

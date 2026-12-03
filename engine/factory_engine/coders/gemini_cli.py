@@ -42,7 +42,7 @@ def _get_timeout() -> float:
     if not raw:
         return _DEFAULT_TIMEOUT_SEC
     try:
-        return float(int(raw))
+        parsed = float(int(raw))
     except ValueError:
         logger.info(
             "Invalid GEMINI_CLI_TIMEOUT_SEC=%r; using default %.0fs",
@@ -50,6 +50,30 @@ def _get_timeout() -> float:
             _DEFAULT_TIMEOUT_SEC,
         )
         return _DEFAULT_TIMEOUT_SEC
+    if parsed <= 0:
+        logger.info(
+            "GEMINI_CLI_TIMEOUT_SEC=%r is non-positive; using default %.0fs",
+            raw,
+            _DEFAULT_TIMEOUT_SEC,
+        )
+        return _DEFAULT_TIMEOUT_SEC
+    return parsed
+
+
+def _resolve_dispatch_timeout(task_context: dict[str, Any]) -> float:
+    """Prefer per-dispatch ``gemini_cli_timeout_sec``, else env/default."""
+    ctx_raw = task_context.get("gemini_cli_timeout_sec")
+    if ctx_raw is not None and str(ctx_raw).strip():
+        try:
+            parsed = float(int(ctx_raw))
+            if parsed > 0:
+                return parsed
+        except (TypeError, ValueError):
+            logger.info(
+                "Invalid gemini_cli_timeout_sec=%r; using env/default",
+                ctx_raw,
+            )
+    return _get_timeout()
 
 
 class GeminiCliCoder:
@@ -63,7 +87,7 @@ class GeminiCliCoder:
             raise RuntimeError("GITHUB_TOKEN is required for gemini_cli coder dispatch.")
 
         cli_cmd = _resolve_cli_cmd()
-        timeout_sec = _get_timeout()
+        timeout_sec = _resolve_dispatch_timeout(task_context)
         logger.info(
             "gemini_cli dispatch: cli=%s timeout_sec=%.0f",
             " ".join(cli_cmd[:2]) if cli_cmd[0] == "npx" else cli_cmd[0],
@@ -89,14 +113,15 @@ class GeminiCliCoder:
             branch_name = str(task_context.get("pr_head_ref") or "").strip()
             if not branch_name:
                 raise RuntimeError("pr_head_ref is required for gemini_cli fix mode.")
-            self._git(work_dir, ["fetch", "origin", branch_name], check=False)
-            self._git(work_dir, ["checkout", branch_name])
+            self._git(work_dir, ["fetch", "origin", branch_name], check=True)
+            self._git(work_dir, ["checkout", "-B", branch_name, "FETCH_HEAD"])
         else:
             branch_name = f"feature/ai-{uuid.uuid4().hex[:12]}"
             self._git(work_dir, ["fetch", "origin", base_branch], check=False)
             start_ref = merge_sha or f"origin/{base_branch}"
             self._git(work_dir, ["checkout", "-B", branch_name, start_ref])
 
+        gemini_env = {**os.environ, "GEMINI_CLI_TRUST_WORKSPACE": "true"}
         proc = subprocess.run(
             [
                 *cli_cmd,
@@ -111,6 +136,7 @@ class GeminiCliCoder:
             text=True,
             timeout=timeout_sec,
             check=False,
+            env=gemini_env,
         )
         if proc.returncode != 0:
             stderr_snippet = (proc.stderr or proc.stdout or "")[:300]
@@ -118,9 +144,15 @@ class GeminiCliCoder:
 
         self._apply_gemini_output(work_dir, proc.stdout or "")
 
-        status = self._git(work_dir, ["status", "--porcelain"], capture=True)
+        status = self._git(
+            work_dir,
+            ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"],
+            capture=True,
+        )
         changed_lines = [ln for ln in status.stdout.splitlines() if ln.strip()]
-        changed_files = [self._porcelain_path(ln) for ln in changed_lines]
+        changed_files: list[str] = []
+        for ln in changed_lines:
+            changed_files.extend(self._porcelain_paths(ln))
         violations = find_protected_path_violations(changed_files, list(protected_paths))
         if violations:
             joined = ", ".join(violations[:5])
@@ -171,15 +203,17 @@ class GeminiCliCoder:
         )
 
     @staticmethod
-    def _porcelain_path(line: str) -> str:
-        """Extract the file path from a ``git status --porcelain`` line."""
+    def _porcelain_paths(line: str) -> list[str]:
+        """Extract file path(s) from a ``git status --porcelain`` line (both rename ends)."""
         text = line.rstrip("\n")
         if len(text) < 4:
-            return text.strip()
+            stripped = text.strip()
+            return [stripped] if stripped else []
         path_part = text[3:].strip()
         if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1]
-        return path_part
+            old_path, new_path = path_part.split(" -> ", 1)
+            return [old_path.strip(), new_path.strip()]
+        return [path_part]
 
     @staticmethod
     def _git(

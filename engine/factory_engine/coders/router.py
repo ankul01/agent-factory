@@ -80,11 +80,7 @@ class CoderRouter:
         if provider_names is not None:
             names = provider_names
         else:
-            cursor_key = (os.getenv("CURSOR_API_KEY") or "").strip()
             names = list(DEFAULT_ORDER)
-            if not cursor_key:
-                logger.info("Cursor skipped – no API key")
-                names = [n for n in names if n != "cursor"]
         built: list[CoderProvider] = []
         for name in names:
             cls = _PROVIDER_REGISTRY.get(name)
@@ -99,6 +95,13 @@ class CoderRouter:
         self.last_used_provider = None
         self.fallback_occurred = False
         for provider in self._providers:
+            if isinstance(provider, CursorCloudCoder):
+                cursor_key = (
+                    task_context.get("cursor_api_key") or os.getenv("CURSOR_API_KEY") or ""
+                ).strip()
+                if not cursor_key:
+                    logger.info("Cursor skipped – no API key")
+                    continue
             ctx = task_context
             if provider.name == "gemini_cli":
                 gemini_prompt = task_context.get("prompt_gemini_cli")

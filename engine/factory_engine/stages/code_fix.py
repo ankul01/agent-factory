@@ -283,6 +283,7 @@ def run_code_fix(
         "protected_paths": config.protected_paths,
         "github_token": token,
         "plan_id": slug,
+        "gemini_cli_timeout_sec": 540,
     }
     try:
         launch = router.dispatch(task_context)

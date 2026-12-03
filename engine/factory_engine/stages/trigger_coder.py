@@ -334,6 +334,7 @@ def run_trigger_coder(
                     timeout_sec=timeout_sec,
                     http_client=http_client,
                     github_token=gh_token,
+                    protected_paths=config.protected_paths,
                 )
             except (CoderTriggerError, CursorClientError) as exc:
                 err_msg = str(exc)
@@ -449,6 +450,7 @@ def run_trigger_coder(
             timeout_sec=timeout_sec,
             http_client=http_client,
             github_token=gh_token,
+            protected_paths=config.protected_paths,
         )
     except (CoderTriggerError, CursorClientError) as exc:
         err_msg = str(exc)
@@ -520,6 +522,7 @@ def _dispatch_coder(
     timeout_sec: float,
     http_client: httpx.Client | None,
     github_token: str,
+    protected_paths: list[str],
 ) -> CoderResult:
     """Launch a coder via the router (default) or legacy Cursor client."""
     if not use_router:
@@ -565,6 +568,8 @@ def _dispatch_coder(
         "timeout_sec": timeout_sec,
         "http_client": http_client,
         "github_token": github_token,
+        "protected_paths": protected_paths,
+        "gemini_cli_timeout_sec": 240,
     }
     try:
         return router.dispatch(task_context)

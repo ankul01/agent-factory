@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -15,6 +16,7 @@ from factory_engine.coders.cursor import CursorCloudCoder
 from factory_engine.coders.gemini_cli import GeminiCliCoder, _get_timeout, _resolve_cli_cmd
 from factory_engine.coders.router import CoderRouter
 from factory_engine.cursor.client import CURSOR_AGENTS_URL, CursorClientError
+from factory_engine.github.api import GitHubClient
 
 
 class _StubProvider:
@@ -184,15 +186,38 @@ def test_get_timeout_invalid_env_falls_back(monkeypatch: pytest.MonkeyPatch) -> 
     assert _get_timeout() == 600.0
 
 
+def test_get_timeout_rejects_non_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_CLI_TIMEOUT_SEC", "0")
+    assert _get_timeout() == 600.0
+    monkeypatch.setenv("GEMINI_CLI_TIMEOUT_SEC", "-5")
+    assert _get_timeout() == 600.0
+
+
 def test_router_skips_cursor_without_api_key(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+
+    def _gemini_ok(_ctx: dict[str, Any]) -> CoderResult:
+        return CoderResult(provider="gemini_cli", branch_name="feature/x")
+
+    router = CoderRouter(
+        providers=[
+            CursorCloudCoder(),
+            _StubProvider("gemini_cli", _gemini_ok),
+        ]
+    )
     with caplog.at_level("INFO"):
-        router = CoderRouter()
-    assert len(router._providers) == 1
-    assert router._providers[0].name == "gemini_cli"
+        result = router.dispatch(
+            {
+                "name": "Implement",
+                "prompt": "work",
+                "repo_url": "https://github.com/o/r",
+                "starting_ref": "abc",
+            }
+        )
+    assert result.provider == "gemini_cli"
     assert any("Cursor skipped" in r.message for r in caplog.records)
 
 
@@ -305,3 +330,77 @@ def test_gemini_cli_protected_path_aborts_before_commit(
     assert not any(
         call.args[1] and call.args[1][0] == "commit" for call in git_mock.call_args_list
     )
+
+
+def test_gemini_cli_rename_protected_source_blocked(
+    tmp_path: Any,
+    default_task_context: dict[str, Any],
+) -> None:
+    ctx = {
+        **default_task_context,
+        "protected_paths": [".github/workflows/**"],
+    }
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout='{"files":{}}', stderr="")
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run", return_value=proc):
+            with patch.object(GeminiCliCoder, "_git") as git_mock:
+                status_proc = MagicMock()
+                status_proc.stdout = "R  .github/workflows/ci.yml -> ci.txt\n"
+                git_mock.side_effect = [
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    status_proc,
+                ]
+                coder = GeminiCliCoder()
+                with pytest.raises(CoderError, match="protected path"):
+                    coder.dispatch(ctx)
+
+
+@respx.mock
+def test_gemini_cli_fix_mode_fetch_checkout_commit_without_new_pr(
+    tmp_path: Any,
+    default_task_context: dict[str, Any],
+) -> None:
+    work_dir = Path(default_task_context["target_dir"])
+    (work_dir / "README.md").write_text("hello\n", encoding="utf-8")
+
+    ctx = {
+        **default_task_context,
+        "mode": "fix",
+        "pr_head_ref": "cursor/fix-branch",
+        "pr_url": "https://github.com/o/r/pull/1",
+    }
+    gemini_proc = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout='{"files":{}}', stderr=""
+    )
+    status_proc = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=" M README.md\n", stderr=""
+    )
+    git_calls: list[list[str]] = []
+
+    def _git_side_effect(
+        _cwd: Any,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        git_calls.append(args)
+        if capture:
+            return status_proc
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run", return_value=gemini_proc):
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git_side_effect):
+                with patch.object(GitHubClient, "create_pull_request") as create_pr:
+                    result = GeminiCliCoder().dispatch(ctx)
+
+    assert ["fetch", "origin", "cursor/fix-branch"] in git_calls
+    assert ["checkout", "-B", "cursor/fix-branch", "FETCH_HEAD"] in git_calls
+    assert any(c[:2] == ["commit", "-m"] for c in git_calls)
+    assert ["push", "-u", "origin", "cursor/fix-branch"] in git_calls
+    create_pr.assert_not_called()
+    assert result.branch_name == "cursor/fix-branch"

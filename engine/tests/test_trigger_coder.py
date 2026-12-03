@@ -17,6 +17,12 @@ from factory_engine.stages.trigger_coder import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _default_cursor_env_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CoderRouter includes Cursor when ``CURSOR_API_KEY`` is set in the environment."""
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key_value")
+
+
 def test_resolve_approved_plan_head_ref_body_and_traversal(tmp_path: Path) -> None:
     plan_file = tmp_path / "specs" / "plans" / "20261127-add-auth.md"
     plan_file.parent.mkdir(parents=True)

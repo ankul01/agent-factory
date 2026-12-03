@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import subprocess
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 import respx
 
-from factory_engine.coders.base import CoderResult
+from factory_engine.coders.base import CoderError, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.gemini_cli import GeminiCliCoder, _get_timeout, _resolve_cli_cmd
 from factory_engine.coders.router import CoderRouter
 from factory_engine.cursor.client import CURSOR_AGENTS_URL, CursorClientError
 
@@ -151,3 +153,155 @@ def test_gemini_cli_dispatch_validates_token_at_runtime() -> None:
                     "repo": "o/r",
                 }
             )
+
+
+def test_resolve_cli_cmd_falls_back_to_npx() -> None:
+    with patch(
+        "factory_engine.coders.gemini_cli.shutil.which",
+        side_effect=lambda name: None if name == "gemini" else "/usr/bin/npx",
+    ):
+        assert _resolve_cli_cmd() == ["npx", "--yes", "@google/gemini-cli"]
+
+
+def test_resolve_cli_cmd_raises_when_unavailable() -> None:
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value=None):
+        with pytest.raises(RuntimeError, match="Gemini CLI not available"):
+            _resolve_cli_cmd()
+
+
+def test_get_timeout_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_CLI_TIMEOUT_SEC", "300")
+    assert _get_timeout() == 300.0
+
+
+def test_get_timeout_defaults_to_600(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_CLI_TIMEOUT_SEC", raising=False)
+    assert _get_timeout() == 600.0
+
+
+def test_get_timeout_invalid_env_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_CLI_TIMEOUT_SEC", "not-a-number")
+    assert _get_timeout() == 600.0
+
+
+def test_router_skips_cursor_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    with caplog.at_level("INFO"):
+        router = CoderRouter()
+    assert len(router._providers) == 1
+    assert router._providers[0].name == "gemini_cli"
+    assert any("Cursor skipped" in r.message for r in caplog.records)
+
+
+@respx.mock
+def test_cursor_401_fails_fast_without_fallback(caplog: pytest.LogCaptureFixture) -> None:
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(401, text="unauthorized"))
+    gemini_called = {"value": False}
+
+    def _gemini_stub(_ctx: dict[str, Any]) -> CoderResult:
+        gemini_called["value"] = True
+        raise AssertionError("gemini should not run after auth failure")
+
+    router = CoderRouter(
+        providers=[
+            CursorCloudCoder(),
+            _StubProvider("gemini_cli", _gemini_stub),
+        ]
+    )
+    with caplog.at_level("ERROR"):
+        with pytest.raises(CursorClientError):
+            router.dispatch(
+                {
+                    "name": "Implement",
+                    "prompt": "work",
+                    "repo_url": "https://github.com/o/r",
+                    "starting_ref": "abc",
+                    "cursor_api_key": "cur_test_key",
+                }
+            )
+    assert gemini_called["value"] is False
+
+
+@respx.mock
+def test_cursor_403_fails_fast(caplog: pytest.LogCaptureFixture) -> None:
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(403, text="forbidden"))
+    router = CoderRouter(
+        providers=[
+            CursorCloudCoder(),
+            _StubProvider("gemini_cli", lambda _c: CoderResult(provider="gemini_cli")),
+        ]
+    )
+    with caplog.at_level("ERROR"):
+        with pytest.raises(CursorClientError):
+            router.dispatch(
+                {
+                    "name": "Implement",
+                    "prompt": "work",
+                    "repo_url": "https://github.com/o/r",
+                    "starting_ref": "abc",
+                    "cursor_api_key": "cur_test_key",
+                }
+            )
+
+
+@respx.mock
+def test_cursor_400_sets_fallback_flags(caplog: pytest.LogCaptureFixture) -> None:
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(400, text="limit"))
+    router = CoderRouter(
+        providers=[
+            CursorCloudCoder(),
+            _StubProvider(
+                "gemini_cli",
+                lambda _c: CoderResult(provider="gemini_cli", branch_name="feature/x"),
+            ),
+        ]
+    )
+    with caplog.at_level("INFO"):
+        result = router.dispatch(
+            {
+                "name": "Implement",
+                "prompt": "work",
+                "repo_url": "https://github.com/o/r",
+                "starting_ref": "abc",
+                "cursor_api_key": "cur_test_key",
+            }
+        )
+    assert result.provider == "gemini_cli"
+    assert router.last_used_provider == "gemini_cli"
+    assert router.fallback_occurred is True
+
+
+def test_gemini_cli_protected_path_aborts_before_commit(
+    tmp_path: Any,
+    default_task_context: dict[str, Any],
+) -> None:
+    work_dir = tmp_path / "target"
+    (work_dir / ".github" / "workflows").mkdir(parents=True)
+    (work_dir / ".github" / "workflows" / "ci.yml").write_text("jobs: {}\n", encoding="utf-8")
+
+    ctx = {
+        **default_task_context,
+        "protected_paths": [".github/workflows/**"],
+    }
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout='{"files":{}}', stderr="")
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run", return_value=proc):
+            with patch.object(GeminiCliCoder, "_git") as git_mock:
+                status_proc = MagicMock()
+                status_proc.stdout = " M .github/workflows/ci.yml\n"
+                git_mock.side_effect = [
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    status_proc,
+                ]
+                coder = GeminiCliCoder()
+                with pytest.raises(CoderError, match="protected path"):
+                    coder.dispatch(ctx)
+
+    assert not any(
+        call.args[1] and call.args[1][0] == "commit" for call in git_mock.call_args_list
+    )

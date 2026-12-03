@@ -10,6 +10,9 @@ import httpx
 import pytest
 import respx
 
+from factory_engine.coders.base import CoderResult
+from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.router import CoderRouter
 from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.github.api import GitHubClient
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
@@ -72,6 +75,7 @@ def test_auto_fix_dispatches_cursor_and_posts_marker(
     callback_url = "https://factory.example.com/api/callbacks/workflow"
     monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
     monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
 
     target_dir, factory_dir = _setup_workspace(tmp_path)
     gh = MagicMock()
@@ -133,6 +137,7 @@ def test_auto_fix_dispatches_cursor_and_posts_marker(
 
     posted_comment = gh.comment_on_pr.call_args[0][1]
     assert "<!-- factory-autofix-attempt: 1 -->" in posted_comment
+    assert "Provider: cursor" in posted_comment
     assert "https://cursor.com/agents/bc_fix_1" in posted_comment
 
     assert cb_route.call_count == 1
@@ -205,6 +210,7 @@ def test_manual_fix_dispatches_even_after_max_auto_retries(
 ) -> None:
     monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
     monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
 
     target_dir, factory_dir = _setup_workspace(tmp_path)
     gh = MagicMock()
@@ -243,6 +249,7 @@ def test_manual_fix_dispatches_even_after_max_auto_retries(
     payload = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
     assert "please add unit tests for proxy" in payload["prompt"]["text"]
     posted_comment = gh.comment_on_pr.call_args[0][1]
+    assert posted_comment.startswith("Provider: cursor")
     assert "Manual `/fix` Dispatched" in posted_comment
     assert "factory-autofix-attempt" not in posted_comment
 
@@ -278,6 +285,14 @@ def test_code_fix_scrubs_secret_and_supports_dry_run(
         return_value=httpx.Response(500, text=f"Upstream error with {secret_key}")
     )
 
+    class _FailingCursor:
+        name = "cursor"
+
+        def dispatch(self, _ctx: dict) -> CoderResult:
+            raise RuntimeError("Cursor API error HTTP 500: [REDACTED]")
+
+    fail_router = CoderRouter(providers=[_FailingCursor()])
+
     with pytest.raises(CodeFixError) as exc_info:
         run_code_fix(
             target_dir=target_dir,
@@ -289,6 +304,7 @@ def test_code_fix_scrubs_secret_and_supports_dry_run(
             trigger_source="auto",
             feedback="CI failed",
             github_client=gh,
+            coder_router=fail_router,
         )
 
     assert secret_key not in str(exc_info.value)
@@ -399,3 +415,57 @@ def test_github_client_list_pr_comments_paginates() -> None:
     assert route2.call_count == 1
     assert [c["id"] for c in comments] == [1, 2]
     assert count_autofix_attempts(comments) == 1
+
+
+@respx.mock
+def test_code_fix_falls_back_to_gemini_on_cursor_400(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
+
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.list_pr_comments.return_value = []
+    gh.comment_on_pr.return_value = {
+        "html_url": "https://github.com/ankul01/agent-factory/pull/8#issuecomment-404"
+    }
+
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(400, text="concurrency"))
+
+    gemini_result = CoderResult(
+        provider="gemini_cli",
+        tracking_url="https://github.com/ankul01/agent-factory/pull/8",
+        branch_name="feat/add-auth",
+    )
+
+    class _StubGemini:
+        name = "gemini_cli"
+
+        def dispatch(self, ctx: dict) -> CoderResult:
+            assert ctx.get("mode") == "fix"
+            assert ctx.get("pr_head_ref") == "feat/add-auth"
+            return gemini_result
+
+    router = CoderRouter(providers=[CursorCloudCoder(), _StubGemini()])
+
+    result = run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/add-auth",
+        trigger_source="manual",
+        feedback="/fix lint failures",
+        github_client=gh,
+        coder_router=router,
+    )
+
+    assert result.dispatched is True
+    posted_comment = gh.comment_on_pr.call_args[0][1]
+    assert posted_comment.startswith(
+        "Provider: gemini_cli (fallback from cursor)"
+    )

@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from factory_engine.coders.router import _auth_fatal_status, _is_fallback_error
 from factory_engine.config import FactoryConfig, resolve_llm_stage
@@ -23,6 +23,13 @@ from factory_engine.llm.telemetry import AttemptTrace, StageTelemetry, build_sta
 logger = logging.getLogger(__name__)
 
 StageKind = Literal["plan", "review"]
+
+
+@dataclass
+class StageCloudDelegateSuccess(Exception):
+    """Cloud bridge completed asynchronously; carries the stage result object."""
+
+    result: Any
 
 
 @dataclass(frozen=True)
@@ -115,6 +122,8 @@ def run_configured_llm_stage(
                             provider="cursor",
                             stage_telemetry=telemetry,
                         )
+                    except StageCloudDelegateSuccess:
+                        raise
                     except Exception as exc:  # noqa: BLE001
                         latency = max(0, int((time.monotonic() - route_started) * 1000))
                         if _auth_fatal_status(exc):
@@ -220,6 +229,8 @@ def run_configured_llm_stage(
                 )
 
         http_route = entry.http_route
+        if http_route is not None and entry.model is None and model_override:
+            http_route = http_route.model_copy(update={"model": model_override})
         if http_route is None:
             latency = max(0, int((time.monotonic() - route_started) * 1000))
             attempts.append(

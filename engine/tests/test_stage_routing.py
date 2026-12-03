@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import httpx
 import pytest
 import respx
 
+from factory_engine.coders.base import CoderResult
+from factory_engine.coders.router import CoderRouter
 from factory_engine.config import (
     FactoryConfig,
     StageRouteConfig,
@@ -14,9 +20,14 @@ from factory_engine.config import (
     resolve_coder_stage,
     resolve_llm_stage,
 )
-from factory_engine.llm.client import LLMClient
+from factory_engine.cursor.client import CURSOR_AGENTS_URL
+from factory_engine.llm.client import LLMClient, LLMError
 from factory_engine.llm.cursor_cli import CursorCliUnavailable, invoke_cursor_cli_plan_review
+from factory_engine.llm.models import LLMProfilesConfig, ProfileRoutes, RouteConfig
 from factory_engine.stage_routing import expand_llm_stage_chain, llm_provider_to_route
+from factory_engine.stages.planner import run_plan
+from factory_engine.stages.planner_revise import run_revise
+from factory_engine.stages.pr_review import run_pr_review
 
 
 def test_load_config_stages_parses_providers(tmp_path: Path) -> None:
@@ -171,3 +182,422 @@ def test_cursor_cli_removes_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_resolve_llm_stage_empty_when_unset() -> None:
     cfg = FactoryConfig()
     assert resolve_llm_stage(cfg, "plan") == []
+
+
+def _init_git_repo(repo_dir: Path) -> None:
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "tester@example.com"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
+    (repo_dir / "README.md").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo_dir, check=True, capture_output=True)
+
+
+def _stub_git_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_run = subprocess.run
+
+    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        if cmd[:2] == ["git", "push"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+
+def _planner_llm_client() -> LLMClient:
+    route = RouteConfig(
+        name="gemini-planner",
+        adapter="gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        model="gemini-4-hydrogen",
+        api_key_env="GEMINI_API_KEY",
+        retries=0,
+    )
+    cfg = LLMProfilesConfig(
+        global_timeout_sec=60.0,
+        profiles={"planner": ProfileRoutes(routes=[route])},
+    )
+    return LLMClient(config=cfg)
+
+
+class _StubGeminiCli:
+    name = "gemini_cli"
+
+    def dispatch(self, task_context: dict) -> CoderResult:  # noqa: ANN001
+        return CoderResult(provider="gemini_cli", branch_name="cursor/fallback-branch")
+
+
+@respx.mock
+def test_run_plan_stages_cursor_cloud_bridge_falls_back_to_gemini(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: None)
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
+
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: cursor
+    model: claude-4-sonnet
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            400,
+            json={"error": "You can only run 3 agents simultaneously."},
+        )
+    )
+    gemini_route = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "### Clarifying Questions\n- None\n"}]}}
+                ]
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.token = "gh-secret"
+    gh.create_pull_request.return_value = {
+        "number": 55,
+        "html_url": "https://github.com/ankul01/task-manager/pull/55",
+    }
+
+    result = run_plan(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        requirement="Stage routing fallback",
+        raw_slug="stage-fallback",
+        github_client=gh,
+        llm_client=_planner_llm_client(),
+    )
+
+    assert cursor_route.call_count == 1
+    sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
+    assert sent["model"] == {"id": "claude-4-sonnet"}
+    assert gemini_route.call_count == 1
+    assert result.route_name == "stage-gemini"
+    assert result.pr_number == 55
+    assert gh.create_pull_request.call_count == 1
+    assert result.stage_telemetry is not None
+    routes = [a.route for a in result.stage_telemetry.attempts]
+    assert "cursor-cloud" in routes or "cursor-cli" in routes
+    fb_attempts = [a for a in result.stage_telemetry.attempts if a.fallback_from == "cursor"]
+    assert fb_attempts
+
+
+@respx.mock
+def test_run_plan_stages_fail_fast_on_auth_without_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: None)
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
+
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: cursor
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(401, text="unauthorized"))
+    gemini_route = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(return_value=httpx.Response(200, json={"candidates": []}))
+    cb_route = respx.post(callback_url).mock(return_value=httpx.Response(200, json={"ok": True}))
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.token = "gh-secret"
+    gh.create_pull_request.return_value = {"number": 1, "html_url": "https://example/pr/1"}
+
+    with pytest.raises((LLMError, Exception)):
+        run_plan(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            requirement="Auth fail",
+            raw_slug="auth-fail",
+            requirement_id="req-auth",
+            gh_run_id="99",
+            github_client=gh,
+            llm_client=_planner_llm_client(),
+        )
+
+    assert gemini_route.call_count == 0
+    assert cb_route.call_count >= 1
+    failed = json.loads(cb_route.calls[-1].request.content.decode("utf-8"))
+    assert failed["status"] == "FAILED"
+
+
+@respx.mock
+def test_run_plan_stages_sends_failed_callback_when_all_routes_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: None)
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+    _stub_git_push(monkeypatch)
+
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(return_value=httpx.Response(503, text="unavailable"))
+    cb_route = respx.post(callback_url).mock(return_value=httpx.Response(200, json={"ok": True}))
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.token = "gh-secret"
+
+    with pytest.raises(LLMError):
+        run_plan(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            requirement="All fail",
+            raw_slug="all-fail",
+            requirement_id="req-fail",
+            gh_run_id="100",
+            github_client=gh,
+            llm_client=_planner_llm_client(),
+        )
+
+    assert cb_route.call_count >= 1
+    assert json.loads(cb_route.calls[-1].request.content.decode("utf-8"))["status"] == "FAILED"
+
+
+@respx.mock
+def test_run_revise_stages_fail_fast_on_auth(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: None)
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+    plan_id = "20261203-120000-revise-auth"
+    head_ref = f"plan/{plan_id}"
+    subprocess.run(
+        ["git", "checkout", "-b", head_ref], cwd=target_dir, check=True, capture_output=True
+    )
+    plan_file = target_dir / "docs" / "plans" / f"{plan_id}.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("---\nstatus: draft\n---\n# Draft\n", encoding="utf-8")
+
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: cursor
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(403, text="forbidden"))
+    gemini_route = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(return_value=httpx.Response(200, json={"candidates": []}))
+    cb_route = respx.post(callback_url).mock(return_value=httpx.Response(200, json={"ok": True}))
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.token = "gh-secret"
+
+    with pytest.raises((LLMError, Exception)):
+        run_revise(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            pr_number=3,
+            head_ref=head_ref,
+            comment_body="/revise tighten scope",
+            github_client=gh,
+            llm_client=_planner_llm_client(),
+        )
+
+    assert gemini_route.call_count == 0
+    assert cb_route.call_count >= 1
+
+
+@respx.mock
+def test_run_pr_review_stages_skips_cursor_cli_uses_openai_compat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: None)
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"verdict":"APPROVED","p0_count":0,"p1_count":0}'
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = "diff --git a/foo b/foo\n+line\n"
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment"}
+
+    result = run_pr_review(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=9,
+        github_client=gh,
+        dry_run=True,
+    )
+
+    assert compat_route.call_count == 1
+    assert result.verdict == "APPROVED"
+    assert result.route_name is not None
+
+
+@respx.mock
+def test_coder_router_sends_model_id_and_clears_last_model_on_gemini_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(429, text="busy")
+    )
+    router = CoderRouter(candidates=[("cursor", "composer-2.5"), ("gemini_cli", None)])
+    router._providers[1] = _StubGeminiCli()
+    router.dispatch(
+        {
+            "name": "Task",
+            "prompt": "implement",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "main",
+            "cursor_api_key": "cursor-test-key",
+        }
+    )
+    sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
+    assert sent["model"] == {"id": "composer-2.5"}
+    assert router.last_used_model is None
+    assert router.last_used_provider == "gemini_cli"
+    assert router.fallback_from == "cursor"
+
+
+@respx.mock
+def test_coder_router_omits_model_when_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "agent": {"id": "a1", "url": "https://cursor.com/agents/a1"},
+                "run": {"id": "r1"},
+            },
+        )
+    )
+    router = CoderRouter(candidates=[("cursor", None)])
+    router.dispatch(
+        {
+            "name": "Task",
+            "prompt": "work",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "main",
+            "cursor_api_key": "cursor-test-key",
+        }
+    )
+    sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
+    assert "model" not in sent

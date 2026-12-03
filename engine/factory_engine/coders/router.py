@@ -129,7 +129,7 @@ class CoderRouter:
                     ctx = {**task_context, "prompt": gemini_prompt}
             ctx_with_model = dict(ctx)
             if isinstance(provider, CursorCloudCoder) and provider.model:
-                ctx_with_model.setdefault("model", provider.model)
+                ctx_with_model["model"] = provider.model
             try:
                 result = provider.dispatch(ctx_with_model)
             except Exception as exc:  # noqa: BLE001
@@ -152,11 +152,16 @@ class CoderRouter:
                     raise
                 continue
             self.last_used_provider = provider.name
-            raw_model = ctx_with_model.get("model")
-            if isinstance(raw_model, str) and raw_model.strip():
-                self.last_used_model = raw_model.strip()
-            elif isinstance(provider, CursorCloudCoder) and provider.model:
-                self.last_used_model = provider.model
+            if isinstance(provider, CursorCloudCoder):
+                raw_model = ctx_with_model.get("model")
+                if isinstance(raw_model, str) and raw_model.strip():
+                    self.last_used_model = raw_model.strip()
+                elif provider.model:
+                    self.last_used_model = provider.model
+                else:
+                    self.last_used_model = None
+            else:
+                self.last_used_model = None
             logger.info("Coder dispatch succeeded via provider %s", provider.name)
             if errors:
                 self.fallback_occurred = True

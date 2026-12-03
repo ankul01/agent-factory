@@ -314,10 +314,10 @@ def run_code_fix(
         )
         raise CodeFixError(err_msg) from exc
 
-    used_model = router.last_used_model or effective_fix_model or "unknown"
-    provider_line = (
-        f"Provider: {router.last_used_provider or launch.provider} ({used_model})"
-    )
+    provider_line = f"Provider: {router.last_used_provider or launch.provider}"
+    used_model = router.last_used_model
+    if used_model:
+        provider_line += f" ({used_model})"
     if router.fallback_from:
         provider_line += f" (fallback from {router.fallback_from})"
     logger.info("%s", provider_line)

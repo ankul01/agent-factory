@@ -70,6 +70,17 @@ class StagesConfig(BaseModel):
             return {}
         return value
 
+    @model_validator(mode="after")
+    def _validate_providers(self) -> StagesConfig:
+        for key in ("plan", "code", "review", "fix"):
+            route = getattr(self, key, None)
+            if route is None:
+                continue
+            _validate_stage_provider(key, route.provider)
+            for fb in route.fallback:
+                _validate_stage_provider(key, fb.provider)
+        return self
+
 
 class ResolvedStageRoute(BaseModel):
     """One expanded stage route (HTTP and/or Cursor CLI)."""
@@ -132,16 +143,6 @@ def _validate_stage_provider(stage_key: str, provider: str) -> None:
             )
 
 
-def _validate_stages_config(stages: StagesConfig) -> None:
-    for key in ("plan", "code", "review", "fix"):
-        route = getattr(stages, key, None)
-        if route is None:
-            continue
-        _validate_stage_provider(key, route.provider)
-        for fb in route.fallback:
-            _validate_stage_provider(key, fb.provider)
-
-
 def resolve_llm_stage(
     config: FactoryConfig,
     stage: Literal["plan", "review"],
@@ -199,7 +200,4 @@ def load_config(target_dir: Path | str) -> FactoryConfig:
     if not isinstance(data, dict):
         raise ValueError(f"Expected YAML mapping in {config_path}, got {type(data).__name__}")
 
-    cfg = FactoryConfig.model_validate(data)
-    if cfg.stages is not None:
-        _validate_stages_config(cfg.stages)
-    return cfg
+    return FactoryConfig.model_validate(data)

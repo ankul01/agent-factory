@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from factory_engine.coders.cursor import CursorCloudCoder
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
@@ -17,6 +20,8 @@ from factory_engine.llm.telemetry import StageTelemetry, append_pr_telemetry_foo
 from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.planning.repo_context import build_planner_repo_context
 from factory_engine.prompts.loader import load_prompts
+
+logger = logging.getLogger(__name__)
 
 _BOT_NAME = "github-actions[bot]"
 _BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -157,6 +162,41 @@ def build_planner_prompts(
     return system_prompt, user_prompt
 
 
+def _scrub_secrets(text: str, *secrets: str) -> str:
+    """Remove any non-empty secret values from error or log strings."""
+    cleaned = text
+    for secret in secrets:
+        if secret and secret.strip():
+            cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
+    return cleaned
+
+
+def build_cursor_plan_prompt(
+    system_prompt: str,
+    user_prompt: str,
+    rel_plan_path: str,
+    rel_manifest_path: str,
+    plan_id: str,
+    slug: str,
+    created_at: str,
+) -> str:
+    """Build the full planning instruction for Cursor Cloud Agent."""
+    return (
+        f"{system_prompt}\n\n"
+        f"{user_prompt}\n\n"
+        f"### Cursor Planning Output Instructions\n"
+        f"Create/update ONLY these two files:\n"
+        f"1. `{rel_plan_path}` — Markdown draft plan with YAML frontmatter "
+        f"(`plan_id: {plan_id}`, `status: draft`, `created_at: {created_at}`), "
+        f"including Clarifying Questions (with `*(Recommended default: ...)*`), "
+        f"Scope and Non-Goals, Acceptance Criteria, Proposed Implementation Steps, "
+        f"and Verification, Risks & Rollback.\n"
+        f"2. `{rel_manifest_path}` — JSON plan manifest for `{plan_id}` (slug `{slug}`) "
+        f"with a single Wave-1 task (`depends_on: []`).\n"
+        f"Do not modify any other files in the repository."
+    )
+
+
 def assemble_plan_document(
     plan_id: str,
     created_at: str,
@@ -232,6 +272,7 @@ def run_plan(
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
     telemetry_holder: list[StageTelemetry] | None = None,
+    cursor_coder: CursorCloudCoder | None = None,
 ) -> PlanResult:
     """Execute the `planner` stage: generate draft plan, commit to branch, open PR."""
     req_text = requirement.strip()
@@ -259,6 +300,146 @@ def run_plan(
         factory_dir=factory_path,
         target_dir=target_path,
     )
+
+    plan_provider = os.getenv("PLAN_PROVIDER", "auto").strip().lower()
+    cursor_key = os.getenv("CURSOR_API_KEY", "").strip()
+    use_cursor = plan_provider == "cursor" or (plan_provider == "auto" and bool(cursor_key))
+
+    branch_created = False
+    seeded_pr_number: int | None = None
+    seeded_pr_url: str | None = None
+
+    if use_cursor and not dry_run:
+        plan_model = (
+            (os.getenv("PLAN_MODEL") or "").strip()
+            or (model_override or "").strip()
+            or None
+        )
+        rel_manifest_path = f"{rel_plan_path[:-3]}.plan.json"
+        cursor_prompt = build_cursor_plan_prompt(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            rel_plan_path=rel_plan_path,
+            rel_manifest_path=rel_manifest_path,
+            plan_id=plan_id,
+            slug=slug,
+            created_at=created_at,
+        )
+        server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")
+
+        stub_doc = (
+            f"---\n"
+            f"plan_id: {plan_id}\n"
+            f"status: draft\n"
+            f"created_at: {created_at}\n"
+            f"---\n\n"
+            f"# Draft Plan: {plan_id}\n\n"
+            f"_Generating plan via Cursor Cloud Agent..._\n"
+        )
+        full_plan_path.parent.mkdir(parents=True, exist_ok=True)
+        full_plan_path.write_text(stub_doc, encoding="utf-8")
+
+        _run_git(["config", "user.name", _BOT_NAME], cwd=target_path)
+        _run_git(["config", "user.email", _BOT_EMAIL], cwd=target_path)
+        _run_git(["checkout", "-b", branch_name], cwd=target_path)
+        branch_created = True
+        _run_git(["add", "--", rel_plan_path], cwd=target_path)
+        _run_git(
+            ["commit", "--only", rel_plan_path, "-m", f"plan: seed draft spec {plan_id}"],
+            cwd=target_path,
+        )
+        _run_git(["push", "origin", branch_name], cwd=target_path)
+
+        seed_pr_body = format_plan_pr_body(
+            plan_id=plan_id,
+            plan_path=rel_plan_path,
+            model=plan_model or "cursor",
+            route_name="cursor",
+            run_url=run_url,
+        )
+        created_pr = gh.create_pull_request(
+            title=f"Plan: {plan_id}",
+            body=seed_pr_body,
+            head=branch_name,
+            base=base_branch,
+        )
+        seeded_pr_number = created_pr.get("number")
+        seeded_pr_url = created_pr.get("html_url")
+
+        coder = cursor_coder or CursorCloudCoder(model=plan_model)
+        try:
+            launch = coder.dispatch(
+                {
+                    "mode": "fix",
+                    "name": f"Plan {plan_id}",
+                    "prompt": cursor_prompt,
+                    "repo_url": repo_url,
+                    "pr_url": seeded_pr_url or "",
+                    "starting_ref": branch_name,
+                    "model": plan_model,
+                    "cursor_api_key": cursor_key,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            from factory_engine.coders.router import _is_fallback_error
+
+            if plan_provider == "auto" and _is_fallback_error(exc):
+                logger.warning(
+                    "Cursor planner dispatch failed (%s); falling back to HTTP LLM waterfall.",
+                    type(exc).__name__,
+                )
+            else:
+                safe_err = _scrub_secrets(str(exc), cursor_key, gh.token)
+                _send_plan_callback(
+                    gh=gh,
+                    slug=slug,
+                    status="FAILED",
+                    requirement_id=requirement_id,
+                    gh_run_id=gh_run_id,
+                    gh_run_url=run_url or None,
+                    plan_path=rel_plan_path,
+                    branch_name=branch_name,
+                    pr_number=seeded_pr_number,
+                    pr_url=seeded_pr_url,
+                    failure_reason=safe_err[:500],
+                )
+                raise
+        else:
+            if seeded_pr_number is not None and launch.tracking_url:
+                gh.comment_on_pr(
+                    seeded_pr_number,
+                    f"Cursor Cloud Agent started: {launch.tracking_url}",
+                )
+            target_branch = launch.branch_name or branch_name
+            _send_plan_callback(
+                gh=gh,
+                slug=slug,
+                status="PR_OPEN",
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                gh_run_url=run_url or None,
+                plan_path=rel_plan_path,
+                branch_name=target_branch,
+                pr_number=seeded_pr_number,
+                pr_url=seeded_pr_url,
+                model_used=plan_model or "cursor",
+                cursor_agent_id=launch.agent_id,
+                cursor_run_id=launch.run_id,
+                cursor_tracking_url=launch.tracking_url,
+            )
+            return PlanResult(
+                plan_id=plan_id,
+                slug=slug,
+                plan_path=rel_plan_path,
+                branch_name=target_branch,
+                pr_number=seeded_pr_number,
+                pr_url=seeded_pr_url,
+                open_questions_count=0,
+                model_used=plan_model or "cursor",
+                route_name="cursor",
+                stage_telemetry=None,
+            )
 
     stage_telemetry: StageTelemetry | None = None
     try:
@@ -327,9 +508,10 @@ def run_plan(
     pr_url: str | None = None
 
     if not dry_run:
-        _run_git(["config", "user.name", _BOT_NAME], cwd=target_path)
-        _run_git(["config", "user.email", _BOT_EMAIL], cwd=target_path)
-        _run_git(["checkout", "-b", branch_name], cwd=target_path)
+        if not branch_created:
+            _run_git(["config", "user.name", _BOT_NAME], cwd=target_path)
+            _run_git(["config", "user.email", _BOT_EMAIL], cwd=target_path)
+            _run_git(["checkout", "-b", branch_name], cwd=target_path)
         _run_git(["add", "--", *files_to_commit], cwd=target_path)
         _run_git(
             ["commit", "--only", *files_to_commit, "-m", f"plan: add draft spec {plan_id}"],
@@ -337,24 +519,28 @@ def run_plan(
         )
         _run_git(["push", "origin", branch_name], cwd=target_path)
 
-        pr_body = append_pr_telemetry_footer(
-            format_plan_pr_body(
-                plan_id=plan_id,
-                plan_path=rel_plan_path,
-                model=response.model,
-                route_name=response.route_name,
-                run_url=run_url,
-            ),
-            stage_telemetry,
-        )
-        created_pr = gh.create_pull_request(
-            title=f"Plan: {plan_id}",
-            body=pr_body,
-            head=branch_name,
-            base=base_branch,
-        )
-        pr_number = created_pr.get("number")
-        pr_url = created_pr.get("html_url")
+        if seeded_pr_number is not None:
+            pr_number = seeded_pr_number
+            pr_url = seeded_pr_url
+        else:
+            pr_body = append_pr_telemetry_footer(
+                format_plan_pr_body(
+                    plan_id=plan_id,
+                    plan_path=rel_plan_path,
+                    model=response.model,
+                    route_name=response.route_name,
+                    run_url=run_url,
+                ),
+                stage_telemetry,
+            )
+            created_pr = gh.create_pull_request(
+                title=f"Plan: {plan_id}",
+                body=pr_body,
+                head=branch_name,
+                base=base_branch,
+            )
+            pr_number = created_pr.get("number")
+            pr_url = created_pr.get("html_url")
 
         _send_plan_callback(
             gh=gh,
@@ -399,6 +585,9 @@ def _send_plan_callback(
     open_questions_count: int | None = None,
     model_used: str | None = None,
     failure_reason: str | None = None,
+    cursor_agent_id: str | None = None,
+    cursor_run_id: str | None = None,
+    cursor_tracking_url: str | None = None,
 ) -> None:
     if "/" not in gh.repo:
         return
@@ -418,6 +607,9 @@ def _send_plan_callback(
         prUrl=pr_url,
         openQuestionsCount=open_questions_count,
         modelUsed=model_used,
+        cursorAgentId=cursor_agent_id,
+        cursorRunId=cursor_run_id,
+        cursorTrackingUrl=cursor_tracking_url,
         failureReason=failure_reason,
     )
     try:

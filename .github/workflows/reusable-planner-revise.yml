@@ -35,6 +35,8 @@ on:
         required: false
       OPENAI_API_KEY:
         required: false
+      CURSOR_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
@@ -122,6 +124,9 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'auto' }}
+          PLAN_MODEL: ${{ vars.PLAN_MODEL || '' }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}
           ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}
           ORCHESTRATOR_CALLBACK_SECRET: ${{ secrets.ORCHESTRATOR_CALLBACK_SECRET }}

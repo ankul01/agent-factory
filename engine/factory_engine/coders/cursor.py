@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from factory_engine.coders.base import CoderResult
@@ -13,6 +14,9 @@ class CursorCloudCoder:
 
     name = "cursor"
 
+    def __init__(self, model: str | None = None) -> None:
+        self.model = model
+
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         api_key = str(task_context.get("cursor_api_key") or "")
         timeout_sec = float(task_context.get("timeout_sec") or 60.0)
@@ -22,6 +26,8 @@ class CursorCloudCoder:
             http_client=task_context.get("http_client"),
             base_url=str(task_context.get("cursor_base_url") or CURSOR_AGENTS_URL),
         )
+        raw_model = task_context.get("model") or self.model or os.getenv("CURSOR_MODEL")
+        model = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else None
         mode = str(task_context.get("mode") or "feature")
         if mode == "fix":
             launch = client.launch_pr_fix_agent(
@@ -29,7 +35,7 @@ class CursorCloudCoder:
                 repo_url=str(task_context["repo_url"]),
                 pr_url=str(task_context["pr_url"]),
                 prompt=str(task_context["prompt"]),
-                model=task_context.get("model") or None,
+                model=model,
             )
         else:
             launch = client.launch_feature_agent(
@@ -37,7 +43,7 @@ class CursorCloudCoder:
                 prompt=str(task_context["prompt"]),
                 repo_url=str(task_context["repo_url"]),
                 starting_ref=str(task_context["starting_ref"]),
-                model=task_context.get("model") or None,
+                model=model,
                 auto_create_pr=bool(task_context.get("auto_create_pr", True)),
             )
         return CoderResult(

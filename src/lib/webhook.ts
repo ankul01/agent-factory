@@ -183,6 +183,9 @@ async function updateRequirementStatus(
   stage?: WorkflowStage,
 ) {
   const current: RequirementStatus = isRequirementStatus(req.status) ? req.status : "RECEIVED";
+  if (current === "BACKLOG") {
+    return;
+  }
   const nextStatus = nextRequirementStatus(
     current,
     candidate,

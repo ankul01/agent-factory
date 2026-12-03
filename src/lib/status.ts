@@ -1,4 +1,5 @@
 export const REQUIREMENT_STATUSES = [
+  "BACKLOG",
   "RECEIVED",
   "PLANNING",
   "AWAITING_PLAN_APPROVAL",
@@ -42,6 +43,7 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 const LIFECYCLE_RANK: Record<Exclude<RequirementStatus, "FAILED">, number> = {
+  BACKLOG: -2,
   RECEIVED: 0,
   PLANNING: 1,
   AWAITING_PLAN_APPROVAL: 2,
@@ -56,6 +58,7 @@ const LIFECYCLE_RANK: Record<Exclude<RequirementStatus, "FAILED">, number> = {
 export type WorkflowStage = "planner" | "coder" | "review" | "deploy" | "ignored";
 
 export const stageRankMap: Record<RequirementStatus, number> = {
+  BACKLOG: -2,
   RECEIVED: 0,
   PLANNING: 1,
   AWAITING_PLAN_APPROVAL: 2,
@@ -197,6 +200,10 @@ export function transitionRequirementStatus(
   stage: WorkflowStage,
 ): RequirementStatus {
   if (stage === "ignored") {
+    return current;
+  }
+
+  if (current === "BACKLOG" && candidate === "FAILED") {
     return current;
   }
 
@@ -368,6 +375,9 @@ export function nextRequirementStatus(
   }
 
   if (current === "DEPLOYED" || current === "READY_FOR_LOCAL") {
+    return current;
+  }
+  if (current === "BACKLOG" && candidate === "FAILED") {
     return current;
   }
   if (candidate === "FAILED") {

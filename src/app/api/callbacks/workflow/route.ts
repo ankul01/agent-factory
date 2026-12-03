@@ -25,7 +25,7 @@ const callbackSchema = z.object({
   repoName: z.string().min(1),
   slug: z.string().min(1),
   requirementId: z.string().uuid().optional(),
-  stage: z.enum(["plan", "coding", "review", "deploy"]),
+  stage: z.enum(["plan", "planner", "planner-revise", "coding", "review", "deploy"]),
   status: z.string().min(1),
   ghRunId: z.string().optional(),
   ghRunUrl: z.string().optional(),
@@ -134,7 +134,19 @@ export async function POST(request: Request) {
   let candidateStatus: RequirementStatus = currentReqStatus;
   let failureReason: string | null | undefined = undefined;
 
-  if (data.stage === "plan") {
+  const normalizedStage =
+    data.stage === "planner" || data.stage === "planner-revise" ? "plan" : data.stage;
+
+  if (normalizedStage === "plan") {
+    const cursorFields = resolveCallbackCursorFields({
+      cursorTrackingUrl: data.cursorTrackingUrl,
+      cursorAgentId: data.cursorAgentId,
+      cursorRunId: data.cursorRunId,
+    });
+    const planMergeShaOrTracking =
+      data.mergeCommitSha ??
+      (data.status !== "APPROVED" ? cursorFields.cursorTrackingUrl : undefined);
+
     await db
       .insert(planRuns)
       .values({
@@ -146,7 +158,7 @@ export async function POST(request: Request) {
         ghRunUrl: data.ghRunUrl ?? null,
         prNumber: data.prNumber ?? null,
         prUrl: data.prUrl ?? null,
-        mergeCommitSha: data.mergeCommitSha ?? null,
+        mergeCommitSha: planMergeShaOrTracking ?? null,
         openQuestionsCount: data.openQuestionsCount ?? 0,
         modelUsed: data.modelUsed ?? null,
         status: data.status,
@@ -161,7 +173,9 @@ export async function POST(request: Request) {
           ...(data.ghRunUrl !== undefined ? { ghRunUrl: data.ghRunUrl } : {}),
           ...(data.prNumber !== undefined ? { prNumber: data.prNumber } : {}),
           ...(data.prUrl !== undefined ? { prUrl: data.prUrl } : {}),
-          ...(data.mergeCommitSha !== undefined ? { mergeCommitSha: data.mergeCommitSha } : {}),
+          ...(planMergeShaOrTracking !== undefined
+            ? { mergeCommitSha: planMergeShaOrTracking }
+            : {}),
           ...(data.openQuestionsCount !== undefined
             ? { openQuestionsCount: data.openQuestionsCount }
             : {}),
@@ -314,7 +328,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const workflowStage = callbackStageToWorkflowStage(data.stage);
+  const workflowStage = callbackStageToWorkflowStage(normalizedStage);
   const nextStatus = nextRequirementStatus(currentReqStatus, candidateStatus, { stage: workflowStage });
   const failureReasonUpdate =
     failureReason === null

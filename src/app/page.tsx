@@ -18,6 +18,7 @@ import {
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { getSafePlanTrackingUrl } from "@/lib/cursor";
 import { resolveDeployMode } from "@/lib/factory-config";
 
 export const dynamic = "force-dynamic";
@@ -143,6 +144,7 @@ export default async function DashboardPage() {
       status: req.status,
       failureReason: req.failureReason,
       createdAt: req.createdAt.toISOString(),
+      planTrackingUrl: getSafePlanTrackingUrl(plan),
       project: proj
         ? {
             id: proj.id,

@@ -1,0 +1,131 @@
+"""Pure helpers mapping stage YAML providers to HTTP ``RouteConfig`` chains."""
+
+from __future__ import annotations
+
+import os
+from typing import Literal
+
+from factory_engine.config import ResolvedStageRoute, StageRouteConfig
+from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG, RouteConfig
+
+StageProfileLabel = Literal["planner", "reviewer"]
+
+_PROVIDER_DEFAULT_MODELS: dict[str, str] = {
+    "gemini": "gemini-3.8-flash",
+    "groq": "openai/gpt-oss-120b",
+    "nvidia": "z-ai/glm-5.3-flash",
+    "openai": "gpt-6-luna",
+    "openrouter": "openai/gpt-4o",
+    "openai_compat": "gpt-4o",
+}
+
+
+def _default_model_for_provider(provider: str, profile_label: StageProfileLabel) -> str:
+    routes = DEFAULT_PROFILES_CONFIG.profiles[profile_label].routes
+    for route in routes:
+        if provider == "gemini" and route.adapter == "gemini":
+            return route.model
+        if provider == "groq" and "groq" in route.name:
+            return route.model
+        if provider == "nvidia" and "nvidia" in route.name:
+            return route.model
+        if provider == "openai" and route.adapter == "openai_responses":
+            return route.model
+    return _PROVIDER_DEFAULT_MODELS.get(provider, "unknown")
+
+
+def llm_provider_to_route(
+    provider: str,
+    model: str | None,
+    *,
+    profile_label: StageProfileLabel = "planner",
+) -> RouteConfig | None:
+    """Map a declarative stage provider id to a single HTTP route (``None`` for ``cursor``)."""
+    if provider == "cursor":
+        return None
+
+    resolved_model = model or _default_model_for_provider(provider, profile_label)
+
+    if provider == "gemini":
+        return RouteConfig(
+            name="stage-gemini",
+            adapter="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model=resolved_model,
+            api_key_env="GEMINI_API_KEY",
+            max_tokens=8192 if profile_label == "planner" else 8192,
+            timeout_sec=120.0 if profile_label == "planner" else 60.0,
+            retries=1,
+            backoff_sec=10.0,
+        )
+    if provider == "groq":
+        return RouteConfig(
+            name="stage-groq",
+            adapter="openai_compat",
+            base_url="https://api.groq.com/openai/v1",
+            model=resolved_model,
+            api_key_env="GROQ_API_KEY",
+            max_input_chars=36000,
+            max_tokens=8192,
+        )
+    if provider == "nvidia":
+        return RouteConfig(
+            name="stage-nvidia",
+            adapter="openai_compat",
+            base_url="https://integrate.api.nvidia.com/v1",
+            model=resolved_model,
+            api_key_env="NVIDIA_API_KEY",
+            max_tokens=8192,
+            timeout_sec=45.0,
+            retries=0,
+        )
+    if provider == "openrouter":
+        return RouteConfig(
+            name="stage-openrouter",
+            adapter="openai_compat",
+            base_url="https://openrouter.ai/api/v1",
+            model=resolved_model,
+            api_key_env="OPENROUTER_API_KEY",
+            max_tokens=8192,
+        )
+    if provider == "openai":
+        return RouteConfig(
+            name="stage-openai",
+            adapter="openai_responses",
+            base_url="https://api.openai.com/v1",
+            model=resolved_model,
+            api_key_env="OPENAI_API_KEY",
+            max_tokens=8192,
+        )
+    if provider == "openai_compat":
+        base_url = os.environ.get("OPENAI_COMPATIBLE_BASE_URL", "").strip()
+        if not base_url:
+            return None
+        return RouteConfig(
+            name="stage-openai-compat",
+            adapter="openai_compat",
+            base_url=base_url,
+            model=resolved_model,
+            api_key_env="OPENAI_COMPATIBLE_API_KEY",
+            max_tokens=8192,
+        )
+    return None
+
+
+def expand_llm_stage_chain(
+    stage_route: StageRouteConfig,
+    *,
+    profile_label: StageProfileLabel = "planner",
+) -> list[ResolvedStageRoute]:
+    """Expand primary + fallback entries into ordered resolved routes."""
+    entries: list[tuple[str, str | None]] = [(stage_route.provider, stage_route.model)]
+    for fb in stage_route.fallback or []:
+        entries.append((fb.provider, fb.model))
+
+    resolved: list[ResolvedStageRoute] = []
+    for provider, model in entries:
+        http_route = llm_provider_to_route(provider, model, profile_label=profile_label)
+        resolved.append(
+            ResolvedStageRoute(provider=provider, model=model, http_route=http_route)
+        )
+    return resolved

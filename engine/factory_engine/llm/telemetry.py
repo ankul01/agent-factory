@@ -26,6 +26,8 @@ class AttemptTrace(BaseModel):
     error_type: str | None = None
     tokens_in: int | None = Field(default=None, ge=0)
     tokens_out: int | None = Field(default=None, ge=0)
+    provider: str | None = None
+    fallback_from: str | None = None
 
 
 class StageTelemetry(BaseModel):
@@ -114,8 +116,13 @@ def format_step_summary_markdown(telemetry: StageTelemetry) -> str:
         tok_in = str(attempt.tokens_in) if attempt.tokens_in is not None else "-"
         tok_out = str(attempt.tokens_out) if attempt.tokens_out is not None else "-"
         err = attempt.error_type or "-"
+        route_cell = attempt.route
+        if attempt.provider:
+            route_cell = f"{attempt.provider} ({route_cell})"
+        if attempt.fallback_from:
+            route_cell = f"{route_cell} ← {attempt.fallback_from}"
         lines.append(
-            f"| {attempt.route} | {attempt.model} | {attempt.status} | {attempt.latency_ms} ms "
+            f"| {route_cell} | {attempt.model} | {attempt.status} | {attempt.latency_ms} ms "
             f"| {tok_in} / {tok_out} | {err} |"
         )
     if not telemetry.attempts:
@@ -159,9 +166,13 @@ def format_pr_telemetry_footer(telemetry: StageTelemetry) -> str:
     for attempt in telemetry.attempts:
         tok_in = str(attempt.tokens_in) if attempt.tokens_in is not None else "-"
         tok_out = str(attempt.tokens_out) if attempt.tokens_out is not None else "-"
+        route_label = attempt.route
+        if attempt.provider:
+            route_label = f"{attempt.provider}/{route_label}"
+        fb = f", fallback from {attempt.fallback_from}" if attempt.fallback_from else ""
         detail_rows.append(
-            f"- `{attempt.route}` / `{attempt.model}`: **{attempt.status}** "
-            f"({attempt.latency_ms} ms, tokens {tok_in}/{tok_out})"
+            f"- `{route_label}` / `{attempt.model}`: **{attempt.status}** "
+            f"({attempt.latency_ms} ms, tokens {tok_in}/{tok_out}{fb})"
         )
     if not detail_rows:
         detail_rows.append("- No LLM attempts recorded.")

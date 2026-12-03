@@ -74,3 +74,12 @@ def test_load_config_rejects_non_mapping(tmp_path: Path) -> None:
     (tmp_path / ".agent-factory.yml").write_text("- item1\n- item2\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Expected YAML mapping"):
         load_config(tmp_path)
+
+
+def test_factory_config_extra_keys_ignored(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "archetype: general\nunknown_future_key: true\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.archetype == "general"

@@ -208,14 +208,112 @@ def run_revise(
         factory_dir=factory_path,
     )
 
+    stages_plan_cfg = config.stages.plan if config.stages else None
+    staged_revise_text: str | None = None
+    staged_model: str | None = None
+    staged_route: str | None = None
+    stages_telemetry: StageTelemetry | None = None
+    stages_use_cursor_cloud = False
+    stages_cursor_model: str | None = None
+
+    if stages_plan_cfg is not None:
+        import time
+
+        from factory_engine.config import resolve_llm_stage
+        from factory_engine.llm.client import LLMError
+        from factory_engine.llm.cursor_cli import (
+            CursorCliAuthError,
+            CursorCliFallbackError,
+            CursorCliUnavailable,
+            invoke_cursor_cli_plan_review,
+        )
+        from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG
+        from factory_engine.llm.telemetry import AttemptTrace, build_stage_telemetry
+
+        chain = resolve_llm_stage(config, "plan")
+        attempts: list[AttemptTrace] = []
+        stage_started = time.monotonic()
+        combined_prompt = f"{system_prompt}\n\n{user_prompt}".strip()
+        fallback_from: str | None = None
+        profile_timeout = (
+            DEFAULT_PROFILES_CONFIG.profiles["planner"].global_timeout_sec
+            or DEFAULT_PROFILES_CONFIG.global_timeout_sec
+        )
+
+        for tier, entry in enumerate(chain):
+            provider = entry.provider
+            model = entry.model or (model_override or "").strip() or None
+            if provider == "cursor":
+                try:
+                    staged_revise_text = invoke_cursor_cli_plan_review(
+                        mode="plan",
+                        prompt=combined_prompt,
+                        model=model,
+                        timeout_sec=120.0,
+                    )
+                except CursorCliUnavailable:
+                    stages_use_cursor_cloud = True
+                    stages_cursor_model = model
+                    break
+                except CursorCliAuthError as exc:
+                    raise LLMError("Cursor CLI auth failure") from exc
+                except CursorCliFallbackError:
+                    if tier == 0:
+                        fallback_from = "cursor"
+                    continue
+                else:
+                    staged_model = model or "cursor"
+                    staged_route = "cursor-cli"
+                    stages_telemetry = build_stage_telemetry(
+                        "planner_revise",
+                        attempts,
+                        wall_clock_ms=max(
+                            0, int((time.monotonic() - stage_started) * 1000)
+                        ),
+                    )
+                    break
+                continue
+
+            http_route = entry.http_route
+            if http_route is None:
+                continue
+            try:
+                response = llm.generate_from_routes(
+                    [http_route],
+                    profile_label="planner",
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    global_timeout_sec=profile_timeout,
+                    provider_label=provider,
+                    fallback_from=fallback_from,
+                )
+            except LLMError:
+                if tier == 0:
+                    fallback_from = provider
+                continue
+            staged_revise_text = response.text
+            staged_model = response.model
+            staged_route = response.route_name
+            stages_telemetry = llm.build_stage_telemetry("planner_revise")
+            break
+
     plan_provider = os.getenv("PLAN_PROVIDER", "auto").strip().lower()
     cursor_key = os.getenv("CURSOR_API_KEY", "").strip()
-    use_cursor = plan_provider == "cursor" or (plan_provider == "auto" and bool(cursor_key))
+    if stages_use_cursor_cloud:
+        use_cursor = not dry_run
+    elif stages_plan_cfg is not None:
+        use_cursor = False
+    else:
+        use_cursor = plan_provider == "cursor" or (
+            plan_provider == "auto" and bool(cursor_key)
+        )
 
     if use_cursor and not dry_run:
         plan_model = (
-            (os.getenv("PLAN_MODEL") or "").strip()
+            (stages_cursor_model or "").strip()
+            or (os.getenv("PLAN_MODEL") or "").strip()
             or (model_override or "").strip()
+            or (stages_plan_cfg.model if stages_plan_cfg else None)
             or None
         )
         rel_manifest_path = f"{rel_plan_path[:-3]}.plan.json"
@@ -305,34 +403,44 @@ def run_revise(
             )
 
     stage_telemetry: StageTelemetry | None = None
-    try:
-        response = llm.generate(
-            profile="planner",
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            model_override=model_override or None,
-        )
-        stage_telemetry = llm.build_stage_telemetry("planner_revise")
-    except Exception as exc:
-        stage_telemetry = llm.build_stage_telemetry("planner_revise", status_override="failed")
-        if telemetry_holder is not None:
-            telemetry_holder.append(stage_telemetry)
-        if not dry_run:
-            _send_revise_callback(
-                gh=gh,
-                slug=slug,
-                status="FAILED",
-                requirement_id=requirement_id,
-                gh_run_id=gh_run_id,
-                gh_run_url=run_url or None,
-                plan_path=rel_plan_path,
-                branch_name=head_ref,
-                pr_number=pr_number,
-                failure_reason=str(exc)[:500],
+    if staged_revise_text is not None:
+        stage_telemetry = stages_telemetry
+        revised_text = strip_code_fences(staged_revise_text)
+        llm_model = staged_model or "unknown"
+        llm_route = staged_route or "stages"
+    else:
+        try:
+            response = llm.generate(
+                profile="planner",
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model_override=model_override or None,
             )
-        raise
+            stage_telemetry = llm.build_stage_telemetry("planner_revise")
+        except Exception as exc:
+            stage_telemetry = llm.build_stage_telemetry(
+                "planner_revise", status_override="failed"
+            )
+            if telemetry_holder is not None:
+                telemetry_holder.append(stage_telemetry)
+            if not dry_run:
+                _send_revise_callback(
+                    gh=gh,
+                    slug=slug,
+                    status="FAILED",
+                    requirement_id=requirement_id,
+                    gh_run_id=gh_run_id,
+                    gh_run_url=run_url or None,
+                    plan_path=rel_plan_path,
+                    branch_name=head_ref,
+                    pr_number=pr_number,
+                    failure_reason=str(exc)[:500],
+                )
+            raise
 
-    revised_text = strip_code_fences(response.text)
+        revised_text = strip_code_fences(response.text)
+        llm_model = response.model
+        llm_route = response.route_name
     open_questions = count_open_questions(revised_text)
     full_plan_path.write_text(revised_text + "\n", encoding="utf-8")
 
@@ -390,8 +498,8 @@ def run_revise(
         reply_body = append_pr_telemetry_footer(
             format_revise_reply(
                 plan_path=rel_plan_path,
-                model=response.model,
-                route_name=response.route_name,
+                model=llm_model,
+                route_name=llm_route,
                 commit_sha=commit_sha,
                 run_url=run_url,
                 changed=has_changes,
@@ -412,7 +520,7 @@ def run_revise(
             branch_name=head_ref,
             pr_number=pr_number,
             open_questions_count=open_questions,
-            model_used=response.model,
+            model_used=llm_model,
         )
 
     return ReviseResult(
@@ -424,8 +532,8 @@ def run_revise(
         commit_sha=commit_sha,
         comment_url=comment_url,
         open_questions_count=open_questions,
-        model_used=response.model,
-        route_name=response.route_name,
+        model_used=llm_model,
+        route_name=llm_route,
         stage_telemetry=stage_telemetry,
     )
 

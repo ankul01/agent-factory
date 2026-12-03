@@ -462,6 +462,5 @@ def test_code_fix_falls_back_to_gemini_on_cursor_400(
 
     assert result.dispatched is True
     posted_comment = gh.comment_on_pr.call_args[0][1]
-    assert posted_comment.startswith(
-        "Provider: gemini_cli (fallback from cursor)"
-    )
+    assert posted_comment.startswith("Provider: gemini_cli (")
+    assert "(fallback from cursor)" in posted_comment.split("\n", maxsplit=1)[0]

@@ -301,9 +301,174 @@ def run_plan(
         target_dir=target_path,
     )
 
+    stages_plan_cfg = config.stages.plan if config.stages else None
+    staged_plan_text: str | None = None
+    staged_model: str | None = None
+    staged_route: str | None = None
+    stages_telemetry: StageTelemetry | None = None
+    stages_use_cursor_cloud = False
+    stages_cursor_model: str | None = None
+
+    if stages_plan_cfg is not None:
+        import time
+
+        from factory_engine.config import resolve_llm_stage
+        from factory_engine.llm.client import LLMError
+        from factory_engine.llm.cursor_cli import (
+            CursorCliAuthError,
+            CursorCliFallbackError,
+            CursorCliUnavailable,
+            invoke_cursor_cli_plan_review,
+        )
+        from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG
+        from factory_engine.llm.telemetry import AttemptTrace, build_stage_telemetry
+
+        chain = resolve_llm_stage(config, "plan")
+        attempts: list[AttemptTrace] = []
+        stage_started = time.monotonic()
+        combined_prompt = f"{system_prompt}\n\n{user_prompt}".strip()
+        fallback_from: str | None = None
+        profile_timeout = (
+            DEFAULT_PROFILES_CONFIG.profiles["planner"].global_timeout_sec
+            or DEFAULT_PROFILES_CONFIG.global_timeout_sec
+        )
+
+        for tier, entry in enumerate(chain):
+            provider = entry.provider
+            model = entry.model or (model_override or "").strip() or None
+            route_started = time.monotonic()
+
+            if provider == "cursor":
+                try:
+                    staged_plan_text = invoke_cursor_cli_plan_review(
+                        mode="plan",
+                        prompt=combined_prompt,
+                        model=model,
+                        timeout_sec=120.0,
+                    )
+                except CursorCliUnavailable:
+                    attempts.append(
+                        AttemptTrace(
+                            route="cursor-cli",
+                            model=model or "cursor",
+                            latency_ms=max(
+                                0, int((time.monotonic() - route_started) * 1000)
+                            ),
+                            status="error",
+                            error_type="CursorCliUnavailable",
+                            provider="cursor",
+                            fallback_from=fallback_from,
+                        )
+                    )
+                    stages_use_cursor_cloud = True
+                    stages_cursor_model = model
+                    if tier == 0:
+                        fallback_from = "cursor"
+                    break
+                except CursorCliAuthError as exc:
+                    attempts.append(
+                        AttemptTrace(
+                            route="cursor-cli",
+                            model=model or "cursor",
+                            latency_ms=max(
+                                0, int((time.monotonic() - route_started) * 1000)
+                            ),
+                            status="error",
+                            error_type="CursorCliAuthError",
+                            provider="cursor",
+                            fallback_from=fallback_from,
+                        )
+                    )
+                    raise LLMError("Cursor CLI auth failure") from exc
+                except CursorCliFallbackError as exc:
+                    attempts.append(
+                        AttemptTrace(
+                            route="cursor-cli",
+                            model=model or "cursor",
+                            latency_ms=max(
+                                0, int((time.monotonic() - route_started) * 1000)
+                            ),
+                            status="error",
+                            error_type=type(exc).__name__,
+                            provider="cursor",
+                            fallback_from=fallback_from,
+                        )
+                    )
+                    if tier == 0:
+                        fallback_from = "cursor"
+                    continue
+                else:
+                    attempts.append(
+                        AttemptTrace(
+                            route="cursor-cli",
+                            model=model or "cursor",
+                            latency_ms=max(
+                                0, int((time.monotonic() - route_started) * 1000)
+                            ),
+                            status="success",
+                            provider="cursor",
+                            fallback_from=fallback_from,
+                        )
+                    )
+                    staged_model = model or "cursor"
+                    staged_route = "cursor-cli"
+                    stages_telemetry = build_stage_telemetry(
+                        "planner",
+                        attempts,
+                        wall_clock_ms=max(
+                            0, int((time.monotonic() - stage_started) * 1000)
+                        ),
+                    )
+                    break
+                continue
+
+            http_route = entry.http_route
+            if http_route is None:
+                continue
+            try:
+                response = llm.generate_from_routes(
+                    [http_route],
+                    profile_label="planner",
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    global_timeout_sec=profile_timeout,
+                    provider_label=provider,
+                    fallback_from=fallback_from,
+                )
+            except LLMError:
+                attempts.extend(llm._last_attempts)
+                if tier == 0:
+                    fallback_from = provider
+                continue
+
+            attempts.extend(llm._last_attempts)
+            staged_plan_text = response.text
+            staged_model = response.model
+            staged_route = response.route_name
+            stages_telemetry = llm.build_stage_telemetry("planner")
+            break
+        else:
+            if not stages_use_cursor_cloud:
+                stages_telemetry = build_stage_telemetry(
+                    "planner",
+                    attempts,
+                    status_override="failed",
+                    wall_clock_ms=max(
+                        0, int((time.monotonic() - stage_started) * 1000)
+                    ),
+                )
+                raise LLMError("All configured stages.plan routes failed")
+
     plan_provider = os.getenv("PLAN_PROVIDER", "auto").strip().lower()
     cursor_key = os.getenv("CURSOR_API_KEY", "").strip()
-    use_cursor = plan_provider == "cursor" or (plan_provider == "auto" and bool(cursor_key))
+    if stages_use_cursor_cloud:
+        use_cursor = not dry_run
+    elif stages_plan_cfg is not None:
+        use_cursor = False
+    else:
+        use_cursor = plan_provider == "cursor" or (
+            plan_provider == "auto" and bool(cursor_key)
+        )
 
     branch_created = False
     seeded_pr_number: int | None = None
@@ -311,8 +476,10 @@ def run_plan(
 
     if use_cursor and not dry_run:
         plan_model = (
-            (os.getenv("PLAN_MODEL") or "").strip()
+            (stages_cursor_model or "").strip()
+            or (os.getenv("PLAN_MODEL") or "").strip()
             or (model_override or "").strip()
+            or (stages_plan_cfg.model if stages_plan_cfg else None)
             or None
         )
         rel_manifest_path = f"{rel_plan_path[:-3]}.plan.json"
@@ -442,39 +609,47 @@ def run_plan(
             )
 
     stage_telemetry: StageTelemetry | None = None
-    try:
-        response = llm.generate(
-            profile="planner",
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            model_override=model_override or None,
-        )
-        stage_telemetry = llm.build_stage_telemetry("planner")
-    except Exception as exc:
-        stage_telemetry = llm.build_stage_telemetry("planner", status_override="failed")
-        if telemetry_holder is not None:
-            telemetry_holder.append(stage_telemetry)
-        if not dry_run:
-            _send_plan_callback(
-                gh=gh,
-                slug=slug,
-                status="FAILED",
-                requirement_id=requirement_id,
-                gh_run_id=gh_run_id,
-                gh_run_url=run_url or None,
-                plan_path=rel_plan_path,
-                branch_name=branch_name,
-                failure_reason=str(exc)[:500],
+    if staged_plan_text is not None:
+        stage_telemetry = stages_telemetry
+        plan_body = strip_code_fences(staged_plan_text)
+        llm_model = staged_model or "unknown"
+        llm_route = staged_route or "stages"
+    else:
+        try:
+            response = llm.generate(
+                profile="planner",
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model_override=model_override or None,
             )
-        raise
+            stage_telemetry = llm.build_stage_telemetry("planner")
+        except Exception as exc:
+            stage_telemetry = llm.build_stage_telemetry("planner", status_override="failed")
+            if telemetry_holder is not None:
+                telemetry_holder.append(stage_telemetry)
+            if not dry_run:
+                _send_plan_callback(
+                    gh=gh,
+                    slug=slug,
+                    status="FAILED",
+                    requirement_id=requirement_id,
+                    gh_run_id=gh_run_id,
+                    gh_run_url=run_url or None,
+                    plan_path=rel_plan_path,
+                    branch_name=branch_name,
+                    failure_reason=str(exc)[:500],
+                )
+            raise
 
-    plan_body = strip_code_fences(response.text)
+        plan_body = strip_code_fences(response.text)
+        llm_model = response.model
+        llm_route = response.route_name
     open_questions = count_open_questions(plan_body)
     document = assemble_plan_document(
         plan_id=plan_id,
         created_at=created_at,
-        model=response.model,
-        route_name=response.route_name,
+        model=llm_model,
+        route_name=llm_route,
         run_url=run_url,
         requirement=req_text,
         plan_body=plan_body,
@@ -527,8 +702,8 @@ def run_plan(
                 format_plan_pr_body(
                     plan_id=plan_id,
                     plan_path=rel_plan_path,
-                    model=response.model,
-                    route_name=response.route_name,
+                    model=llm_model,
+                    route_name=llm_route,
                     run_url=run_url,
                 ),
                 stage_telemetry,
@@ -554,7 +729,7 @@ def run_plan(
             pr_number=pr_number,
             pr_url=pr_url,
             open_questions_count=open_questions,
-            model_used=response.model,
+            model_used=llm_model,
         )
 
     return PlanResult(
@@ -565,8 +740,8 @@ def run_plan(
         pr_number=pr_number,
         pr_url=pr_url,
         open_questions_count=open_questions,
-        model_used=response.model,
-        route_name=response.route_name,
+        model_used=llm_model,
+        route_name=llm_route,
         stage_telemetry=stage_telemetry,
     )
 

@@ -66,22 +66,39 @@ class CoderRouter:
 
     last_used_provider: str | None
     fallback_occurred: bool
+    fallback_from: str | None
+    last_used_model: str | None
 
     def __init__(
         self,
         providers: list[CoderProvider] | None = None,
         provider_names: list[str] | None = None,
+        candidates: list[tuple[str, str | None]] | None = None,
     ) -> None:
         self.last_used_provider = None
         self.fallback_occurred = False
+        self.fallback_from = None
+        self.last_used_model = None
         if providers is not None:
             self._providers = providers
+            return
+        if candidates is not None:
+            built: list[CoderProvider] = []
+            for name, model in candidates:
+                cls = _PROVIDER_REGISTRY.get(name)
+                if cls is None:
+                    raise ValueError(f"Unknown coder provider: {name}")
+                if name == "cursor":
+                    built.append(CursorCloudCoder(model=model))
+                else:
+                    built.append(cls())
+            self._providers = built
             return
         if provider_names is not None:
             names = provider_names
         else:
             names = list(DEFAULT_ORDER)
-        built: list[CoderProvider] = []
+        built = []
         for name in names:
             cls = _PROVIDER_REGISTRY.get(name)
             if cls is None:
@@ -91,9 +108,12 @@ class CoderRouter:
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
+        failed_providers: list[str] = []
         last_exc: BaseException | None = None
         self.last_used_provider = None
         self.fallback_occurred = False
+        self.fallback_from = None
+        self.last_used_model = None
         for provider in self._providers:
             if isinstance(provider, CursorCloudCoder):
                 cursor_key = (
@@ -107,12 +127,16 @@ class CoderRouter:
                 gemini_prompt = task_context.get("prompt_gemini_cli")
                 if isinstance(gemini_prompt, str) and gemini_prompt.strip():
                     ctx = {**task_context, "prompt": gemini_prompt}
+            ctx_with_model = dict(ctx)
+            if isinstance(provider, CursorCloudCoder) and provider.model:
+                ctx_with_model.setdefault("model", provider.model)
             try:
-                result = provider.dispatch(ctx)
+                result = provider.dispatch(ctx_with_model)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 err_summary = f"{provider.name}: {exc}"
                 errors.append(err_summary)
+                failed_providers.append(provider.name)
                 if _auth_fatal_status(exc):
                     logger.error(
                         "Coder provider %s auth failure; not falling back",
@@ -128,9 +152,15 @@ class CoderRouter:
                     raise
                 continue
             self.last_used_provider = provider.name
+            raw_model = ctx_with_model.get("model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                self.last_used_model = raw_model.strip()
+            elif isinstance(provider, CursorCloudCoder) and provider.model:
+                self.last_used_model = provider.model
             logger.info("Coder dispatch succeeded via provider %s", provider.name)
             if errors:
                 self.fallback_occurred = True
+                self.fallback_from = failed_providers[0] if failed_providers else None
             return result
 
         detail = "; ".join(errors) if errors else "no providers configured"

@@ -423,16 +423,33 @@ def run_pr_review(
     stage_telemetry: StageTelemetry | None = None
 
     try:
-        response = llm.generate(
-            profile="reviewer",
+        from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
+
+        staged = run_configured_llm_stage(
+            config=config,
+            stage="review",
+            llm=llm,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            telemetry_stage_name="pr_review",
             model_override=model_override or None,
         )
-        review_text = response.text
-        model_used = response.model
-        route_name = response.route_name
-        stage_telemetry = llm.build_stage_telemetry("pr_review")
+        if staged is not None:
+            review_text = staged.text
+            model_used = staged.model
+            route_name = staged.route_name
+            stage_telemetry = staged.stage_telemetry
+        else:
+            response = llm.generate(
+                profile="reviewer",
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model_override=model_override or None,
+            )
+            review_text = response.text
+            model_used = response.model
+            route_name = response.route_name
+            stage_telemetry = llm.build_stage_telemetry("pr_review")
     except LLMError as exc:
         stage_telemetry = llm.build_stage_telemetry("pr_review", status_override="failed")
         if telemetry_holder is not None:

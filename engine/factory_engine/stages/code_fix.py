@@ -12,7 +12,7 @@ from typing import Any, Literal
 import httpx
 
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config
+from factory_engine.config import FactoryConfig, load_config, resolve_coder_stage
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
@@ -264,7 +264,16 @@ def run_code_fix(
             stage_telemetry=_code_fix_telemetry(stage_started, dispatched=False),
         )
 
-    router = coder_router if coder_router is not None else CoderRouter()
+    stage_fix_model = None
+    if config.stages:
+        route = config.stages.fix or config.stages.code
+        if route and route.model:
+            stage_fix_model = route.model
+    effective_fix_model = stage_fix_model or cursor_model or None
+
+    router = coder_router
+    if router is None:
+        router = CoderRouter(candidates=resolve_coder_stage(config, "fix"))
     token = (github_token or getattr(gh, "token", None) or "").strip()
 
     task_context = {
@@ -275,7 +284,7 @@ def run_code_fix(
         "repo": repo,
         "mode": "fix",
         "pr_head_ref": head_ref,
-        "model": cursor_model or None,
+        "model": effective_fix_model,
         "target_dir": str(target_path),
         "cursor_api_key": cursor_api_key,
         "timeout_sec": timeout_sec,
@@ -305,9 +314,12 @@ def run_code_fix(
         )
         raise CodeFixError(err_msg) from exc
 
-    provider_line = f"Provider: {router.last_used_provider or launch.provider}"
-    if router.fallback_occurred:
-        provider_line += " (fallback from cursor)"
+    used_model = router.last_used_model or effective_fix_model or "unknown"
+    provider_line = (
+        f"Provider: {router.last_used_provider or launch.provider} ({used_model})"
+    )
+    if router.fallback_from:
+        provider_line += f" (fallback from {router.fallback_from})"
     logger.info("%s", provider_line)
 
     next_attempt = attempt_count + 1 if trigger_source == "auto" else attempt_count

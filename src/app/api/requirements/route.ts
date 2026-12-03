@@ -16,6 +16,7 @@ import {
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { getSafePlanTrackingUrl } from "@/lib/cursor";
 import { resolveDeployMode } from "@/lib/factory-config";
 import { dispatchPlannerWorkflow } from "@/lib/github";
 import { SLUG_REGEX } from "@/lib/status";
@@ -141,8 +142,10 @@ export async function GET(request: Request) {
     const reqTasks = tasksByReq.get(req.id) ?? [];
     const primaryTask = reqTasks[0];
     const proj = projectMap.get(req.projectId);
+    const plan = latestPlanMap.get(req.id) ?? null;
     return {
       ...req,
+      planTrackingUrl: getSafePlanTrackingUrl(plan),
       project: proj
         ? {
             id: proj.id,
@@ -153,7 +156,7 @@ export async function GET(request: Request) {
             deployMode: deployModeByProjectId.get(proj.id) ?? "cloud",
           }
         : null,
-      latestPlanRun: latestPlanMap.get(req.id) ?? null,
+      latestPlanRun: plan,
       codingTasks: reqTasks,
       latestReviewRun: primaryTask ? latestReviewByTask.get(primaryTask.id) ?? null : null,
       latestDeployment: latestDeployMap.get(req.id) ?? null,

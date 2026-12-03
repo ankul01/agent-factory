@@ -5,7 +5,7 @@ import { SyncRequirementButton } from "@/components/RequirementsTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getRequirementDetail } from "@/db";
 import { requireAdminSession } from "@/lib/auth";
-import { getSafeCursorUrl } from "@/lib/cursor";
+import { getSafeCursorUrl, getSafePlanTrackingUrl } from "@/lib/cursor";
 
 export const dynamic = "force-dynamic";
 
@@ -102,7 +102,9 @@ export default async function RequirementDetailPage({
                     </td>
                   </tr>
                 ) : (
-                  detail.planRuns.map((plan) => (
+                  detail.planRuns.map((plan) => {
+                    const planCursorUrl = getSafePlanTrackingUrl(plan);
+                    return (
                     <tr key={plan.id}>
                       <td className="px-4 py-3 font-mono">v{plan.version}</td>
                       <td className="px-4 py-3">
@@ -115,6 +117,17 @@ export default async function RequirementDetailPage({
                         )}
                       </td>
                       <td className="px-4 py-3 space-x-2">
+                        {planCursorUrl && (
+                          <a
+                            href={planCursorUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open Cursor Cloud Agent planning progress for v${plan.version}`}
+                            className="rounded-sm font-medium text-violet-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
+                          >
+                            Track Plan Agent ↗
+                          </a>
+                        )}
                         {plan.prUrl && (
                           <a
                             href={plan.prUrl}
@@ -148,7 +161,8 @@ export default async function RequirementDetailPage({
                         {plan.updatedAt.toLocaleString()}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>

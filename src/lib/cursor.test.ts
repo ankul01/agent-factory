@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getSafeCursorUrl, resolveCallbackCursorFields } from "./cursor";
+import {
+  getSafeCursorUrl,
+  getSafePlanTrackingUrl,
+  resolveCallbackCursorFields,
+} from "./cursor";
 
 test("getSafeCursorUrl validates https URLs and falls back to cursorAgentId", () => {
   assert.equal(
@@ -41,5 +45,24 @@ test("resolveCallbackCursorFields preserves existing values and derives tracking
       cursorRunId: null,
     }),
     {},
+  );
+});
+
+test("getSafePlanTrackingUrl extracts https tracking URLs and ignores git commit SHAs", () => {
+  assert.equal(getSafePlanTrackingUrl(null), null);
+  assert.equal(
+    getSafePlanTrackingUrl({ mergeCommitSha: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2" }),
+    null,
+  );
+  assert.equal(
+    getSafePlanTrackingUrl({ mergeCommitSha: "https://cursor.com/agents/bc-plan-1" }),
+    "https://cursor.com/agents/bc-plan-1",
+  );
+  assert.equal(
+    getSafePlanTrackingUrl({
+      cursorTrackingUrl: "https://cursor.com/agents/bc-explicit",
+      mergeCommitSha: "a1b2c3d4",
+    }),
+    "https://cursor.com/agents/bc-explicit",
   );
 });

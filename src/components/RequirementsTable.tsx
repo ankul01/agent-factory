@@ -57,6 +57,7 @@ export interface RequirementListItem {
   status: string;
   failureReason: string | null;
   createdAt: string;
+  planTrackingUrl?: string | null;
   project: {
     id: number;
     name: string;
@@ -233,45 +234,63 @@ export function RequirementsTable({
                 </td>
 
                 <td className="px-4 py-3 align-top">
-                  {req.latestPlanRun ? (
-                    <div className="space-y-1">
-                      <StatusBadge status={req.latestPlanRun.status} />
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {req.latestPlanRun.prUrl && (
-                          <a
-                            href={req.latestPlanRun.prUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium text-sky-700 hover:underline"
-                          >
-                            Plan PR #{req.latestPlanRun.prNumber}
-                          </a>
+                  {(() => {
+                    const planCursorUrl = getSafeCursorUrl(req.planTrackingUrl);
+                    if (!req.latestPlanRun && !planCursorUrl) {
+                      return <span className="text-xs text-slate-400">—</span>;
+                    }
+                    return (
+                      <div className="space-y-1">
+                        {req.latestPlanRun && (
+                          <StatusBadge status={req.latestPlanRun.status} />
                         )}
-                        {req.latestPlanRun.ghRunUrl && (
-                          <a
-                            href={req.latestPlanRun.ghRunUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-slate-600 hover:underline"
-                          >
-                            Run
-                          </a>
-                        )}
-                        {req.latestPlanRun.openQuestionsCount > 0 && (
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
-                            {req.latestPlanRun.openQuestionsCount} Qs
-                          </span>
-                        )}
-                        {req.latestPlanRun.modelUsed && (
-                          <span className="font-mono text-slate-500">
-                            {req.latestPlanRun.modelUsed}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {planCursorUrl && (
+                            <a
+                              href={planCursorUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={`Open Cursor Cloud Agent planning progress for ${req.title}`}
+                              className="rounded-sm font-medium text-violet-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
+                            >
+                              Track Plan Agent ↗
+                            </a>
+                          )}
+                          {req.latestPlanRun?.prUrl && (
+                            <a
+                              href={req.latestPlanRun.prUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-medium text-sky-700 hover:underline"
+                            >
+                              Plan PR #{req.latestPlanRun.prNumber}
+                            </a>
+                          )}
+                          {req.latestPlanRun?.ghRunUrl && (
+                            <a
+                              href={req.latestPlanRun.ghRunUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-slate-600 hover:underline"
+                            >
+                              Run
+                            </a>
+                          )}
+                          {req.latestPlanRun && req.latestPlanRun.openQuestionsCount > 0 && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                              {req.latestPlanRun.openQuestionsCount} Qs
+                            </span>
+                          )}
+                          {req.latestPlanRun?.modelUsed && (
+                            <span className="font-mono text-slate-500">
+                              {req.latestPlanRun.modelUsed}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <span className="text-xs text-slate-400">—</span>
-                  )}
+                    );
+                  })()}
                 </td>
 
                 <td className="px-4 py-3 align-top">

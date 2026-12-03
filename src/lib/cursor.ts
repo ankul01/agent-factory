@@ -54,3 +54,17 @@ export function resolveCallbackCursorFields(input: {
     ...(trackingUrl !== undefined ? { cursorTrackingUrl: trackingUrl } : {}),
   };
 }
+
+/**
+ * Resolve a safe `https://` Cursor tracking URL for a `plan_runs` row without
+ * requiring a schema migration: prefers an explicit `cursorTrackingUrl` if
+ * present, otherwise checks `mergeCommitSha` (where plan callbacks store the
+ * tracking URL while the PR is still open; git SHAs fail URL parsing and
+ * return `null`).
+ */
+export function getSafePlanTrackingUrl(
+  plan: { mergeCommitSha?: string | null; cursorTrackingUrl?: string | null } | null | undefined,
+): string | null {
+  if (!plan) return null;
+  return getSafeCursorUrl(plan.cursorTrackingUrl) ?? getSafeCursorUrl(plan.mergeCommitSha);
+}

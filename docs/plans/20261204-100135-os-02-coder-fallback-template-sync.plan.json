@@ -1,0 +1,37 @@
+{
+  "plan_id": "20261204-100135-os-02-coder-fallback-template-sync",
+  "slug": "os-02-coder-fallback-template-sync",
+  "requirement": "Complete the remaining Plan #39 hardening across bootstrap workflow templates and engine timeout defaults so the $0 Gemini CLI fallback honors an explicit GEMINI_CLI_TIMEOUT_SEC override ahead of stage defaults and bootstrapped coder/fix/planner templates forward GEMINI_API_KEY and CURSOR_API_KEY.",
+  "tasks": [
+    {
+      "id": "task-os-02-coder-fallback-template-sync",
+      "title": "Gemini CLI timeout precedence and bootstrap template secret/timeout documentation",
+      "type": "engine",
+      "description": "In engine/factory_engine/coders/gemini_cli.py, resolve the Gemini CLI subprocess timeout as valid GEMINI_CLI_TIMEOUT_SEC env > task_context gemini_cli_timeout_sec stage default > 600s default (invalid/non-positive env treated as unset), logging the value and source without secrets; keep _get_timeout() behavior unchanged. Extract the 240 (trigger_coder.py) and 540 (code_fix.py) stage defaults into named module constants. In src/lib/bootstrap-templates.ts, keep secrets: inherit on trigger-coder/code-fix/planner/planner-revise templates and add leading YAML comment headers documenting GEMINI_API_KEY/CURSOR_API_KEY forwarding, the 15-minute coder/fix budget, and GEMINI_CLI_TIMEOUT_SEC (no invalid timeout-minutes on uses: jobs). Add offline tests in engine/tests/test_coder_router.py, engine/tests/test_trigger_coder.py, engine/tests/test_code_fix.py, and src/lib/bootstrap-templates.test.ts. Do not modify .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/coders/gemini_cli.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/tests/test_coder_router.py",
+        "engine/tests/test_trigger_coder.py",
+        "engine/tests/test_code_fix.py",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts"
+      ],
+      "skills": [
+        "fullstack-next"
+      ],
+      "acceptance_criteria": [
+        "With GEMINI_CLI_TIMEOUT_SEC=600 set, GeminiCliCoder uses 600s even when task_context passes the trigger (240) or fix (540) stage default; subprocess.run for the CLI receives timeout=600.0",
+        "With GEMINI_CLI_TIMEOUT_SEC unset, invalid, or non-positive, the stage default (240/540) applies; with neither env nor stage default, 600s applies; existing _get_timeout tests pass unchanged",
+        "run_trigger_coder passes gemini_cli_timeout_sec == 240 and run_code_fix passes gemini_cli_timeout_sec == 540 to the coder router via named constants",
+        "Dispatch log includes timeout value and source (env/stage/default) and never contains GEMINI_API_KEY, CURSOR_API_KEY, or GITHUB_TOKEN values",
+        "Bootstrapped trigger-coder.yml, code-fix.yml, planner.yml, and planner-revise.yml (both presets) use secrets: inherit with no explicit secret map and name GEMINI_API_KEY and CURSOR_API_KEY in header comments",
+        "Bootstrapped trigger-coder.yml and code-fix.yml document the 15-minute budget and GEMINI_CLI_TIMEOUT_SEC and contain no timeout-minutes key; template keys and counts (10 / 7) are unchanged",
+        "No changes to .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml",
+        "cd engine && uv run ruff check . && uv run pytest -v and npm run lint && npx tsc --noEmit && npm run build && npm test pass with zero errors"
+      ]
+    }
+  ]
+}

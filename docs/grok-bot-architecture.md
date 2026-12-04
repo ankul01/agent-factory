@@ -92,3 +92,28 @@ The design can reuse the engine's existing pieces rather than starting over:
 - Streaming (SSE) vs. single response for v1.
 - Where conversation history persists (client only vs. a small DB).
 - Whether the bot service lives inside this repo (as a package reusing `factory_engine`) or as a separate app that vendors the config/router pattern.
+
+
+## Local Voice Agent Vision
+
+Additional requirements captured later in the same call.
+
+1. **Motivation: cost.** Current hosted-assistant usage is expensive. The goal is a local / self-hosted alternative the caller controls and pays for only at the model level.
+2. **Voice-first.** It is a voice agent the caller can talk to. The backend receives spoken instructions (speech-to-text), interprets them, and initiates the corresponding API calls, replying back by voice (text-to-speech).
+3. **Fully flexible model choice.** Any purchased model (e.g. Grok via the xAI API) or any local model (via Ollama or a similar local runtime) can be used, selectable per use case. This reuses the persona → `{provider, model, fallback}` config layer above: for example, a local Ollama model for everyday or private tasks, Grok for harder reasoning, and a fallback chain across both.
+4. **Local, private context.** Conversation history, memory and any personal context stay local to the caller's machine / self-hosted backend. Only the prompt for a given request is sent to a remote model, and only when a remote provider is chosen for that use case.
+5. **Backend orchestration.** Instruction-taking and tool calling live in the backend, in the same pattern as the current assistant loop: receive the instruction, let the selected model plan and call tools (APIs), feed the results back, and respond, all behind the chat/voice endpoint. The front end (voice or chat UI) stays thin.
+
+```
+mic ──▶ STT ──▶ backend orchestrator ──▶ router (persona → provider/model/fallback) ──▶ xAI Grok | Ollama (local) | …
+                  │   ▲                                                           
+                  ▼   │ tool results
+               tool / API calls
+                  │
+speaker ◀── TTS ◀─┘ reply
+```
+
+Open questions for this section:
+- Which speech-to-text and text-to-speech engines to use (local vs. hosted).
+- Which tools/APIs the voice agent can call in v1, and how actions are confirmed before they run.
+- Where local context and memory are stored and how they are encrypted.

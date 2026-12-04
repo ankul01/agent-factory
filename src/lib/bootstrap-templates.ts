@@ -154,7 +154,7 @@ function prReviewYml(runtime: "python312" | "none"): string {
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/plans/**'
 
@@ -178,8 +178,6 @@ jobs:
 const CI_YML = `name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
@@ -210,6 +208,84 @@ jobs:
       - name: Pytest
         run: uv run pytest -q
 `;
+
+function ciMainYml(preset: BootstrapPreset): string {
+  if (preset === "python-local") {
+    return `name: CI (main)
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-main-\${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Install dev dependencies
+        run: uv sync --group dev
+
+      - name: Ruff
+        run: uv run ruff check .
+
+      - name: Pytest
+        run: uv run pytest -q
+`;
+  }
+
+  return `name: CI (main)
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-main-\${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run configured test command
+        run: |
+          set -euo pipefail
+          if [ ! -f .agent-factory.yml ]; then
+            echo "::notice::No .agent-factory.yml found; skipping verification"
+            exit 0
+          fi
+          TEST_COMMAND="$(grep -E '^[[:space:]]*test_command:[[:space:]]*' .agent-factory.yml | head -n1 | sed -E 's/^[[:space:]]*test_command:[[:space:]]*//; s/[[:space:]]+#.*$//; s/^["'\'']//; s/["'\'']$//' || true)"
+          if [ -z "$TEST_COMMAND" ]; then
+            echo "::notice::No test_command configured in .agent-factory.yml; skipping verification"
+            exit 0
+          fi
+          bash -c "$TEST_COMMAND"
+`;
+}
 
 const PYPROJECT_TOML = `[project]
 name = "app"
@@ -249,6 +325,7 @@ export function getBootstrapTemplates(preset: BootstrapPreset): Record<string, s
     ".github/workflows/trigger-coder.yml": TRIGGER_CODER_YML,
     ".github/workflows/pr-review.yml":
       preset === "python-local" ? prReviewYml("python312") : prReviewYml("none"),
+    ".github/workflows/ci-main.yml": ciMainYml(preset),
   };
 
   if (preset === "python-local") {

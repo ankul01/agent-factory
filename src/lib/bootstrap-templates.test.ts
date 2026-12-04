@@ -5,6 +5,45 @@ import { classifyWorkflowStage, isDeployWorkflow } from "./status";
 
 const REUSABLE = "ankul01/agent-factory/.github/workflows/reusable-";
 
+/** Asserts no `${{` appears inside single-line or multiline workflow `run:` blocks. */
+function assertNoGithubExpressionInRunBlocks(content: string, label: string): void {
+  const lines = content.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trimStart();
+    const runMatch = trimmed.match(/^run:\s*(.*)$/);
+    if (runMatch) {
+      const rest = runMatch[1];
+      if (rest && rest !== "|" && rest !== ">") {
+        if (rest.includes("${{")) {
+          assert.fail(`${label} must not interpolate inside run: ${line}`);
+        }
+      } else if (rest === "|" || rest === ">") {
+        const baseIndent = line.length - trimmed.length;
+        i += 1;
+        while (i < lines.length) {
+          const bodyLine = lines[i];
+          if (bodyLine.trim() === "") {
+            i += 1;
+            continue;
+          }
+          const bodyIndent = bodyLine.length - bodyLine.trimStart().length;
+          if (bodyIndent <= baseIndent) {
+            break;
+          }
+          if (bodyLine.includes("${{")) {
+            assert.fail(`${label} must not interpolate inside run: ${bodyLine}`);
+          }
+          i += 1;
+        }
+        continue;
+      }
+    }
+    i += 1;
+  }
+}
+
 test("getBootstrapTemplates python-local returns ten files including Python scaffold", () => {
   const templates = getBootstrapTemplates("python-local");
   assert.equal(Object.keys(templates).length, 10);
@@ -60,14 +99,7 @@ test("ci-main.yml templates for both presets", () => {
     assert.ok(!content.includes("pull_request:"));
     assert.equal(classifyWorkflowStage(".github/workflows/ci-main.yml"), "ignored");
     assert.equal(isDeployWorkflow(".github/workflows/ci-main.yml", "CI (main)"), false);
-    for (const line of content.split("\n")) {
-      if (line.trimStart().startsWith("run:") || line.includes("run: |")) {
-        continue;
-      }
-      if (line.includes("run:") && line.includes("${{")) {
-        assert.fail(`ci-main.yml must not interpolate inside run: ${line}`);
-      }
-    }
+    assertNoGithubExpressionInRunBlocks(content, "ci-main.yml");
   }
 
   const pythonMain = getBootstrapTemplates("python-local")[".github/workflows/ci-main.yml"];

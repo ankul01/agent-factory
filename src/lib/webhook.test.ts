@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codingTasks } from "@/db/schema";
+import { codingTasks, planRuns } from "@/db/schema";
 import { setDeployModeResolverForTests } from "./factory-config";
 import {
   handleDeploymentStatusWebhook,

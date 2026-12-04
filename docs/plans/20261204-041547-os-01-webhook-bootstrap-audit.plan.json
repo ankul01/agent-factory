@@ -1,0 +1,38 @@
+{
+  "plan_id": "20261204-041547-os-01-webhook-bootstrap-audit",
+  "slug": "os-01-webhook-bootstrap-audit",
+  "requirement": "Harden post-merge status transitions, Vercel deployment webhook matching, and bootstrapped CI workflow templates so merged feature PRs reliably transition to DEPLOYED (cloud lane) or READY_FOR_LOCAL (local lane) and never stall in IN_REVIEW.",
+  "tasks": [
+    {
+      "id": "task-os-01-webhook-bootstrap-audit",
+      "title": "Harden post-merge transitions, deployment_status matching, and bootstrap CI templates",
+      "type": "api",
+      "description": "Harden handlePullRequestWebhook (isMerged = action closed && merged === true, SHA validation, project-scoped PR-number fallback for closed/synchronize/reopened, lazy deploy-mode resolution, no planner tracking-URL carry-over into coding_tasks) and handleDeploymentStatusWebhook (project-wide SHA tier, branch-ref tier, strict-hostname provider inference) in src/lib/webhook.ts; add handler error logging with delivery id and credential-scrubbed, 300-char-truncated messages in the GitHub webhook route; add ci-main.yml (with hardened generic test_command extraction) and harden pr-review.yml in src/lib/bootstrap-templates.ts; make python ci.yml PR-only; add the ops checklist doc; add offline tests in src/lib/webhook.test.ts and src/lib/bootstrap-templates.test.ts while keeping src/lib/status.test.ts assertions frozen.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/webhook.ts",
+        "src/lib/webhook.test.ts",
+        "src/lib/status.test.ts",
+        "src/app/api/webhooks/github/route.ts",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts",
+        "docs/operations/branch-protection-and-webhooks.md"
+      ],
+      "skills": [
+        "fullstack-next"
+      ],
+      "acceptance_criteria": [
+        "Merged feature PR (action closed && merged === true) transitions requirement to DEPLOYING (cloud) or READY_FOR_LOCAL (local) and records the validated merge_commit_sha, including via PR-number fallback (closed/synchronize/reopened) scoped to the project",
+        "Production deployment_status success matching the merge SHA transitions requirement to DEPLOYED; failure/error transitions to FAILED; stale and out-of-order events never regress status",
+        "Open plan PR synchronize webhooks never include mergeCommitSha in the plan_runs upsert set, and plan-merge seed coding_tasks inserts keep cursorTrackingUrl null",
+        "inferDeployProvider uses strict hostname equality/suffix checks and rejects lookalike hosts",
+        "GitHub webhook route logs handler failures with event, delivery id, and a credential-scrubbed message truncated to 300 chars, returning 500 without leaking details",
+        "Bootstrap templates include ci-main.yml for both presets (generic variant guards missing file, ignores commented test_command, tolerates no match), python ci.yml is pull_request-only, and pr-review.yml triggers on opened/synchronize/reopened/ready_for_review for non-plan branches with secrets: inherit",
+        "docs/operations/branch-protection-and-webhooks.md documents webhook events, main branch protection (including the plan/* required-check caveat and merge/squash SHA behavior), the strict production gate, and Vercel/Render integration checks",
+        "Existing assertions in src/lib/status.test.ts are unchanged; only mock call-index routing may be adjusted",
+        "No changes to .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml",
+        "npm run lint && npx tsc --noEmit && npm run build && npm test pass with zero errors"
+      ]
+    }
+  ]
+}

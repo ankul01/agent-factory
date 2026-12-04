@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import {
+  resolveGithubWebhookDb,
+  resolvePullRequestWebhookHandler,
+} from "@/lib/github-webhook-route-deps";
+import {
   handleDeploymentStatusWebhook,
   handleIssueCommentWebhook,
   handlePullRequestWebhook,
@@ -40,13 +44,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: true, reason: "skipped_workflow_run" });
   }
 
-  const db = getDb();
+  const db = resolveGithubWebhookDb(getDb);
 
   let result = `ignored: unsupported event ${event}`;
   try {
     switch (event) {
       case "pull_request":
-        result = await handlePullRequestWebhook(db, payload);
+        result = await resolvePullRequestWebhookHandler(handlePullRequestWebhook)(
+          db,
+          payload,
+        );
         break;
       case "workflow_run":
         result = await handleWorkflowRunWebhook(db, payload);

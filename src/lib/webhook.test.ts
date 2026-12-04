@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codingTasks, planRuns } from "@/db/schema";
+import { codingTasks, deployments, planRuns, projects, requirements } from "@/db/schema";
 import { setDeployModeResolverForTests } from "./factory-config";
 import {
   handleDeploymentStatusWebhook,
@@ -592,4 +592,557 @@ test("deployment failure sets FAILED with bounded failure reason", async () => {
 
   assert.equal(updated[0]?.status, "FAILED");
   assert.ok(String(updated[0]?.failureReason).length <= 300);
+});
+
+function makePrFallbackDb(opts: {
+  action: string;
+  prNumber: number;
+  reqs: Array<{ id: string; projectId: number; slug: string; status: string }>;
+  fallbackTasks: Array<Record<string, unknown>>;
+  merged?: boolean;
+  state?: string;
+  headRef?: string;
+}) {
+  let fallbackSelect = 0;
+  const updatedReqSets: Array<Record<string, unknown>> = [];
+  let selectCall = 0;
+
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      let fromTable: unknown;
+      const chain = {
+        from(table: unknown) {
+          fromTable = table;
+          return chain;
+        },
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
+          }
+          if (fromTable === planRuns) {
+            return Promise.resolve([{ id: "plan-1", planId: "p1" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve(opts.reqs);
+            return;
+          }
+          if (fromTable === codingTasks) {
+            fallbackSelect += 1;
+            resolve(opts.fallbackTasks);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert: () => ({
+      values: () => ({
+        onConflictDoUpdate: () => Promise.resolve([]),
+      }),
+    }),
+    update: () => ({
+      set: (vals: Record<string, unknown>) => {
+        updatedReqSets.push(vals);
+        return { where: () => Promise.resolve() };
+      },
+    }),
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  const payload = {
+    action: opts.action,
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: opts.prNumber,
+      html_url: "https://x",
+      body: null,
+      state: opts.state ?? "open",
+      merged: opts.merged ?? false,
+      merge_commit_sha: opts.merged ? VALID_SHA : undefined,
+      head: { ref: opts.headRef ?? "random/branch", sha: "abc" },
+    },
+  };
+
+  return { mockDb, payload, getFallbackSelect: () => fallbackSelect, updatedReqSets };
+}
+
+test("PR-number fallback on closed merged moves requirement to DEPLOYING", async () => {
+  const { mockDb, payload, getFallbackSelect, updatedReqSets } = makePrFallbackDb({
+    action: "closed",
+    prNumber: 42,
+    merged: true,
+    state: "closed",
+    reqs: [{ id: "req-1", projectId: 1, slug: "slug-a", status: "IN_REVIEW" }],
+    fallbackTasks: [
+      {
+        id: "task-1",
+        requirementId: "req-1",
+        featureSlug: "slug-a",
+        prNumber: 42,
+        createdAt: new Date(),
+      },
+    ],
+  });
+
+  const result = await handlePullRequestWebhook(mockDb, payload);
+  assert.equal(getFallbackSelect(), 1);
+  assert.match(result, /processed coding PR #42/);
+  assert.equal(updatedReqSets[0]?.status, "DEPLOYING");
+});
+
+test("PR-number fallback on reopened keeps requirement IN_REVIEW", async () => {
+  const { mockDb, payload, getFallbackSelect, updatedReqSets } = makePrFallbackDb({
+    action: "reopened",
+    prNumber: 55,
+    reqs: [{ id: "req-1", projectId: 1, slug: "slug-b", status: "CODING" }],
+    fallbackTasks: [
+      {
+        id: "task-1",
+        requirementId: "req-1",
+        featureSlug: "slug-b",
+        prNumber: 55,
+        createdAt: new Date(),
+      },
+    ],
+  });
+
+  await handlePullRequestWebhook(mockDb, payload);
+  assert.equal(getFallbackSelect(), 1);
+  assert.equal(updatedReqSets[0]?.status, "IN_REVIEW");
+});
+
+test("PR-number fallback ignores tasks from other projects", async () => {
+  const { mockDb, payload, getFallbackSelect } = makePrFallbackDb({
+    action: "synchronize",
+    prNumber: 77,
+    reqs: [{ id: "req-1", projectId: 1, slug: "here", status: "IN_REVIEW" }],
+    fallbackTasks: [
+      {
+        id: "task-foreign",
+        requirementId: "req-other-project",
+        featureSlug: "other",
+        prNumber: 77,
+        createdAt: new Date(),
+      },
+    ],
+  });
+
+  const result = await handlePullRequestWebhook(mockDb, payload);
+  assert.equal(getFallbackSelect(), 1);
+  assert.equal(result, "ignored: no matching requirement for PR #77");
+});
+
+test("opened action does not run PR-number fallback query", async () => {
+  let fallbackSelect = 0;
+  let selectCall = 0;
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      let fromTable: unknown;
+      const chain = {
+        from(table: unknown) {
+          fromTable = table;
+          return chain;
+        },
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
+          }
+          if (fromTable === planRuns) {
+            return Promise.resolve([{ id: "plan-1", planId: "p1" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([{ id: "req-1", projectId: 1, slug: "x", status: "CODING" }]);
+            return;
+          }
+          if (fromTable === codingTasks) {
+            fallbackSelect += 1;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert: () => ({
+      values: () => ({
+        onConflictDoUpdate: () => Promise.resolve([]),
+      }),
+    }),
+    update: () => ({
+      set: () => ({ where: () => Promise.resolve() }),
+    }),
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  const result = await handlePullRequestWebhook(mockDb, {
+    action: "opened",
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: 12,
+      html_url: "https://x",
+      body: null,
+      state: "open",
+      merged: false,
+      head: { ref: "feat/unrelated", sha: "abc" },
+    },
+  });
+
+  assert.equal(fallbackSelect, 0);
+  assert.equal(result, "ignored: no matching requirement for PR #12");
+});
+
+test("merged coding PR with invalid merge_commit_sha omits SHA from upsert set", async () => {
+  const upsertSets: Array<Record<string, unknown>> = [];
+  const insertValues: Array<Record<string, unknown>> = [];
+  let selectCall = 0;
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      const chain = {
+        from: () => chain,
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
+          }
+          if (callIdx === 3) {
+            return Promise.resolve([{ id: "plan-1", planId: "2026-badsha" }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([{ id: "req-1", projectId: 1, slug: "badsha", status: "IN_REVIEW" }]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      return {
+        values(row: Record<string, unknown>) {
+          insertValues.push(row);
+          return {
+            onConflictDoUpdate(opts: { set: Record<string, unknown> }) {
+              upsertSets.push(opts.set);
+              return Promise.resolve([]);
+            },
+          };
+        },
+      };
+    },
+    update: () => ({
+      set: () => ({ where: () => Promise.resolve() }),
+    }),
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  await handlePullRequestWebhook(mockDb, {
+    action: "closed",
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: 8,
+      html_url: "https://x",
+      body: null,
+      state: "closed",
+      merged: true,
+      merge_commit_sha: null,
+      head: { ref: "feat/2026-badsha", sha: "abc" },
+    },
+  });
+
+  assert.equal(upsertSets[0]?.mergeCommitSha, undefined);
+  assert.equal(insertValues[0]?.mergeCommitSha, null);
+});
+
+type StatefulReq = { id: string; projectId: number; slug: string; status: string };
+type StatefulTask = {
+  id: string;
+  requirementId: string;
+  featureSlug: string;
+  mergeCommitSha: string | null;
+  createdAt: Date;
+};
+
+function createStatefulDeploymentDb(state: {
+  req: StatefulReq;
+  task: StatefulTask;
+  plan?: { id: string; planId: string; version?: number };
+}) {
+  const deploymentStore: Array<Record<string, unknown>> = [];
+
+  const db = {
+    select() {
+      let fromTable: unknown;
+      const chain = {
+        from(table: unknown) {
+          fromTable = table;
+          return chain;
+        },
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (fromTable === projects) {
+            return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
+          }
+          if (fromTable === planRuns) {
+            return Promise.resolve(state.plan ? [state.plan] : []);
+          }
+          if (fromTable === deployments) {
+            const row = deploymentStore.find(
+              (d) => d.requirementId === state.req.id && d.ghRunId === "gh-deploy-100",
+            );
+            return Promise.resolve(row ? [row] : []);
+          }
+          if (fromTable === codingTasks) {
+            return Promise.resolve([{ ...state.task }]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (fromTable === requirements) {
+            resolve([{ ...state.req }]);
+            return;
+          }
+          if (fromTable === codingTasks) {
+            resolve([{ ...state.task }]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      return {
+        values(row: Record<string, unknown>) {
+          if (typeof row.ghRunId === "string") {
+            const existingIdx = deploymentStore.findIndex(
+              (d) => d.requirementId === row.requirementId && d.ghRunId === row.ghRunId,
+            );
+            if (existingIdx >= 0) {
+              deploymentStore[existingIdx] = { ...deploymentStore[existingIdx], ...row };
+            } else {
+              deploymentStore.push({ ...row });
+            }
+            return {
+              onConflictDoUpdate: ({ set }: { set: Record<string, unknown> }) => {
+                const idx = deploymentStore.findIndex(
+                  (d) => d.requirementId === row.requirementId && d.ghRunId === row.ghRunId,
+                );
+                if (idx >= 0) {
+                  deploymentStore[idx] = { ...deploymentStore[idx], ...set };
+                }
+                return Promise.resolve();
+              },
+            };
+          }
+          return {
+            onConflictDoUpdate: ({ set }: { set: Record<string, unknown> }) => {
+              if (typeof set.mergeCommitSha === "string") {
+                state.task.mergeCommitSha = set.mergeCommitSha;
+              }
+              return Promise.resolve([]);
+            },
+            onConflictDoNothing: () => Promise.resolve(),
+          };
+        },
+      };
+    },
+    update() {
+      return {
+        set(vals: Record<string, unknown>) {
+          return {
+            where() {
+              if (typeof vals.status === "string") {
+                state.req.status = vals.status;
+              }
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  return { db, deploymentStore, req: state.req, task: state.task };
+}
+
+test("merge then deployment in_progress then success reaches DEPLOYED", async () => {
+  const req: StatefulReq = { id: "req-1", projectId: 1, slug: "seq", status: "IN_REVIEW" };
+  const task: StatefulTask = {
+    id: "task-1",
+    requirementId: "req-1",
+    featureSlug: "seq",
+    mergeCommitSha: null,
+    createdAt: new Date(),
+  };
+  const { db, req: liveReq } = createStatefulDeploymentDb({
+    req,
+    task,
+    plan: { id: "plan-1", planId: "2026-seq", version: 1 },
+  });
+
+  await handlePullRequestWebhook(db, {
+    action: "closed",
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: 10,
+      html_url: "https://x",
+      body: null,
+      state: "closed",
+      merged: true,
+      merge_commit_sha: VALID_SHA,
+      head: { ref: "feat/2026-seq", sha: VALID_SHA },
+    },
+  });
+  assert.equal(liveReq.status, "DEPLOYING");
+  assert.equal(task.mergeCommitSha, VALID_SHA);
+
+  const inProgressRes = await handleDeploymentStatusWebhook(db, {
+    repository: { name: "app", owner: { login: "o" } },
+    deployment: {
+      id: 100,
+      sha: VALID_SHA,
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: { state: "in_progress" },
+  });
+  assert.match(inProgressRes, /recorded production deployment 100 \(deploying\)/);
+  assert.equal(liveReq.status, "DEPLOYING");
+
+  const successRes = await handleDeploymentStatusWebhook(db, {
+    repository: { name: "app", owner: { login: "o" } },
+    deployment: {
+      id: 100,
+      sha: VALID_SHA,
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: {
+      state: "success",
+      environment_url: "https://app.vercel.app",
+    },
+  });
+  assert.match(successRes, /recorded production deployment 100 \(live\)/);
+  assert.equal(liveReq.status, "DEPLOYED");
+});
+
+test("stale in_progress after live deployment is ignored", async () => {
+  const req: StatefulReq = { id: "req-1", projectId: 1, slug: "one", status: "DEPLOYED" };
+  const task: StatefulTask = {
+    id: "task-1",
+    requirementId: "req-1",
+    featureSlug: "one",
+    mergeCommitSha: VALID_SHA,
+    createdAt: new Date(),
+  };
+  const { db, deploymentStore } = createStatefulDeploymentDb({ req, task });
+  deploymentStore.push({
+    requirementId: "req-1",
+    ghRunId: "gh-deploy-100",
+    deployStatus: "live",
+  });
+
+  const storeSizeBefore = deploymentStore.length;
+
+  const res = await handleDeploymentStatusWebhook(db, {
+    repository: { name: "app", owner: { login: "o" } },
+    deployment: {
+      id: 100,
+      sha: VALID_SHA,
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: { state: "in_progress" },
+  });
+  assert.equal(res, "ignored: stale deployment_status in_progress for deployment 100");
+  assert.equal(deploymentStore.length, storeSizeBefore);
+});
+
+test("deployment success before merged PR leaves requirement DEPLOYED after merge", async () => {
+  const req: StatefulReq = { id: "req-1", projectId: 1, slug: "early", status: "IN_REVIEW" };
+  const task: StatefulTask = {
+    id: "task-1",
+    requirementId: "req-1",
+    featureSlug: "early",
+    mergeCommitSha: null,
+    createdAt: new Date(),
+  };
+  const { db, req: liveReq } = createStatefulDeploymentDb({
+    req,
+    task,
+    plan: { id: "plan-1", planId: "2026-early", version: 1 },
+  });
+
+  const deployFirst = await handleDeploymentStatusWebhook(db, {
+    repository: { name: "app", owner: { login: "o" } },
+    deployment: {
+      id: 200,
+      sha: VALID_SHA,
+      environment: "production",
+      production_environment: true,
+    },
+    deployment_status: {
+      state: "success",
+      environment_url: "https://app.vercel.app",
+    },
+  });
+  assert.match(deployFirst, /recorded production deployment 200 \(live\)/);
+  assert.equal(liveReq.status, "DEPLOYED");
+
+  await handlePullRequestWebhook(db, {
+    action: "closed",
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: 5,
+      html_url: "https://x",
+      body: null,
+      state: "closed",
+      merged: true,
+      merge_commit_sha: VALID_SHA,
+      head: { ref: "feat/2026-early", sha: VALID_SHA },
+    },
+  });
+  assert.equal(liveReq.status, "DEPLOYED");
+});
+
+test("older deployment failure after DEPLOYED does not regress requirement", async () => {
+  const req: StatefulReq = { id: "req-1", projectId: 1, slug: "done", status: "DEPLOYED" };
+  const task: StatefulTask = {
+    id: "task-1",
+    requirementId: "req-1",
+    featureSlug: "done",
+    mergeCommitSha: VALID_SHA,
+    createdAt: new Date(),
+  };
+  const { db, req: liveReq } = createStatefulDeploymentDb({ req, task });
+
+  await handleDeploymentStatusWebhook(db, {
+    repository: { name: "app", owner: { login: "o" } },
+    deployment: {
+      id: 301,
+      sha: VALID_SHA,
+      environment: "Production",
+      production_environment: true,
+    },
+    deployment_status: { state: "failure", description: "Older deploy failed" },
+  });
+  assert.equal(liveReq.status, "DEPLOYED");
 });

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db";
 import {
@@ -362,7 +362,14 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
     const prTasks = await db
       .select()
       .from(codingTasks)
-      .where(eq(codingTasks.prNumber, pr.number))
+      .where(
+        reqIdSet.size > 0
+          ? and(
+              eq(codingTasks.prNumber, pr.number),
+              inArray(codingTasks.requirementId, [...reqIdSet]),
+            )
+          : eq(codingTasks.prNumber, pr.number),
+      )
       .orderBy(desc(codingTasks.createdAt));
 
     const matchedTask = prTasks.find((t) => reqIdSet.has(t.requirementId));
@@ -1051,7 +1058,14 @@ export async function handleDeploymentStatusWebhook(
     const shaTasks = await db
       .select()
       .from(codingTasks)
-      .where(eq(codingTasks.mergeCommitSha, deployment.sha))
+      .where(
+        reqIdSet.size > 0
+          ? and(
+              eq(codingTasks.mergeCommitSha, deployment.sha),
+              inArray(codingTasks.requirementId, [...reqIdSet]),
+            )
+          : eq(codingTasks.mergeCommitSha, deployment.sha),
+      )
       .orderBy(desc(codingTasks.createdAt));
 
     for (const task of shaTasks) {
@@ -1068,11 +1082,18 @@ export async function handleDeploymentStatusWebhook(
     const defaultBranch = project.defaultBranch ?? "main";
     const ref = deployment.ref.trim();
     const refIsSha = isGitCommitSha(ref);
-    if (ref !== defaultBranch && ref !== "main" && !refIsSha) {
+    if (ref && ref !== defaultBranch && ref !== "main" && !refIsSha) {
       const refTasks = await db
         .select()
         .from(codingTasks)
-        .where(eq(codingTasks.branchName, ref))
+        .where(
+          reqIdSet.size > 0
+            ? and(
+                eq(codingTasks.branchName, ref),
+                inArray(codingTasks.requirementId, [...reqIdSet]),
+              )
+            : eq(codingTasks.branchName, ref),
+        )
         .orderBy(desc(codingTasks.createdAt));
 
       for (const task of refTasks) {

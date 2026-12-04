@@ -225,12 +225,10 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
 
   const reqs = await getProjectRequirements(db, project.id);
   const headRef = pr.head.ref;
-  const isMerged = Boolean(pr.merged || pr.merged_at);
-  const deployMode = await resolveDeployMode(
-    repository.owner.login,
-    repository.name,
-    project.defaultBranch,
-  );
+  const isMerged = action === "closed" && pr.merged === true;
+  const mergeSha =
+    isMerged && isGitCommitSha(pr.merge_commit_sha) ? pr.merge_commit_sha! : null;
+  const reqIdSet = new Set(reqs.map((r) => r.id));
 
   // 1. Plan PR match
   if (headRef.startsWith("plan/")) {
@@ -253,7 +251,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
           branchName: headRef,
           prNumber: pr.number,
           prUrl: pr.html_url,
-          mergeCommitSha: isMerged ? pr.merge_commit_sha ?? null : null,
+          mergeCommitSha: mergeSha,
           status: isMerged ? "APPROVED" : pr.state === "open" ? "PR_OPEN" : "FAILED",
           failureReason: !isMerged && action === "closed" ? "Plan PR closed without merging" : null,
         })
@@ -265,7 +263,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
             branchName: headRef,
             prNumber: pr.number,
             prUrl: pr.html_url,
-            ...(isMerged && pr.merge_commit_sha ? { mergeCommitSha: pr.merge_commit_sha } : {}),
+            ...(mergeSha ? { mergeCommitSha: mergeSha } : {}),
             status: isMerged ? "APPROVED" : pr.state === "open" ? "PR_OPEN" : "FAILED",
             failureReason:
               !isMerged && action === "closed" ? "Plan PR closed without merging" : null,
@@ -281,6 +279,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
             requirementId: req.id,
             planRunId: upsertedPlan.id,
             featureSlug: req.slug,
+            cursorTrackingUrl: null,
             status: "QUEUED",
           })
           .onConflictDoNothing({
@@ -299,14 +298,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
     return `ignored: no matching requirement for plan PR ${headRef}`;
   }
 
-  // 2. Coding PR match (branch or PR body reference)
-  for (const req of reqs) {
-    const latestPlan = await getLatestPlanRun(db, req.id);
-    const branchMatched = matchFeatureBranch(headRef, req.slug, latestPlan?.planId);
-    const bodyMatched = matchPlanReferenceInBody(pr.body, req.slug, latestPlan?.planId);
-
-    if (!branchMatched && !bodyMatched) continue;
-
+  const applyCodingPr = async (req: RequirementRow, latestPlan: PlanRunRow | null) => {
     await db
       .insert(codingTasks)
       .values({
@@ -316,7 +308,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
         branchName: headRef,
         prNumber: pr.number,
         prUrl: pr.html_url,
-        mergeCommitSha: isMerged ? pr.merge_commit_sha ?? null : null,
+        mergeCommitSha: mergeSha,
         status: isMerged ? "MERGED" : pr.state === "open" ? "PR_OPEN" : "FAILED",
         failureReason: !isMerged && action === "closed" ? "Code PR closed without merging" : null,
       })
@@ -326,7 +318,7 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
           branchName: headRef,
           prNumber: pr.number,
           prUrl: pr.html_url,
-          ...(isMerged && pr.merge_commit_sha ? { mergeCommitSha: pr.merge_commit_sha } : {}),
+          ...(mergeSha ? { mergeCommitSha: mergeSha } : {}),
           status: isMerged ? "MERGED" : pr.state === "open" ? "PR_OPEN" : "FAILED",
           failureReason:
             !isMerged && action === "closed" ? "Code PR closed without merging" : null,
@@ -335,6 +327,11 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
       });
 
     if (isMerged) {
+      const deployMode = await resolveDeployMode(
+        repository.owner.login,
+        repository.name,
+        project.defaultBranch,
+      );
       await updateRequirementStatus(
         db,
         req,
@@ -348,6 +345,34 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
     }
 
     return `processed coding PR #${pr.number} for ${req.slug}`;
+  };
+
+  // 2. Coding PR match (branch or PR body reference)
+  for (const req of reqs) {
+    const latestPlan = await getLatestPlanRun(db, req.id);
+    const branchMatched = matchFeatureBranch(headRef, req.slug, latestPlan?.planId);
+    const bodyMatched = matchPlanReferenceInBody(pr.body, req.slug, latestPlan?.planId);
+
+    if (!branchMatched && !bodyMatched) continue;
+
+    return applyCodingPr(req, latestPlan);
+  }
+
+  if (["closed", "synchronize", "reopened"].includes(action)) {
+    const prTasks = await db
+      .select()
+      .from(codingTasks)
+      .where(eq(codingTasks.prNumber, pr.number))
+      .orderBy(desc(codingTasks.createdAt));
+
+    const matchedTask = prTasks.find((t) => reqIdSet.has(t.requirementId));
+    if (matchedTask) {
+      const req = reqs.find((r) => r.id === matchedTask.requirementId);
+      if (req) {
+        const latestPlan = await getLatestPlanRun(db, req.id);
+        return applyCodingPr(req, latestPlan);
+      }
+    }
   }
 
   return `ignored: no matching requirement for PR #${pr.number}`;
@@ -891,6 +916,54 @@ export interface MappedDeploymentStatus {
   reqCandidate: RequirementStatus;
 }
 
+const GIT_COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** Returns true when value is a 40- or 64-hex git object id. */
+export function isGitCommitSha(value: string | null | undefined): boolean {
+  if (value == null || value === "") {
+    return false;
+  }
+  return GIT_COMMIT_SHA_RE.test(value);
+}
+
+/** Infers Vercel or Render from deployment status URLs using strict hostname checks. */
+export function inferDeployProvider(
+  urls: Array<string | null | undefined>,
+): "vercel" | "render" | null {
+  for (const raw of urls) {
+    const sanitized = sanitizeHttpUrl(raw);
+    if (!sanitized) {
+      continue;
+    }
+    try {
+      const { hostname } = new URL(sanitized);
+      const host = hostname.toLowerCase();
+      if (
+        host === "vercel.com" ||
+        host.endsWith(".vercel.com") ||
+        host.endsWith(".vercel.app")
+      ) {
+        return "vercel";
+      }
+      if (
+        host === "render.com" ||
+        host.endsWith(".render.com") ||
+        host.endsWith(".onrender.com")
+      ) {
+        return "render";
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/** Scrubs URL credentials from error messages and truncates to 300 chars. */
+export function sanitizeErrorMessage(raw: string): string {
+  return raw.replace(/:\/\/[^@\s/]+@/g, "://***@").slice(0, 300);
+}
+
 export function sanitizeHttpUrl(raw: string | null | undefined): string | null {
   const trimmed = raw?.trim() ?? "";
   if (!trimmed) {
@@ -961,6 +1034,7 @@ export async function handleDeploymentStatusWebhook(
   }
 
   const reqs = await getProjectRequirements(db, project.id);
+  const reqIdSet = new Set(reqs.map((r) => r.id));
   let targetReq: RequirementRow | null = null;
   let targetTask: CodingTaskRow | null = null;
 
@@ -970,6 +1044,45 @@ export async function handleDeploymentStatusWebhook(
       targetReq = req;
       targetTask = task;
       break;
+    }
+  }
+
+  if (!targetReq && isGitCommitSha(deployment.sha)) {
+    const shaTasks = await db
+      .select()
+      .from(codingTasks)
+      .where(eq(codingTasks.mergeCommitSha, deployment.sha))
+      .orderBy(desc(codingTasks.createdAt));
+
+    for (const task of shaTasks) {
+      if (!reqIdSet.has(task.requirementId)) {
+        continue;
+      }
+      targetReq = reqs.find((r) => r.id === task.requirementId) ?? null;
+      targetTask = task;
+      break;
+    }
+  }
+
+  if (!targetReq && deployment.ref) {
+    const defaultBranch = project.defaultBranch ?? "main";
+    const ref = deployment.ref.trim();
+    const refIsSha = isGitCommitSha(ref);
+    if (ref !== defaultBranch && ref !== "main" && !refIsSha) {
+      const refTasks = await db
+        .select()
+        .from(codingTasks)
+        .where(eq(codingTasks.branchName, ref))
+        .orderBy(desc(codingTasks.createdAt));
+
+      for (const task of refTasks) {
+        if (!reqIdSet.has(task.requirementId)) {
+          continue;
+        }
+        targetReq = reqs.find((r) => r.id === task.requirementId) ?? null;
+        targetTask = task;
+        break;
+      }
     }
   }
 
@@ -1006,6 +1119,12 @@ export async function handleDeploymentStatusWebhook(
   const runUrl =
     sanitizeHttpUrl(depStatus.log_url) ?? sanitizeHttpUrl(depStatus.target_url);
   const deployedAt = mapped.deployStatus === "live" ? new Date() : null;
+  const deployProvider =
+    inferDeployProvider([
+      depStatus.environment_url,
+      depStatus.target_url,
+      depStatus.log_url,
+    ]) ?? "vercel";
 
   await db
     .insert(deployments)
@@ -1015,7 +1134,7 @@ export async function handleDeploymentStatusWebhook(
       commitSha: deployment.sha,
       ghRunId,
       ghRunUrl: runUrl,
-      deployProvider: "vercel",
+      deployProvider,
       deployEnvironment: "production",
       stagingUrl: liveUrl,
       deployStatus: mapped.deployStatus,
@@ -1029,7 +1148,7 @@ export async function handleDeploymentStatusWebhook(
         ...(targetTask?.id ? { codingTaskId: targetTask.id } : {}),
         commitSha: deployment.sha,
         ...(runUrl ? { ghRunUrl: runUrl, deployRunUrl: runUrl } : {}),
-        deployProvider: "vercel",
+        deployProvider,
         deployEnvironment: "production",
         ...(liveUrl ? { stagingUrl: liveUrl } : {}),
         deployStatus: mapped.deployStatus,

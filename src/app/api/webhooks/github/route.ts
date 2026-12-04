@@ -7,6 +7,7 @@ import {
   handleReleaseWebhook,
   handleWorkflowRunWebhook,
   isSkippedWorkflowRunPayload,
+  sanitizeErrorMessage,
   verifyGitHubWebhookSignature,
 } from "@/lib/webhook";
 
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
   }
 
   const event = request.headers.get("x-github-event") ?? "";
+  const delivery = request.headers.get("x-github-delivery") ?? null;
   if (event === "workflow_run" && isSkippedWorkflowRunPayload(payload)) {
     return NextResponse.json({ ignored: true, reason: "skipped_workflow_run" });
   }
@@ -41,28 +43,38 @@ export async function POST(request: Request) {
   const db = getDb();
 
   let result = `ignored: unsupported event ${event}`;
-  switch (event) {
-    case "pull_request":
-      result = await handlePullRequestWebhook(db, payload);
-      break;
-    case "workflow_run":
-      result = await handleWorkflowRunWebhook(db, payload);
-      break;
-    case "issue_comment":
-      result = await handleIssueCommentWebhook(db, payload);
-      break;
-    case "release":
-      result = await handleReleaseWebhook(db, payload);
-      break;
-    case "deployment_status":
-      result = await handleDeploymentStatusWebhook(db, payload);
-      break;
-    case "ping":
-      result = "pong";
-      break;
-    default:
-      break;
+  try {
+    switch (event) {
+      case "pull_request":
+        result = await handlePullRequestWebhook(db, payload);
+        break;
+      case "workflow_run":
+        result = await handleWorkflowRunWebhook(db, payload);
+        break;
+      case "issue_comment":
+        result = await handleIssueCommentWebhook(db, payload);
+        break;
+      case "release":
+        result = await handleReleaseWebhook(db, payload);
+        break;
+      case "deployment_status":
+        result = await handleDeploymentStatusWebhook(db, payload);
+        break;
+      case "ping":
+        result = "pong";
+        break;
+      default:
+        break;
+    }
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    const message = sanitizeErrorMessage(raw);
+    console.error("[webhooks/github] handler failed", { event, delivery, message });
+    return NextResponse.json(
+      { error: "Webhook handler failed", event, delivery },
+      { status: 500 },
+    );
   }
 
-  return NextResponse.json({ ok: true, event, result });
+  return NextResponse.json({ ok: true, event, delivery, result });
 }

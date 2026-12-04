@@ -7,3 +7,26 @@ protected_paths:
   - "src/proxy.ts"
   - "src/db/schema.ts"
 plan_dir: docs/plans
+stages:
+  plan:
+    provider: cursor
+    model: claude-opus-5-5
+    fallback:
+      - provider: groq
+        model: openai/gpt-oss-120b
+      - provider: gemini
+  code:
+    provider: cursor
+    model: composer-2.5
+    fallback:
+      - gemini_cli
+  review:
+    provider: gemini          # Or "openai" with model: gpt-6.2-sol
+    fallback:
+      - provider: groq
+        model: openai/gpt-oss-120b
+  fix:
+    provider: cursor
+    model: composer-2.5
+    fallback:
+      - gemini_cli

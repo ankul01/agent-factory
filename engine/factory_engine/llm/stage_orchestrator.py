@@ -185,6 +185,10 @@ def run_configured_llm_stage(
                         fallback_from=fallback_from,
                     )
                 )
+                if stage == "review" and tier + 1 < len(chain):
+                    if tier == 0:
+                        fallback_from = "cursor"
+                    continue
                 raise
             except CursorCliFallbackError as exc:
                 attempts.append(

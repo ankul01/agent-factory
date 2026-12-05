@@ -269,6 +269,52 @@ def test_cursor_cli_removes_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     assert removed == ["/tmp/af-cursor-test"]
 
 
+def test_cursor_cli_review_uses_ask_mode_and_devnull_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-review-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(cmd, **kwargs):  # noqa: ANN001, ANN003
+        captured["cmd"] = cmd
+        captured["stdin"] = kwargs.get("stdin")
+
+        class _Proc:
+            returncode = 0
+            stdout = "review output"
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    text = invoke_cursor_cli_plan_review(
+        mode="review",
+        prompt="diff content",
+        model="composer-2.5",
+        timeout_sec=5.0,
+    )
+    assert text == "review output"
+    assert captured["cmd"] == [
+        "/bin/agent",
+        "--mode",
+        "ask",
+        "--trust",
+        "--output-format",
+        "text",
+        "--model",
+        "composer-2.5",
+        "-p",
+        "diff content",
+    ]
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
 def test_resolve_llm_stage_empty_when_unset() -> None:
     cfg = FactoryConfig()
     assert resolve_llm_stage(cfg, "plan") == []
@@ -639,6 +685,82 @@ stages:
     assert compat_route.call_count == 1
     assert result.verdict == "APPROVED"
     assert result.route_name is not None
+
+
+@respx.mock
+def test_run_pr_review_stages_falls_back_on_cursor_cli_auth_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-auth-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(*_a, **_k):  # noqa: ANN002
+        class _Proc:
+            returncode = 1
+            stdout = ""
+            stderr = "HTTP 401 Unauthorized"
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"verdict":"APPROVED","p0_count":0,"p1_count":0}'
+                        }
+                    }
+                ]
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = "diff --git a/foo b/foo\n+line\n"
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment"}
+
+    result = run_pr_review(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=10,
+        github_client=gh,
+        dry_run=True,
+    )
+
+    assert compat_route.call_count == 1
+    assert result.verdict == "APPROVED"
+    assert result.stage_telemetry is not None
+    assert result.stage_telemetry.attempts[0].error_type == "CursorCliAuthError"
+    assert result.stage_telemetry.attempts[1].status == "success"
 
 
 @respx.mock

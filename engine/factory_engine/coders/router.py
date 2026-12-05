@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
-from factory_engine.coders.base import CoderError, CoderProvider, CoderResult
+from factory_engine.coders.base import CoderError, CoderFallbackError, CoderProvider, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.custom_cli import CustomCliCoder
 from factory_engine.coders.gemini_cli import GeminiCliCoder
+from factory_engine.config import ResolvedCoderRoute
 from factory_engine.cursor.client import CursorClientError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ORDER: list[str] = ["cursor", "gemini_cli"]
 
-_PROVIDER_REGISTRY: dict[str, type[CursorCloudCoder | GeminiCliCoder]] = {
+_PROVIDER_REGISTRY: dict[str, Callable[..., CoderProvider]] = {
     "cursor": CursorCloudCoder,
     "gemini_cli": GeminiCliCoder,
+    "custom_cli": CustomCliCoder,
 }
 
 
@@ -41,6 +44,8 @@ def _auth_fatal_status(exc: BaseException) -> bool:
 
 
 def _is_fallback_error(exc: BaseException) -> bool:
+    if isinstance(exc, CoderFallbackError):
+        return True
     if isinstance(exc, CoderError):
         return False
     if _auth_fatal_status(exc):
@@ -74,6 +79,7 @@ class CoderRouter:
         providers: list[CoderProvider] | None = None,
         provider_names: list[str] | None = None,
         candidates: list[tuple[str, str | None]] | None = None,
+        routes: list[ResolvedCoderRoute] | None = None,
     ) -> None:
         self.last_used_provider = None
         self.fallback_occurred = False
@@ -82,29 +88,26 @@ class CoderRouter:
         if providers is not None:
             self._providers = providers
             return
+
+        def _build(name: str, model: str | None, timeout_sec: int | None) -> CoderProvider:
+            cls = _PROVIDER_REGISTRY.get(name)
+            if cls is None:
+                raise ValueError(f"Unknown coder provider: {name}")
+            return cls(model=model, timeout_sec=timeout_sec)
+
+        if routes is not None:
+            self._providers = [
+                _build(r.provider, r.model, r.timeout_sec) for r in routes
+            ]
+            return
         if candidates is not None:
-            built: list[CoderProvider] = []
-            for name, model in candidates:
-                cls = _PROVIDER_REGISTRY.get(name)
-                if cls is None:
-                    raise ValueError(f"Unknown coder provider: {name}")
-                if name == "cursor":
-                    built.append(CursorCloudCoder(model=model))
-                else:
-                    built.append(cls())
-            self._providers = built
+            self._providers = [_build(name, model, None) for name, model in candidates]
             return
         if provider_names is not None:
             names = provider_names
         else:
             names = list(DEFAULT_ORDER)
-        built = []
-        for name in names:
-            cls = _PROVIDER_REGISTRY.get(name)
-            if cls is None:
-                raise ValueError(f"Unknown coder provider: {name}")
-            built.append(cls())
-        self._providers = built
+        self._providers = [_build(name, None, None) for name in names]
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
@@ -114,22 +117,47 @@ class CoderRouter:
         self.fallback_occurred = False
         self.fallback_from = None
         self.last_used_model = None
+
+        stage_default_raw = task_context.get("model") or task_context.get("cursor_model")
+        if not (isinstance(stage_default_raw, str) and stage_default_raw.strip()):
+            stage_default_model: str | None = None
+        else:
+            stage_default_model = stage_default_raw.strip()
+
         for provider in self._providers:
-            if isinstance(provider, CursorCloudCoder):
-                cursor_key = (
-                    task_context.get("cursor_api_key") or os.getenv("CURSOR_API_KEY") or ""
-                ).strip()
-                if not cursor_key:
-                    logger.info("Cursor skipped – no API key")
+            skip_reason_fn = getattr(provider, "skip_reason", None)
+            if callable(skip_reason_fn):
+                reason = skip_reason_fn(task_context)
+                if reason:
+                    skip_log_fn = getattr(provider, "skip_log_message", None)
+                    if callable(skip_log_fn):
+                        logger.info("%s", skip_log_fn(reason))
+                    else:
+                        logger.info("%s skipped – %s", provider.name, reason)
                     continue
-            ctx = task_context
-            if provider.name == "gemini_cli":
-                gemini_prompt = task_context.get("prompt_gemini_cli")
-                if isinstance(gemini_prompt, str) and gemini_prompt.strip():
-                    ctx = {**task_context, "prompt": gemini_prompt}
-            ctx_with_model = dict(ctx)
-            if isinstance(provider, CursorCloudCoder) and provider.model:
-                ctx_with_model["model"] = provider.model
+
+            prompt_style = getattr(provider, "prompt_style", "cloud_agent")
+            ctx = dict(task_context)
+            if prompt_style == "local_cli":
+                local_prompt = task_context.get("prompt_local_cli") or task_context.get(
+                    "prompt_gemini_cli"
+                )
+                if isinstance(local_prompt, str) and local_prompt.strip():
+                    ctx = {**task_context, "prompt": local_prompt}
+
+            provider_model = getattr(provider, "model", None)
+            accepts_default = bool(getattr(provider, "accepts_default_model", False))
+            if isinstance(provider_model, str) and provider_model.strip():
+                effective_model: str | None = provider_model.strip()
+            elif accepts_default:
+                effective_model = stage_default_model
+            else:
+                effective_model = None
+
+            ctx_with_model = {**ctx, "model": effective_model}
+            route_timeout = getattr(provider, "route_timeout_sec", None)
+            ctx_with_model["route_timeout_sec"] = route_timeout
+
             try:
                 result = provider.dispatch(ctx_with_model)
             except Exception as exc:  # noqa: BLE001
@@ -151,17 +179,9 @@ class CoderRouter:
                 if len(errors) == 1:
                     raise
                 continue
+
             self.last_used_provider = provider.name
-            if isinstance(provider, CursorCloudCoder):
-                raw_model = ctx_with_model.get("model")
-                if isinstance(raw_model, str) and raw_model.strip():
-                    self.last_used_model = raw_model.strip()
-                elif provider.model:
-                    self.last_used_model = provider.model
-                else:
-                    self.last_used_model = None
-            else:
-                self.last_used_model = None
+            self.last_used_model = effective_model
             logger.info("Coder dispatch succeeded via provider %s", provider.name)
             if errors:
                 self.fallback_occurred = True

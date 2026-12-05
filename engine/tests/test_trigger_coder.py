@@ -768,6 +768,9 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
         def dispatch(self, task_context: dict) -> CoderResult:  # type: ignore[override]
             seen["protected_paths"] = task_context.get("protected_paths")
             seen["gemini_cli_timeout_sec"] = task_context.get("gemini_cli_timeout_sec")
+            seen["cli_timeout_sec"] = task_context.get("cli_timeout_sec")
+            seen["prompt_local_cli"] = task_context.get("prompt_local_cli")
+            seen["prompt_gemini_cli"] = task_context.get("prompt_gemini_cli")
             return CoderResult(
                 provider="cursor",
                 agent_id="bc_cap",
@@ -789,6 +792,54 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
 
     assert seen["protected_paths"] == ["docs/plans/**", ".github/workflows/**"]
     assert seen["gemini_cli_timeout_sec"] == 240
+    assert seen["cli_timeout_sec"] == 240
+    assert seen["prompt_local_cli"] == seen["prompt_gemini_cli"]
+
+
+def test_run_trigger_coder_passes_stage_cli_timeout_when_fallback_env_set(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.stages.trigger_coder import CODER_CLI_TIMEOUT_SEC_TRIGGER
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.setenv("CODER_FALLBACK_TIMEOUT_SEC", "600")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    plan_file = target_dir / "docs" / "plans" / "20261127-190000-add-tags.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+
+    factory_dir = tmp_path / "factory"
+    (factory_dir / ".agent-factory" / "prompts").mkdir(parents=True)
+    (factory_dir / ".agent-factory" / "prompts" / "coder.md").write_text("Coder.", encoding="utf-8")
+
+    seen: dict[str, object] = {}
+
+    class _CapturingRouter(CoderRouter):
+        def dispatch(self, task_context: dict) -> CoderResult:  # type: ignore[override]
+            seen["cli_timeout_sec"] = task_context.get("cli_timeout_sec")
+            return CoderResult(
+                provider="cursor",
+                agent_id="bc_cap",
+                run_id="run_cap",
+                tracking_url="https://cursor.com/agents/bc_cap",
+                branch_name="cursor/cap",
+            )
+
+    run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_key",
+        repo="o/r",
+        repo_url="https://github.com/o/r",
+        merge_commit_sha="deadbeef",
+        head_ref="plan/20261127-190000-add-tags",
+        coder_router=_CapturingRouter(),
+    )
+
+    assert seen["cli_timeout_sec"] == CODER_CLI_TIMEOUT_SEC_TRIGGER == 240
 
 
 def test_build_coder_prompt_preserves_prebound_branch(tmp_path: Path) -> None:

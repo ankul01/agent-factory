@@ -12,7 +12,7 @@ from typing import Any, Literal
 import httpx
 
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config, resolve_coder_stage
+from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
@@ -23,6 +23,9 @@ TriggerSource = Literal["auto", "manual"]
 _AUTOFIX_MARKER_RE = re.compile(r"<!--\s*factory-autofix-attempt:\s*(\d+)\s*-->")
 
 logger = logging.getLogger(__name__)
+
+# Fits the current 10-minute reusable code-fix job; overridden by env or route timeout_sec.
+CODER_CLI_TIMEOUT_SEC_FIX = 540
 
 
 class CodeFixError(RuntimeError):
@@ -81,14 +84,19 @@ def extract_fix_feedback(raw_feedback: str) -> str:
     return text or "Address the blocking review findings and failing checks on this PR."
 
 
+CoderFixPromptStyle = Literal["cloud_agent", "local_cli"]
+
+
 def build_code_fix_prompt(
     pr_number: int,
     head_ref: str,
     feedback: str,
     config: FactoryConfig,
     factory_dir: Path,
+    *,
+    coder_provider: CoderFixPromptStyle = "cloud_agent",
 ) -> str:
-    """Construct the Cursor Cloud Agent prompt for fixing an existing PR."""
+    """Construct the fix prompt for cloud agents or local CLI coders."""
     bundle = load_prompts(factory_dir, config.archetype, "coder")
     test_rule = (
         f"run `{config.test_command}` until all checks pass"
@@ -97,18 +105,37 @@ def build_code_fix_prompt(
     )
     protected = ", ".join(config.protected_paths)
 
-    parts = [
-        bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
-        (
-            f"Fix Pull Request #{pr_number} directly on its existing branch `{head_ref}`.\n"
-            f"Do NOT open a new Pull Request; push your fix commits to `{head_ref}`."
-        ),
-        (
+    if coder_provider == "local_cli":
+        workflow_rules = (
+            "Rules:\n"
+            f"1. Resolve every issue described in the feedback below and {test_rule}.\n"
+            "2. Leave all file changes **uncommitted** in the working tree; do NOT run "
+            "`git commit`, `git push`, `git checkout`, or `gh pr create`. The orchestrator "
+            f"checks out `{head_ref}`, commits fix changes, and pushes to that branch.\n"
+            f"3. Do NOT modify protected paths: {protected}.\n"
+            "4. Keep changes tightly scoped to the reported failures or requested fixes."
+        )
+        intro = (
+            f"Fix Pull Request #{pr_number} on branch `{head_ref}`.\n"
+            "Do NOT open a new Pull Request; the orchestrator pushes fix commits to "
+            f"`{head_ref}` after you finish."
+        )
+    else:
+        workflow_rules = (
             "Rules:\n"
             f"1. Resolve every issue described in the feedback below and {test_rule}.\n"
             f"2. Do NOT modify protected paths: {protected}.\n"
             "3. Keep changes tightly scoped to the reported failures or requested fixes."
-        ),
+        )
+        intro = (
+            f"Fix Pull Request #{pr_number} directly on its existing branch `{head_ref}`.\n"
+            f"Do NOT open a new Pull Request; push your fix commits to `{head_ref}`."
+        )
+
+    parts = [
+        bundle.stage_prompt or "You are the Software Developer Agent for this repository.",
+        intro,
+        workflow_rules,
         f"### Feedback / Failures to Fix\n{feedback}",
     ]
     if bundle.archetype_skill:
@@ -245,6 +272,15 @@ def run_code_fix(
         feedback=normalized_feedback,
         config=config,
         factory_dir=factory_path,
+        coder_provider="cloud_agent",
+    )
+    prompt_local = build_code_fix_prompt(
+        pr_number=pr_number,
+        head_ref=head_ref,
+        feedback=normalized_feedback,
+        config=config,
+        factory_dir=factory_path,
+        coder_provider="local_cli",
     )
 
     if dry_run:
@@ -264,16 +300,11 @@ def run_code_fix(
             stage_telemetry=_code_fix_telemetry(stage_started, dispatched=False),
         )
 
-    stage_fix_model = None
-    if config.stages:
-        route = config.stages.fix or config.stages.code
-        if route and route.model:
-            stage_fix_model = route.model
-    effective_fix_model = stage_fix_model or cursor_model or None
+    cursor_stage_model = cursor_model.strip() if cursor_model and cursor_model.strip() else None
 
     router = coder_router
     if router is None:
-        router = CoderRouter(candidates=resolve_coder_stage(config, "fix"))
+        router = CoderRouter(routes=resolve_coder_routes(config, "fix"))
     token = (github_token or getattr(gh, "token", None) or "").strip()
 
     task_context = {
@@ -284,7 +315,7 @@ def run_code_fix(
         "repo": repo,
         "mode": "fix",
         "pr_head_ref": head_ref,
-        "model": effective_fix_model,
+        "model": cursor_stage_model,
         "target_dir": str(target_path),
         "cursor_api_key": cursor_api_key,
         "timeout_sec": timeout_sec,
@@ -292,7 +323,9 @@ def run_code_fix(
         "protected_paths": config.protected_paths,
         "github_token": token,
         "plan_id": slug,
-        "gemini_cli_timeout_sec": 540,
+        "gemini_cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_FIX,
+        "cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_FIX,
+        "prompt_local_cli": prompt_local,
     }
     try:
         launch = router.dispatch(task_context)

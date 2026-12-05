@@ -26,7 +26,23 @@ plan_dir: docs/plans
 `;
 }
 
-const PLANNER_YML = `name: Plan a requirement
+const PLANNER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which API keys you need depends on
+# stages.plan / stages.review in .agent-factory.yml (for example GEMINI_API_KEY,
+# GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
+# OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
+`;
+
+const CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
+# stages.code / stages.fix in .agent-factory.yml (cursor → CURSOR_API_KEY;
+# gemini_cli → GEMINI_API_KEY; custom_cli → CUSTOM_CODER_CMD plus keys your CLI
+# reads, e.g. OPENAI_API_KEY). Also: GROQ_API_KEY, NVIDIA_API_KEY.
+# The called reusable workflow enforces a ~15 minute job budget (timeout-minutes
+# cannot be set on a job that uses: a reusable workflow). Override CLI subprocess
+# timeout with repository variable CODER_FALLBACK_TIMEOUT_SEC (alias GEMINI_CLI_TIMEOUT_SEC);
+# use 600 or less so the sum of fallback CLI attempts stays within the job budget.
+`;
+
+const PLANNER_YML = `${PLANNER_WORKFLOW_HEADER}name: Plan a requirement
 
 on:
   workflow_dispatch:
@@ -61,7 +77,7 @@ jobs:
     secrets: inherit
 `;
 
-const PLANNER_REVISE_YML = `name: Revise Plan from PR Feedback
+const PLANNER_REVISE_YML = `${PLANNER_WORKFLOW_HEADER}name: Revise Plan from PR Feedback
 
 on:
   issue_comment:
@@ -90,7 +106,7 @@ jobs:
     secrets: inherit
 `;
 
-const CODE_FIX_YML = `name: Fix PR from /fix Comment
+const CODE_FIX_YML = `${CODER_WORKFLOW_HEADER}name: Fix PR from /fix Comment
 
 on:
   issue_comment:
@@ -120,7 +136,7 @@ jobs:
     secrets: inherit
 `;
 
-const TRIGGER_CODER_YML = `name: Trigger Cursor Coding Agent on Approved Plan
+const TRIGGER_CODER_YML = `${CODER_WORKFLOW_HEADER}name: Trigger Cursor Coding Agent on Approved Plan
 
 on:
   pull_request:

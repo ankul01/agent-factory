@@ -113,6 +113,53 @@ test("ci-main.yml templates for both presets", () => {
   assert.ok(genericMain.includes("::notice::No test_command configured"));
 });
 
+const CODER_WORKFLOW_PATHS = [
+  ".github/workflows/trigger-coder.yml",
+  ".github/workflows/code-fix.yml",
+  ".github/workflows/planner.yml",
+  ".github/workflows/planner-revise.yml",
+] as const;
+
+const SECRET_NAMES = [
+  "CURSOR_API_KEY",
+  "GEMINI_API_KEY",
+  "GROQ_API_KEY",
+  "OPENAI_API_KEY",
+  "NVIDIA_API_KEY",
+] as const;
+
+test("coder, fix, and planner templates forward provider secrets via inherit", () => {
+  for (const preset of ["python-local", "generic-local"] as const) {
+    const templates = getBootstrapTemplates(preset);
+    for (const path of CODER_WORKFLOW_PATHS) {
+      const content = templates[path];
+      assert.ok(content, `${path} missing for ${preset}`);
+      assert.ok(content.startsWith("#"), `${path} should start with header comment`);
+      assert.ok(content.includes("secrets: inherit"));
+      assert.ok(content.includes("stages"));
+      for (const secret of SECRET_NAMES) {
+        assert.ok(content.includes(secret), `${path} should mention ${secret}`);
+      }
+      assert.equal(/^\s+secrets:\s*\n\s+\w+:/m.test(content), false);
+    }
+  }
+});
+
+test("coder and fix templates document 15-minute budget and timeout overrides", () => {
+  for (const preset of ["python-local", "generic-local"] as const) {
+    const templates = getBootstrapTemplates(preset);
+    for (const path of [".github/workflows/trigger-coder.yml", ".github/workflows/code-fix.yml"] as const) {
+      const content = templates[path];
+      assert.ok(content.includes("CODER_FALLBACK_TIMEOUT_SEC"));
+      assert.ok(content.includes("GEMINI_CLI_TIMEOUT_SEC"));
+      assert.ok(content.includes("CUSTOM_CODER_CMD"));
+      assert.ok(content.includes("15"));
+      assert.ok(content.includes("600"));
+      assert.equal(content.includes("timeout-minutes:"), false);
+    }
+  }
+});
+
 test("pr-review.yml triggers and python ci.yml is pull_request-only", () => {
   const prReview = getBootstrapTemplates("python-local")[".github/workflows/pr-review.yml"];
   assert.ok(prReview.includes("ready_for_review"));

@@ -17,6 +17,7 @@ from factory_engine.config import (
     FactoryConfig,
     StageRouteConfig,
     load_config,
+    resolve_coder_routes,
     resolve_coder_stage,
     resolve_llm_stage,
 )
@@ -92,6 +93,95 @@ stages:
 def test_resolve_coder_stage_defaults_without_stages() -> None:
     cfg = FactoryConfig()
     assert resolve_coder_stage(cfg, "code") == [("cursor", None), ("gemini_cli", None)]
+
+
+def test_load_config_accepts_custom_cli(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  code:\n    provider: custom_cli\n  fix:\n    provider: custom_cli\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.stages is not None
+    assert cfg.stages.code is not None
+    assert cfg.stages.code.provider == "custom_cli"
+
+
+def test_load_config_rejects_custom_cli_in_plan_stage(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  plan:\n    provider: custom_cli\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid LLM provider"):
+        load_config(tmp_path)
+
+
+def test_resolve_coder_routes_fix_inherits_code_timeout() -> None:
+    cfg = FactoryConfig.model_validate(
+        {
+            "stages": {
+                "code": {
+                    "provider": "gemini_cli",
+                    "timeout_sec": 420,
+                }
+            }
+        }
+    )
+    routes = resolve_coder_routes(cfg, "fix")
+    assert len(routes) == 1
+    assert routes[0].provider == "gemini_cli"
+    assert routes[0].timeout_sec == 420
+
+
+@pytest.mark.parametrize("invalid", [0, -5, True, 12.5])
+def test_invalid_timeout_sec_coerced_values(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, invalid: object
+) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        f"stages:\n  code:\n    provider: cursor\n    timeout_sec: {invalid}\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        cfg = load_config(tmp_path)
+    assert cfg.stages is not None
+    assert cfg.stages.code is not None
+    assert cfg.stages.code.timeout_sec is None
+    assert any("Invalid timeout_sec" in r.message for r in caplog.records)
+
+
+def test_invalid_timeout_sec_coerced(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  plan:\n    provider: groq\n    timeout_sec: abc\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        cfg = load_config(tmp_path)
+    assert cfg.stages is not None
+    assert cfg.stages.plan is not None
+    assert cfg.stages.plan.timeout_sec is None
+
+
+def test_expand_llm_stage_chain_timeout_override() -> None:
+    route = StageRouteConfig(provider="groq", model="m", timeout_sec=90)
+    expanded = expand_llm_stage_chain(route, profile_label="planner")
+    assert expanded[0].http_route is not None
+    assert expanded[0].http_route.timeout_sec == 90.0
+
+
+def test_resolve_coder_routes_includes_timeout() -> None:
+    cfg = FactoryConfig.model_validate(
+        {
+            "stages": {
+                "code": {
+                    "provider": "cursor",
+                    "timeout_sec": 300,
+                    "fallback": [{"provider": "gemini_cli", "timeout_sec": 120}],
+                }
+            }
+        }
+    )
+    routes = resolve_coder_routes(cfg, "code")
+    assert routes[0].timeout_sec == 300
+    assert routes[1].timeout_sec == 120
 
 
 def test_expand_llm_stage_chain_string_fallback() -> None:

@@ -46,6 +46,8 @@ def invoke_cursor_cli_plan_review(
     try:
         env = {**os.environ, "CURSOR_CONFIG_DIR": config_dir}
         cli_mode = "ask" if mode == "review" else mode
+        # --trust bypasses the interactive workspace-trust prompt in headless CI;
+        # --mode ask keeps PR reviews read-only and stdin=DEVNULL prevents hanging.
         cmd: list[str] = [
             agent_bin,
             "--mode",

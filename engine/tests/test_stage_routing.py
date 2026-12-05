@@ -598,6 +598,82 @@ stages:
 
 
 @respx.mock
+def test_run_pr_review_stages_falls_back_on_cursor_cli_auth_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-auth-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(*_a, **_k):  # noqa: ANN002
+        class _Proc:
+            returncode = 1
+            stdout = ""
+            stderr = "HTTP 401 Unauthorized"
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"verdict":"APPROVED","p0_count":0,"p1_count":0}'
+                        }
+                    }
+                ]
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = "diff --git a/foo b/foo\n+line\n"
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment"}
+
+    result = run_pr_review(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=10,
+        github_client=gh,
+        dry_run=True,
+    )
+
+    assert compat_route.call_count == 1
+    assert result.verdict == "APPROVED"
+    assert result.stage_telemetry is not None
+    assert result.stage_telemetry.attempts[0].error_type == "CursorCliAuthError"
+    assert result.stage_telemetry.attempts[1].status == "success"
+
+
+@respx.mock
 def test_coder_router_sends_model_id_and_clears_last_model_on_gemini_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

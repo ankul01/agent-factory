@@ -1,0 +1,53 @@
+{
+  "plan_id": "20261204-100135-os-02-coder-fallback-template-sync",
+  "slug": "os-02-coder-fallback-template-sync",
+  "requirement": "Make the coder/fix fallback model-agnostic and finish the Plan #39 reliability hardening: every SDLC stage (plan, code, fix, review) routes to any configured provider/model with an ordered per-stage fallback chain from .agent-factory.yml stages; CoderRouter builds its chain from a provider registry (cursor, gemini_cli, custom_cli) with cursor -> gemini_cli kept only as the no-config default; add a generic custom_cli coder provider and shared git_ops.py; apply one provider-neutral CLI timeout precedence (CODER_FALLBACK_TIMEOUT_SEC, GEMINI_CLI_TIMEOUT_SEC alias, config timeout_sec, stage default 240/540, 600); bootstrapped coder/fix/planner templates forward provider secrets via secrets: inherit and carry a header documenting the 15-minute budget and timeout overrides. Gemini CLI stays a fully supported provider.",
+  "tasks": [
+    {
+      "id": "task-os-02-coder-fallback-template-sync",
+      "title": "Model-agnostic coder routing, custom_cli provider, git_ops extraction, CLI timeout precedence, and bootstrap template secret/timeout headers",
+      "type": "engine",
+      "description": "Config: add custom_cli to StageProviderCoder (allowed set derived via get_args), optional timeout_sec on StageRouteConfig/StageFallbackEntry (invalid coerced to None with WARNING), ResolvedCoderRoute + resolve_coder_routes() (resolve_coder_stage keeps returning tuples), and apply LLM-route timeout_sec in stage_routing.expand_llm_stage_chain. Coders: add CoderFallbackError (fallback-eligible) to base.py; new cli_timeout.resolve_cli_timeout (CODER_FALLBACK_TIMEOUT_SEC > provider alias GEMINI_CLI_TIMEOUT_SEC > route timeout_sec > stage cli_timeout_sec/gemini_cli_timeout_sec > 600, invalid treated as unset, INFO log of value+source); new git_ops.py with injected git runner (branch prep, porcelain rename paths, protected-path check unioned with immutable .github/workflows/** and .agent-factory.yml, commit/push via GIT_CONFIG_* token, PR open, contained JSON payload apply); refactor GeminiCliCoder onto git_ops while keeping _git/_porcelain_paths delegates and exact git call order, accept model (-m) and timeout_sec, raise CoderFallbackError on CLI unavailable/non-zero/timeout/no changes; new CustomCliCoder driven by CUSTOM_CODER_CMD env only ({prompt_file}, optional {model}, per-token substitution after shlex.split, no shell=True, temp prompt file outside target_dir removed in finally, refuses moved HEAD, scrubbed errors, never logs the template). Router: registry-driven construction with uniform cls(model=, timeout_sec=), new routes= arg (candidates=/provider_names= kept), provider hooks (skip_reason, prompt_style, accepts_default_model, route_timeout_sec) replace Cursor/Gemini special cases, per-provider model and last_used_model, DEFAULT_ORDER kept as no-config default. Stages: trigger_coder/code_fix use resolve_coder_routes, named constants CODER_CLI_TIMEOUT_SEC_TRIGGER=240 / CODER_CLI_TIMEOUT_SEC_FIX=540 passed as cli_timeout_sec and legacy gemini_cli_timeout_sec, prompt_local_cli alongside legacy prompt_gemini_cli. Templates: prepend # header comments to TRIGGER_CODER_YML, CODE_FIX_YML, PLANNER_YML, PLANNER_REVISE_YML (provider-dependent secrets via secrets: inherit, 15-minute budget, CODER_FALLBACK_TIMEOUT_SEC / GEMINI_CLI_TIMEOUT_SEC <= 600, CUSTOM_CODER_CMD; no timeout-minutes on uses: jobs). Add offline tests and docs/guides/coder-providers-and-fallback.md. Do not modify .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/config.py",
+        "engine/factory_engine/stage_routing.py",
+        "engine/factory_engine/coders/base.py",
+        "engine/factory_engine/coders/router.py",
+        "engine/factory_engine/coders/cursor.py",
+        "engine/factory_engine/coders/gemini_cli.py",
+        "engine/factory_engine/coders/custom_cli.py",
+        "engine/factory_engine/coders/git_ops.py",
+        "engine/factory_engine/coders/cli_timeout.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/tests/test_coder_router.py",
+        "engine/tests/test_custom_cli.py",
+        "engine/tests/test_git_ops.py",
+        "engine/tests/test_stage_routing.py",
+        "engine/tests/test_trigger_coder.py",
+        "engine/tests/test_code_fix.py",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts",
+        "docs/guides/coder-providers-and-fallback.md"
+      ],
+      "skills": [
+        "fullstack-next"
+      ],
+      "acceptance_criteria": [
+        "stages.code / stages.fix can set any registered coder provider (cursor, gemini_cli, custom_cli) and model as primary and in an ordered fallback chain; CoderRouter(routes=resolve_coder_routes(...)) follows that order and passes each provider its own model; with no config the cursor -> gemini_cli default chain applies and existing resolve_coder_stage/CoderRouter tests pass unchanged",
+        "_PROVIDER_REGISTRY keys equal get_args(StageProviderCoder); router.py and stages contain no Cursor/Gemini-specific branching (Cursor no-key skip and local-CLI prompt selection come from provider hooks); the stage-level cursor_model never reaches gemini_cli in the default chain",
+        "provider: gemini_cli works as primary or fallback for code and fix purely via config; GeminiCliCoder passes -m <model> when configured; all existing GeminiCliCoder tests stay green after the git_ops.py extraction",
+        "CoderFallbackError (CLI unavailable, CUSTOM_CODER_CMD unset/invalid, non-zero exit, subprocess timeout, no changes) falls back to the next provider; CoderError (protected path) and Cursor 401/403 still stop the chain",
+        "provider: custom_cli runs CUSTOM_CODER_CMD via shlex.split without shell=True, substitutes {prompt_file}/{model} per token, writes the prompt file outside target_dir and removes it in finally (success, error, timeout), enforces protected_paths plus immutable .github/workflows/** and .agent-factory.yml (both rename ends) before commit, refuses a moved HEAD, and handles mode=feature (branch + PR) and mode=fix (pr_head_ref push, no PR)",
+        "CLI timeout precedence for gemini_cli and custom_cli is CODER_FALLBACK_TIMEOUT_SEC > GEMINI_CLI_TIMEOUT_SEC (gemini_cli only) > route/fallback timeout_sec > stage default (240 trigger-coder / 540 code-fix) > 600; invalid env or config values are treated as unset; the resolved value and source are logged at INFO",
+        "No log record or error message contains CURSOR_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, github_token sentinel values or the raw/expanded CUSTOM_CODER_CMD; no subprocess.run(..., shell=True) exists in engine/factory_engine",
+        "run_trigger_coder passes cli_timeout_sec == gemini_cli_timeout_sec == 240 and run_code_fix passes 540 via named constants; plan/review routes honor an optional timeout_sec override",
+        "Bootstrapped trigger-coder.yml, code-fix.yml, planner.yml and planner-revise.yml (both presets) use secrets: inherit with no explicit secret map and start with a header comment naming provider-dependent secrets; coder/fix headers document the 15-minute budget, CODER_FALLBACK_TIMEOUT_SEC, the GEMINI_CLI_TIMEOUT_SEC alias (600 or less) and CUSTOM_CODER_CMD; no timeout-minutes key; template keys and counts (10 / 7) unchanged",
+        "docs/guides/coder-providers-and-fallback.md documents per-stage provider/model/timeout_sec/fallback config, the provider registry and required secrets, custom_cli templates, timeout precedence, and the pending reusable-workflow follow-up",
+        "No changes to .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml",
+        "cd engine && uv run ruff check . && uv run pytest -v and npm run lint && npx tsc --noEmit && npm run build && npm test pass with zero errors"
+      ]
+    }
+  ]
+}

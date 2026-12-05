@@ -21,8 +21,10 @@ stages:
     fallback:
       - gemini_cli
   review:
-    provider: gemini          # Or "openai" with model: gpt-6.2-sol
+    provider: cursor
+    model: composer-2.5
     fallback:
+      - provider: gemini
       - provider: groq
         model: openai/gpt-oss-120b
   fix:

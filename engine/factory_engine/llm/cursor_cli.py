@@ -45,12 +45,22 @@ def invoke_cursor_cli_plan_review(
     config_dir = tempfile.mkdtemp(prefix="af-cursor-")
     try:
         env = {**os.environ, "CURSOR_CONFIG_DIR": config_dir}
-        cmd: list[str] = [agent_bin, "--mode", mode, "-p", prompt]
+        cli_mode = "ask" if mode == "review" else mode
+        cmd: list[str] = [
+            agent_bin,
+            "--mode",
+            cli_mode,
+            "--trust",
+            "--output-format",
+            "text",
+        ]
         if model and model.strip():
             cmd.extend(["--model", model.strip()])
+        cmd.extend(["-p", prompt])
         try:
             proc = subprocess.run(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,

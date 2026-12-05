@@ -179,6 +179,52 @@ def test_cursor_cli_removes_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     assert removed == ["/tmp/af-cursor-test"]
 
 
+def test_cursor_cli_review_uses_ask_mode_and_devnull_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-review-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(cmd, **kwargs):  # noqa: ANN001, ANN003
+        captured["cmd"] = cmd
+        captured["stdin"] = kwargs.get("stdin")
+
+        class _Proc:
+            returncode = 0
+            stdout = "review output"
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    text = invoke_cursor_cli_plan_review(
+        mode="review",
+        prompt="diff content",
+        model="composer-2.5",
+        timeout_sec=5.0,
+    )
+    assert text == "review output"
+    assert captured["cmd"] == [
+        "/bin/agent",
+        "--mode",
+        "ask",
+        "--trust",
+        "--output-format",
+        "text",
+        "--model",
+        "composer-2.5",
+        "-p",
+        "diff content",
+    ]
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
 def test_resolve_llm_stage_empty_when_unset() -> None:
     cfg = FactoryConfig()
     assert resolve_llm_stage(cfg, "plan") == []

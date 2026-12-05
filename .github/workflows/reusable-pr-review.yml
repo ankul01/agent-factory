@@ -121,6 +121,20 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Install Cursor CLI for headless PR review
+        if: ${{ secrets.CURSOR_API_KEY != '' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          if curl --connect-timeout 15 --max-time 60 -fsSL https://cursor.com/install | bash; then
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            if ! PATH="$HOME/.local/bin:$PATH" agent --version; then
+              echo "::warning::Cursor agent CLI verification failed; falling back to HTTP LLM routes."
+            fi
+          else
+            echo "::warning::Cursor CLI installation failed; falling back to HTTP LLM routes."
+          fi
+
       - name: Run AI PR review via factory-engine
         id: review
         continue-on-error: true
@@ -134,6 +148,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TEST_STATUS: ${{ steps.tests.outcome == 'failure' && 'FAILED' || (steps.tests.outputs.skipped == 'true' && 'PENDING' || 'PASSED') }}
           SUMMARY_OUT: .factory-tmp/pr-review-summary.md
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

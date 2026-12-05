@@ -49,8 +49,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    env:
-      CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
 
     steps:
       - name: Checkout target PR head
@@ -124,17 +122,30 @@ jobs:
           fi
 
       - name: Install Cursor CLI for headless PR review
-        if: env.CURSOR_API_KEY != ''
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
         shell: bash
         run: |
+          if [ -z "$CURSOR_API_KEY" ]; then
+            echo "CURSOR_API_KEY not set; skipping Cursor CLI install."
+            exit 0
+          fi
           set -o pipefail
-          if curl --connect-timeout 15 --max-time 60 -fsSL https://cursor.com/install | bash; then
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-            if ! PATH="$HOME/.local/bin:$PATH" agent --version; then
-              echo "::warning::Cursor agent CLI verification failed; falling back to HTTP LLM routes."
+          TMP_INSTALLER=$(mktemp)
+          trap 'rm -f "$TMP_INSTALLER"' EXIT
+          if curl --connect-timeout 15 --max-time 60 --retry 3 -fsSL https://cursor.com/install -o "$TMP_INSTALLER" \
+            && [ -s "$TMP_INSTALLER" ] \
+            && head -n 1 "$TMP_INSTALLER" | grep -qE '^#!/'; then
+            if bash "$TMP_INSTALLER"; then
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              if ! PATH="$HOME/.local/bin:$PATH" agent --version; then
+                echo "::warning::Cursor agent CLI verification failed; falling back to HTTP LLM routes."
+              fi
+            else
+              echo "::warning::Cursor CLI installation failed; falling back to HTTP LLM routes."
             fi
           else
-            echo "::warning::Cursor CLI installation failed; falling back to HTTP LLM routes."
+            echo "::warning::Cursor CLI installer download/verification failed; falling back to HTTP LLM routes."
           fi
 
       - name: Run AI PR review via factory-engine

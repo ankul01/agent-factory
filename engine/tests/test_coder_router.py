@@ -11,7 +11,7 @@ import httpx
 import pytest
 import respx
 
-from factory_engine.coders.base import CoderError, CoderResult
+from factory_engine.coders.base import CoderError, CoderFallbackError, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
 from factory_engine.coders.gemini_cli import GeminiCliCoder, _get_timeout, _resolve_cli_cmd
 from factory_engine.coders.router import CoderRouter
@@ -23,6 +23,8 @@ class _StubProvider:
     def __init__(self, name: str, behavior: Any) -> None:
         self.name = name
         self._behavior = behavior
+        if name in ("gemini_cli", "custom_cli"):
+            self.prompt_style = "local_cli"
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         outcome = self._behavior(task_context)
@@ -427,3 +429,122 @@ def test_coder_router_candidates_sets_fallback_from() -> None:
     )
     assert result.provider == "gemini_cli"
     assert router.fallback_from == "cursor"
+
+
+def test_resolve_coder_routes_configured_order() -> None:
+    from factory_engine.config import (
+        FactoryConfig,
+        ResolvedCoderRoute,
+        StageRouteConfig,
+        StagesConfig,
+        resolve_coder_routes,
+    )
+
+    cfg = FactoryConfig(
+        stages=StagesConfig(
+            code=StageRouteConfig(
+                provider="custom_cli",
+                model="m1",
+                fallback=[
+                    {"provider": "gemini_cli", "model": "gemini-x"},
+                    {"provider": "cursor", "model": "composer-2.5"},
+                ],
+            )
+        )
+    )
+    routes = resolve_coder_routes(cfg, "code")
+    assert routes == [
+        ResolvedCoderRoute(provider="custom_cli", model="m1", timeout_sec=None),
+        ResolvedCoderRoute(provider="gemini_cli", model="gemini-x", timeout_sec=None),
+        ResolvedCoderRoute(provider="cursor", model="composer-2.5", timeout_sec=None),
+    ]
+
+
+def test_router_routes_passes_per_provider_model() -> None:
+    seen_models: list[str | None] = []
+
+    class _Rec:
+        def __init__(self, name: str, model: str | None = None) -> None:
+            self.name = name
+            self.model = model
+            if name in ("gemini_cli", "custom_cli"):
+                self.prompt_style = "local_cli"
+
+        def dispatch(self, ctx: dict[str, Any]) -> CoderResult:
+            seen_models.append(ctx.get("model"))
+            raise CoderFallbackError(f"{self.name} skip")
+
+    from factory_engine.config import ResolvedCoderRoute
+
+    router = CoderRouter(
+        routes=[
+            ResolvedCoderRoute(provider="custom_cli", model="m1"),
+            ResolvedCoderRoute(provider="gemini_cli", model="gemini-x"),
+            ResolvedCoderRoute(provider="cursor", model="composer-2.5"),
+        ]
+    )
+    router._providers = [
+        _Rec("custom_cli", "m1"),
+        _Rec("gemini_cli", "gemini-x"),
+        _Rec("cursor", "composer-2.5"),
+    ]
+    with pytest.raises(RuntimeError, match="All coder providers failed"):
+        router.dispatch(
+            {
+                "name": "n",
+                "prompt": "p",
+                "repo_url": "https://github.com/o/r",
+                "starting_ref": "abc",
+                "cursor_api_key": "key",
+            }
+        )
+    assert seen_models == ["m1", "gemini-x", "composer-2.5"]
+
+
+def test_coder_fallback_error_enables_fallback() -> None:
+    order: list[str] = []
+
+    class _Fail:
+        name = "custom_cli"
+        prompt_style = "local_cli"
+
+        def dispatch(self, _ctx: dict[str, Any]) -> CoderResult:
+            order.append("custom")
+            raise CoderFallbackError("fail")
+
+    class _Ok:
+        name = "gemini_cli"
+        prompt_style = "local_cli"
+
+        def dispatch(self, _ctx: dict[str, Any]) -> CoderResult:
+            order.append("gemini")
+            return CoderResult(provider="gemini_cli", branch_name="b")
+
+    router = CoderRouter(providers=[_Fail(), _Ok()])
+    router.dispatch(
+        {
+            "prompt": "p",
+            "name": "n",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "a",
+        }
+    )
+    assert order == ["custom", "gemini"]
+    assert router.fallback_from == "custom_cli"
+
+
+def test_registry_matches_stage_provider_coder() -> None:
+    from typing import get_args
+
+    from factory_engine.coders.router import _PROVIDER_REGISTRY
+    from factory_engine.config import StageProviderCoder
+
+    assert set(_PROVIDER_REGISTRY) == set(get_args(StageProviderCoder))
+
+
+def test_router_source_has_no_provider_specific_branches() -> None:
+    from pathlib import Path
+
+    text = Path("factory_engine/coders/router.py").read_text(encoding="utf-8")
+    assert "isinstance(provider, CursorCloudCoder)" not in text
+    assert 'name == "gemini_cli"' not in text

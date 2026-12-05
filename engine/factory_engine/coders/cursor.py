@@ -13,9 +13,20 @@ class CursorCloudCoder:
     """Dispatch feature work via the Cursor Cloud Agents API."""
 
     name = "cursor"
+    prompt_style = "cloud_agent"
+    accepts_default_model = True
 
-    def __init__(self, model: str | None = None) -> None:
+    def __init__(self, model: str | None = None, timeout_sec: int | None = None) -> None:
         self.model = model
+        self.route_timeout_sec = timeout_sec
+
+    def skip_reason(self, task_context: dict[str, Any]) -> str | None:
+        cursor_key = (
+            str(task_context.get("cursor_api_key") or os.getenv("CURSOR_API_KEY") or "")
+        ).strip()
+        if not cursor_key:
+            return "no API key"
+        return None
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         api_key = str(task_context.get("cursor_api_key") or "")

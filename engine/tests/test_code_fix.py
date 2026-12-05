@@ -414,6 +414,53 @@ def test_github_client_list_pr_comments_paginates() -> None:
 
 
 @respx.mock
+def test_code_fix_task_context_cli_timeouts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.stages.code_fix import CODER_CLI_TIMEOUT_SEC_FIX
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.list_pr_comments.return_value = []
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+
+    seen: dict[str, object] = {}
+
+    class _Cap(CoderRouter):
+        def dispatch(self, task_context: dict) -> CoderResult:  # type: ignore[override]
+            seen["cli_timeout_sec"] = task_context.get("cli_timeout_sec")
+            seen["gemini_cli_timeout_sec"] = task_context.get("gemini_cli_timeout_sec")
+            seen["prompt_local_cli"] = task_context.get("prompt_local_cli")
+            return CoderResult(provider="cursor", agent_id="a", run_id="r", tracking_url="https://t")
+
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "a", "url": "https://t"}, "run": {"id": "r"}},
+        )
+    )
+
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/x",
+        trigger_source="manual",
+        feedback="/fix",
+        github_client=gh,
+        coder_router=_Cap(),
+    )
+    assert seen["cli_timeout_sec"] == CODER_CLI_TIMEOUT_SEC_FIX == 540
+    assert seen["gemini_cli_timeout_sec"] == 540
+    assert isinstance(seen["prompt_local_cli"], str)
+
+
+@respx.mock
 def test_code_fix_falls_back_to_gemini_on_cursor_400(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

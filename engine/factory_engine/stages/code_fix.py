@@ -12,7 +12,7 @@ from typing import Any, Literal
 import httpx
 
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config, resolve_coder_stage
+from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
@@ -23,6 +23,9 @@ TriggerSource = Literal["auto", "manual"]
 _AUTOFIX_MARKER_RE = re.compile(r"<!--\s*factory-autofix-attempt:\s*(\d+)\s*-->")
 
 logger = logging.getLogger(__name__)
+
+# Fits the current 10-minute reusable code-fix job; overridden by env or route timeout_sec.
+CODER_CLI_TIMEOUT_SEC_FIX = 540
 
 
 class CodeFixError(RuntimeError):
@@ -273,7 +276,7 @@ def run_code_fix(
 
     router = coder_router
     if router is None:
-        router = CoderRouter(candidates=resolve_coder_stage(config, "fix"))
+        router = CoderRouter(routes=resolve_coder_routes(config, "fix"))
     token = (github_token or getattr(gh, "token", None) or "").strip()
 
     task_context = {
@@ -292,7 +295,9 @@ def run_code_fix(
         "protected_paths": config.protected_paths,
         "github_token": token,
         "plan_id": slug,
-        "gemini_cli_timeout_sec": 540,
+        "gemini_cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_FIX,
+        "cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_FIX,
+        "prompt_local_cli": prompt_text,
     }
     try:
         launch = router.dispatch(task_context)

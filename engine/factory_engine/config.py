@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from factory_engine.llm.models import RouteConfig
+
+logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = ".agent-factory.yml"
 
@@ -21,10 +24,28 @@ StageProviderLLM = Literal[
     "openai_compat",
     "cursor",
 ]
-StageProviderCoder = Literal["cursor", "gemini_cli"]
+StageProviderCoder = Literal["cursor", "gemini_cli", "custom_cli"]
 
 _LLM_STAGE_KEYS = frozenset({"plan", "review"})
 _CODER_STAGE_KEYS = frozenset({"code", "fix"})
+
+
+def _coerce_optional_timeout(value: object) -> int | None:
+    """Treat invalid optional timeout_sec values as unset (log WARNING, do not reject config)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        logger.warning("Invalid timeout_sec value coerced to None")
+        return None
+    try:
+        parsed = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        logger.warning("Invalid timeout_sec value coerced to None")
+        return None
+    if parsed <= 0:
+        logger.warning("Invalid timeout_sec value coerced to None")
+        return None
+    return parsed
 
 
 class StageFallbackEntry(BaseModel):
@@ -32,6 +53,12 @@ class StageFallbackEntry(BaseModel):
 
     provider: str
     model: str | None = None
+    timeout_sec: int | None = None
+
+    @field_validator("timeout_sec", mode="before")
+    @classmethod
+    def _validate_timeout_sec(cls, value: object) -> int | None:
+        return _coerce_optional_timeout(value)
 
 
 class StageRouteConfig(BaseModel):
@@ -39,7 +66,13 @@ class StageRouteConfig(BaseModel):
 
     provider: str
     model: str | None = None
+    timeout_sec: int | None = None
     fallback: list[StageFallbackEntry] = Field(default_factory=list)
+
+    @field_validator("timeout_sec", mode="before")
+    @classmethod
+    def _validate_timeout_sec(cls, value: object) -> int | None:
+        return _coerce_optional_timeout(value)
 
     @field_validator("fallback", mode="before")
     @classmethod
@@ -135,7 +168,7 @@ def _validate_stage_provider(stage_key: str, provider: str) -> None:
                 f"allowed: {sorted(allowed)}"
             )
     if stage_key in _CODER_STAGE_KEYS:
-        allowed = {"cursor", "gemini_cli"}
+        allowed = set(get_args(StageProviderCoder))
         if provider not in allowed:
             raise ValueError(
                 f"Invalid coder provider '{provider}' for stages.{stage_key}; "
@@ -159,15 +192,26 @@ def resolve_llm_stage(
     return expand_llm_stage_chain(stage_route, profile_label=profile_label)
 
 
-def resolve_coder_stage(
+class ResolvedCoderRoute(BaseModel):
+    """One resolved coder route entry (provider, model, optional per-route timeout)."""
+
+    provider: str
+    model: str | None = None
+    timeout_sec: int | None = None
+
+
+def resolve_coder_routes(
     config: FactoryConfig,
     stage: Literal["code", "fix"],
-) -> list[tuple[str, str | None]]:
-    """Resolve coder provider chain; ``fix`` inherits ``code`` when omitted."""
+) -> list[ResolvedCoderRoute]:
+    """Resolve coder provider chain with timeouts; ``fix`` inherits ``code`` when omitted."""
     from factory_engine.coders.router import DEFAULT_ORDER
 
     if config.stages is None:
-        return [(name, None) for name in DEFAULT_ORDER]
+        return [
+            ResolvedCoderRoute(provider=name, model=None, timeout_sec=None)
+            for name in DEFAULT_ORDER
+        ]
 
     stage_route: StageRouteConfig | None
     if stage == "fix":
@@ -176,12 +220,35 @@ def resolve_coder_stage(
         stage_route = config.stages.code
 
     if stage_route is None:
-        return [(name, None) for name in DEFAULT_ORDER]
+        return [
+            ResolvedCoderRoute(provider=name, model=None, timeout_sec=None)
+            for name in DEFAULT_ORDER
+        ]
 
-    chain: list[tuple[str, str | None]] = [(stage_route.provider, stage_route.model)]
+    chain: list[ResolvedCoderRoute] = [
+        ResolvedCoderRoute(
+            provider=stage_route.provider,
+            model=stage_route.model,
+            timeout_sec=stage_route.timeout_sec,
+        )
+    ]
     for fb in stage_route.fallback:
-        chain.append((fb.provider, fb.model))
+        chain.append(
+            ResolvedCoderRoute(
+                provider=fb.provider,
+                model=fb.model,
+                timeout_sec=fb.timeout_sec,
+            )
+        )
     return chain
+
+
+def resolve_coder_stage(
+    config: FactoryConfig,
+    stage: Literal["code", "fix"],
+) -> list[tuple[str, str | None]]:
+    """Resolve coder provider chain; ``fix`` inherits ``code`` when omitted."""
+    return [(r.provider, r.model) for r in resolve_coder_routes(config, stage)]
 
 
 def load_config(target_dir: Path | str) -> FactoryConfig:

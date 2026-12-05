@@ -768,6 +768,9 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
         def dispatch(self, task_context: dict) -> CoderResult:  # type: ignore[override]
             seen["protected_paths"] = task_context.get("protected_paths")
             seen["gemini_cli_timeout_sec"] = task_context.get("gemini_cli_timeout_sec")
+            seen["cli_timeout_sec"] = task_context.get("cli_timeout_sec")
+            seen["prompt_local_cli"] = task_context.get("prompt_local_cli")
+            seen["prompt_gemini_cli"] = task_context.get("prompt_gemini_cli")
             return CoderResult(
                 provider="cursor",
                 agent_id="bc_cap",
@@ -789,6 +792,8 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
 
     assert seen["protected_paths"] == ["docs/plans/**", ".github/workflows/**"]
     assert seen["gemini_cli_timeout_sec"] == 240
+    assert seen["cli_timeout_sec"] == 240
+    assert seen["prompt_local_cli"] == seen["prompt_gemini_cli"]
 
 
 def test_build_coder_prompt_preserves_prebound_branch(tmp_path: Path) -> None:

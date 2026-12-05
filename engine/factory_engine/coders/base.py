@@ -10,6 +10,10 @@ class CoderError(RuntimeError):
     """Non-fallback coder failure (e.g. protected-path violation)."""
 
 
+class CoderFallbackError(RuntimeError):
+    """Provider could not complete; safe to try the next provider in the chain."""
+
+
 @dataclass(frozen=True)
 class CoderResult:
     """Outcome of a successful coder provider dispatch."""
@@ -23,7 +27,16 @@ class CoderResult:
 
 @runtime_checkable
 class CoderProvider(Protocol):
-    """Protocol for pluggable feature-implementation backends."""
+    """Protocol for pluggable feature-implementation backends.
+
+    Optional attributes (read via ``getattr`` in the router; not required on stubs):
+
+    - ``model``: per-route model override set at construction.
+    - ``route_timeout_sec``: optional per-route subprocess/HTTP config timeout.
+    - ``prompt_style``: ``"cloud_agent"`` (default) or ``"local_cli"``.
+    - ``accepts_default_model``: when True, inherits stage-level default model (Cursor).
+    - ``skip_reason(task_context) -> str | None``: when set, provider is skipped.
+    """
 
     name: str
 

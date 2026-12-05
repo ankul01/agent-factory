@@ -12,7 +12,7 @@ import httpx
 
 from factory_engine.coders.base import CoderResult
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config, resolve_coder_stage
+from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
 from factory_engine.cursor.client import (
     CURSOR_AGENTS_URL,
     CursorClient,
@@ -26,6 +26,9 @@ from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
 logger = logging.getLogger(__name__)
+
+# Fits the current 5-minute reusable trigger-coder job; overridden by env or route timeout_sec.
+CODER_CLI_TIMEOUT_SEC_TRIGGER = 240
 
 
 class CoderTriggerError(RuntimeError):
@@ -77,7 +80,7 @@ def resolve_approved_plan(
     return plan_id, full_path, rel_path
 
 
-CoderProviderName = Literal["cursor", "gemini_cli"]
+CoderProviderName = Literal["cursor", "gemini_cli", "local_cli"]
 
 
 def build_coder_prompt(
@@ -99,7 +102,7 @@ def build_coder_prompt(
     )
     protected = ", ".join(dict.fromkeys([plan_path, *config.protected_paths]))
 
-    if coder_provider == "gemini_cli":
+    if coder_provider in ("gemini_cli", "local_cli"):
         workflow_rules = (
             "Rules:\n"
             "1. Leave all file changes **uncommitted** in the working tree; do NOT run "
@@ -263,7 +266,7 @@ def run_trigger_coder(
 
     router = coder_router
     if router is None:
-        router = CoderRouter(candidates=resolve_coder_stage(config, "code"))
+        router = CoderRouter(routes=resolve_coder_routes(config, "code"))
 
     manifest = _load_plan_manifest_if_multi_task(full_plan_path)
     if manifest is not None:
@@ -576,7 +579,11 @@ def _dispatch_coder(
         "http_client": http_client,
         "github_token": github_token,
         "protected_paths": protected_paths,
-        "gemini_cli_timeout_sec": 240,
+        "gemini_cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_TRIGGER,
+        "cli_timeout_sec": CODER_CLI_TIMEOUT_SEC_TRIGGER,
+        "prompt_local_cli": prompt_gemini_cli
+        if prompt_gemini_cli is not None
+        else prompt,
     }
     try:
         return router.dispatch(task_context)

@@ -19,6 +19,18 @@ logger = logging.getLogger(__name__)
 _CUSTOM_CMD_ENV = "CUSTOM_CODER_CMD"
 
 
+def _scrub_value_literals(tokens: list[str]) -> list[str]:
+    literals: list[str] = []
+    for token in tokens:
+        if "=" in token:
+            _, rhs = token.split("=", 1)
+            if rhs:
+                literals.append(rhs)
+        elif len(token) >= 6 and not token.startswith("-"):
+            literals.append(token)
+    return literals
+
+
 def _scrub_text(
     text: str,
     task_context: dict[str, Any],
@@ -28,15 +40,18 @@ def _scrub_text(
     tokenized_tail: list[str] | None = None,
 ) -> str:
     extra: list[str] = []
+    if raw_cmd:
+        extra.append(raw_cmd)
     if argv:
-        extra.extend([" ".join(argv), shlex.join(argv)])
-        extra.extend(argv)
+        extra.append(" ".join(argv))
+        extra.append(shlex.join(argv))
+        extra.extend(_scrub_value_literals(argv))
     if tokenized_tail:
-        extra.extend(tokenized_tail)
+        extra.extend(_scrub_value_literals(tokenized_tail))
     return git_ops.scrub_cli_secrets(
         text,
         task_context=task_context,
-        extra_literals=tuple(dict.fromkeys(extra + ([raw_cmd] if raw_cmd else []))),
+        extra_literals=tuple(dict.fromkeys(extra)),
     )
 
 
@@ -98,8 +113,6 @@ class CustomCliCoder:
             raise RuntimeError("pr_head_ref is required for custom_cli fix mode.")
 
         raw_cmd = (os.getenv(_CUSTOM_CMD_ENV) or "").strip()
-        if not raw_cmd:
-            raise CoderFallbackError("CUSTOM_CODER_CMD is not set")
 
         model = task_context.get("model")
         if not (isinstance(model, str) and model.strip()):
@@ -167,13 +180,14 @@ class CustomCliCoder:
                 ) from exc
 
             if proc.returncode != 0:
+                raw_out = proc.stderr or proc.stdout or ""
                 snippet = _scrub_text(
-                    (proc.stderr or proc.stdout or "")[:300],
+                    raw_out,
                     task_context,
                     raw_cmd=raw_cmd,
                     argv=argv,
                     tokenized_tail=tokenized[1:],
-                )
+                )[:300]
                 raise CoderFallbackError(f"custom CLI failed (exit {proc.returncode}): {snippet}")
 
             head_after = git_ops.read_head(self._git, work_dir)

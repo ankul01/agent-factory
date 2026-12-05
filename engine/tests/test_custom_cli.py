@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -169,16 +171,69 @@ def test_router_custom_cli_fallback_to_gemini() -> None:
 def test_custom_cli_invalid_templates_raise_without_subprocess(
     default_task_context: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     template: str,
     model: str | None,
     match: str,
 ) -> None:
-    monkeypatch.setenv("CUSTOM_CODER_CMD", template)
+    sentinel = "sentinel-template-secret-xyzzy"
+    if template:
+        monkeypatch.setenv("CUSTOM_CODER_CMD", f"{template} {sentinel}")
+    else:
+        monkeypatch.setenv("CUSTOM_CODER_CMD", template)
     ctx = {**default_task_context, "model": model}
-    with patch("factory_engine.coders.custom_cli.subprocess.run") as run_mock:
-        with pytest.raises(CoderFallbackError, match=match):
-            CustomCliCoder(model=model).dispatch(ctx)
+    with caplog.at_level(logging.WARNING):
+        with patch("factory_engine.coders.custom_cli.subprocess.run") as run_mock:
+            with pytest.raises(CoderFallbackError, match=match) as exc_info:
+                CustomCliCoder(model=model).dispatch(ctx)
     run_mock.assert_not_called()
+    if template:
+        assert sentinel not in str(exc_info.value)
+    assert sentinel not in caplog.text
+
+
+def test_custom_cli_feature_commit_message_and_pr_body(
+    default_task_context: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CUSTOM_CODER_CMD", "tool {prompt_file}")
+    ctx = {**default_task_context, "plan_id": "my-plan"}
+    git_calls: list[list[str]] = []
+    pr_kwargs: dict[str, str] = {}
+
+    def _git(
+        _cwd: Path,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        git_calls.append(args)
+        if args[:2] == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="abc\n", stderr="")
+        if capture:
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout=" M README.md\n", stderr=""
+            )
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    def _create_pr(**kwargs: object) -> dict[str, str]:
+        pr_kwargs.update({k: str(v) for k, v in kwargs.items()})
+        return {"html_url": "https://github.com/o/r/pull/9"}
+
+    with patch.object(CustomCliCoder, "_git", side_effect=_git):
+        with patch.object(GitHubClient, "create_pull_request", side_effect=_create_pr):
+            proc_ok = subprocess.CompletedProcess(
+                args=[], returncode=0, stdout="", stderr=""
+            )
+            with patch("factory_engine.coders.custom_cli.subprocess.run", return_value=proc_ok):
+                CustomCliCoder().dispatch(ctx)
+
+    commit_msgs = [c for c in git_calls if c[:2] == ["commit", "-m"]]
+    assert commit_msgs
+    assert commit_msgs[0][2] == "feat: implement my-plan via custom_cli"
+    assert "custom_cli" in pr_kwargs.get("body", "")
 
 
 def test_custom_cli_substitutes_prompt_file_and_model(
@@ -218,7 +273,8 @@ def test_custom_cli_prompt_path_with_spaces_single_argv(
         prompt = spaced / "prompt file.md"
         prompt.write_text("x", encoding="utf-8")
         created.append(str(prompt))
-        return 0, str(prompt)
+        fd = os.open(prompt, os.O_CREAT | os.O_RDWR)
+        return fd, str(prompt)
 
     with patch("factory_engine.coders.custom_cli.tempfile.mkstemp", side_effect=fake_mkstemp):
         with patch.object(CustomCliCoder, "_git", side_effect=_git_stub_factory()):
@@ -231,7 +287,7 @@ def test_custom_cli_prompt_path_with_spaces_single_argv(
                     )
                     CustomCliCoder().dispatch(default_task_context)
     argv = run_mock.call_args.args[0]
-    assert argv == ["tool", created[0]]
+    assert argv == ["tool", str(Path(created[0]).resolve())]
 
 
 def test_custom_cli_prompt_file_outside_target_and_unlinked(
@@ -320,24 +376,30 @@ def test_custom_cli_no_changes_raises_fallback(
 def test_custom_cli_stderr_scrubs_secrets(
     default_task_context: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    secret_cmd = "mycli --key sk-live-SECRET123 {prompt_file}"
+    cmd_secret = "cmd-only-secret-abcdef"
+    secret_cmd = f"mycli --key {cmd_secret} {{prompt_file}}"
     monkeypatch.setenv("CUSTOM_CODER_CMD", secret_cmd)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-live-SECRET123")
-    with patch.object(CustomCliCoder, "_git", side_effect=_git_stub_factory()):
-        with patch(
-            "factory_engine.coders.custom_cli.subprocess.run",
-            return_value=subprocess.CompletedProcess(
-                args=[],
-                returncode=1,
-                stdout="",
-                stderr="failed sk-live-SECRET123",
-            ),
-        ):
-            with pytest.raises(CoderFallbackError) as exc:
-                CustomCliCoder().dispatch(default_task_context)
-    assert "sk-live-SECRET123" not in str(exc.value)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key-openai-key-open")
+    with caplog.at_level(logging.INFO):
+        with patch.object(CustomCliCoder, "_git", side_effect=_git_stub_factory()):
+            with patch(
+                "factory_engine.coders.custom_cli.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    args=[],
+                    returncode=1,
+                    stdout="",
+                    stderr=f"failed {cmd_secret}",
+                ),
+            ):
+                with pytest.raises(CoderFallbackError) as exc:
+                    CustomCliCoder().dispatch(default_task_context)
+    assert cmd_secret not in str(exc.value)
+    assert secret_cmd not in str(exc.value)
     assert "[redacted]" in str(exc.value)
+    assert cmd_secret not in caplog.text
+    assert secret_cmd not in caplog.text
 
 
 def test_custom_cli_fix_mode_no_pr(

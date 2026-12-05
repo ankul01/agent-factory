@@ -89,7 +89,7 @@ This repo’s `.github/workflows/reusable-trigger-coder.yml` and `reusable-code-
 
 ## Rollback
 
-To revert a `custom_cli` experiment safely, remove `provider: custom_cli` (and any `custom_cli` fallback entries) from `stages.code` / `stages.fix` in `.agent-factory.yml` **before** merging a revert commit, so dispatch never reads `CUSTOM_CODER_CMD` on the old configuration.
+To revert a `custom_cli` experiment safely, remove `provider: custom_cli` (and any `custom_cli` fallback entries) from `stages.code` / `stages.fix` in `.agent-factory.yml` **before** merging a revert commit that rolls back the engine to a build without `custom_cli` support. Otherwise config validation fails with `Invalid coder provider` when the reverted YAML still names `custom_cli`. Removing the provider first also avoids dispatch reading `CUSTOM_CODER_CMD` on the old configuration.
 
 ## OS-08 closure
 

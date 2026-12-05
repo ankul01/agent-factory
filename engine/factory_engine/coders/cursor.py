@@ -35,14 +35,7 @@ class CursorCloudCoder:
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         api_key = str(task_context.get("cursor_api_key") or "")
-        route_raw = task_context.get("route_timeout_sec")
-        if route_raw is not None and str(route_raw).strip():
-            try:
-                timeout_sec = float(int(route_raw))
-            except (TypeError, ValueError):
-                timeout_sec = float(task_context.get("timeout_sec") or 60.0)
-        else:
-            timeout_sec = float(task_context.get("timeout_sec") or 60.0)
+        timeout_sec = float(task_context.get("timeout_sec") or 60.0)
         client = CursorClient(
             api_key=api_key,
             timeout_sec=timeout_sec,

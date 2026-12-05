@@ -13,6 +13,7 @@ import respx
 
 from factory_engine.coders.base import CoderError, CoderFallbackError, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.custom_cli import CustomCliCoder
 from factory_engine.coders.gemini_cli import GeminiCliCoder, _get_timeout, _resolve_cli_cmd
 from factory_engine.coders.router import CoderRouter
 from factory_engine.cursor.client import CURSOR_AGENTS_URL, CursorClientError
@@ -687,6 +688,13 @@ def test_gemini_cli_dispatch_passes_env_timeout_to_subprocess(
         ("custom_cli", {"CODER_FALLBACK_TIMEOUT_SEC": "abc"}, {}, 600.0, "default"),
         ("gemini_cli", {"GEMINI_CLI_TIMEOUT_SEC": "0"}, {}, 600.0, "default"),
         ("custom_cli", {"CODER_FALLBACK_TIMEOUT_SEC": "-5"}, {}, 600.0, "default"),
+        (
+            "custom_cli",
+            {"GEMINI_CLI_TIMEOUT_SEC": "420"},
+            {},
+            600.0,
+            "default",
+        ),
     ],
 )
 def test_cli_timeout_precedence_matrix(
@@ -709,21 +717,13 @@ def test_cli_timeout_precedence_matrix(
     assert src == source
 
 
-@respx.mock
-def test_cursor_route_timeout_applied_to_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cursor_http_timeout_ignores_route_timeout_sec(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CURSOR_API_KEY", "key")
     captured: dict[str, float] = {}
 
     class _SpyCursor(CursorCloudCoder):
         def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
-            from factory_engine.cursor.client import CursorClient
-
-            client = CursorClient(
-                api_key=str(task_context.get("cursor_api_key") or ""),
-                timeout_sec=float(task_context.get("timeout_sec") or 60.0),
-                base_url=CURSOR_AGENTS_URL,
-            )
-            captured["timeout"] = client.timeout_sec
+            captured["timeout"] = float(task_context.get("timeout_sec") or 60.0)
             return CoderResult(provider="cursor", agent_id="a", run_id="r", tracking_url=None)
 
     router = CoderRouter(providers=[_SpyCursor(model=None, timeout_sec=300)])
@@ -737,7 +737,9 @@ def test_cursor_route_timeout_applied_to_http_client(monkeypatch: pytest.MonkeyP
             "timeout_sec": 60,
         }
     )
-    assert captured["timeout"] == 300.0
+    assert captured["timeout"] == 60.0
+    coder = CursorCloudCoder(timeout_sec=300)
+    assert coder.route_timeout_sec == 300
 
 
 def test_custom_cli_model_not_passed_to_cursor_fallback() -> None:
@@ -768,3 +770,91 @@ def test_custom_cli_model_not_passed_to_cursor_fallback() -> None:
         }
     )
     assert seen == ["composer-2.5"]
+
+
+@pytest.mark.parametrize("provider", ["gemini_cli", "custom_cli"])
+def test_cli_provider_error_scrubs_env_and_cmd_secrets(
+    default_task_context: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    provider: str,
+) -> None:
+    import logging
+
+    env_secrets = {
+        "CURSOR_API_KEY": "cur-sentinel-key-abc",
+        "GEMINI_API_KEY": "gem-sentinel-key-abc",
+        "GROQ_API_KEY": "grq-sentinel-key-abc",
+        "OPENAI_API_KEY": "opn-sentinel-key-abc",
+    }
+    ctx_token = "ctx-github-token-sentinel"
+    cmd_secret = "custom-coder-cmd-secret-only"
+    for key, val in env_secrets.items():
+        monkeypatch.setenv(key, val)
+    monkeypatch.setenv("GITHUB_TOKEN", "env-github-token-sentinel")
+    ctx = {
+        **default_task_context,
+        "cursor_api_key": env_secrets["CURSOR_API_KEY"],
+        "github_token": ctx_token,
+    }
+    leak_parts = [*env_secrets.values(), ctx_token, "env-github-token-sentinel"]
+    secrets_to_check = list(leak_parts)
+    if provider == "custom_cli":
+        leak_parts.append(cmd_secret)
+        secrets_to_check.append(cmd_secret)
+    leak_blob = " ".join(leak_parts)
+
+    with caplog.at_level(logging.WARNING):
+        if provider == "gemini_cli":
+            which_patch = patch(
+                "factory_engine.coders.gemini_cli.shutil.which",
+                return_value="/usr/bin/gemini",
+            )
+            git_stub = _git_stub_for_secret_test()
+            with which_patch, patch.object(GeminiCliCoder, "_git", side_effect=git_stub):
+                with patch(
+                    "factory_engine.coders.gemini_cli.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        args=[], returncode=1, stdout="", stderr=leak_blob
+                    ),
+                ):
+                    with pytest.raises(CoderFallbackError) as exc_info:
+                        GeminiCliCoder().dispatch(ctx)
+        else:
+            monkeypatch.setenv("CUSTOM_CODER_CMD", f"mytool --token {cmd_secret} {{prompt_file}}")
+            with patch.object(CustomCliCoder, "_git", side_effect=_git_stub_for_secret_test()):
+                with patch(
+                    "factory_engine.coders.custom_cli.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        args=[], returncode=1, stdout="", stderr=leak_blob
+                    ),
+                ):
+                    with pytest.raises(CoderFallbackError) as exc_info:
+                        CustomCliCoder().dispatch(ctx)
+
+    err_text = str(exc_info.value)
+    cap_text = caplog.text
+    for secret in secrets_to_check:
+        assert secret not in err_text
+        assert secret not in cap_text
+    assert "[redacted]" in err_text
+
+
+def _git_stub_for_secret_test() -> Any:
+    def _git(
+        _cwd: Path,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="abc\n", stderr="")
+        if capture:
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout=" M README.md\n", stderr=""
+            )
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    return _git

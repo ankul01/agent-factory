@@ -301,10 +301,6 @@ def run_code_fix(
         )
 
     cursor_stage_model = cursor_model.strip() if cursor_model and cursor_model.strip() else None
-    if cursor_stage_model is None and config.stages:
-        route = config.stages.fix or config.stages.code
-        if route and route.provider == "cursor" and route.model:
-            cursor_stage_model = route.model
 
     router = coder_router
     if router is None:
@@ -319,7 +315,7 @@ def run_code_fix(
         "repo": repo,
         "mode": "fix",
         "pr_head_ref": head_ref,
-        "cursor_model": cursor_stage_model,
+        "model": cursor_stage_model,
         "target_dir": str(target_path),
         "cursor_api_key": cursor_api_key,
         "timeout_sec": timeout_sec,

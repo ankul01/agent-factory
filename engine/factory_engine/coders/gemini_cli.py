@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -141,12 +142,13 @@ class GeminiCliCoder:
             raise CoderFallbackError("gemini CLI timed out") from exc
 
         if proc.returncode != 0:
-            raw_snippet = (proc.stderr or proc.stdout or "")[:300]
-            stderr_snippet = git_ops.scrub_cli_secrets(
-                raw_snippet,
+            raw_out = proc.stderr or proc.stdout or ""
+            scrubbed = git_ops.scrub_cli_secrets(
+                raw_out,
                 task_context=task_context,
-                extra_literals=(" ".join(argv),),
+                extra_literals=(" ".join(argv), shlex.join(argv)),
             )
+            stderr_snippet = scrubbed[:300]
             raise CoderFallbackError(
                 f"gemini CLI failed (exit {proc.returncode}): {stderr_snippet}"
             )

@@ -37,6 +37,9 @@ def _coerce_optional_timeout(value: object) -> int | None:
     if isinstance(value, bool):
         logger.warning("Invalid timeout_sec value coerced to None")
         return None
+    if isinstance(value, float):
+        logger.warning("Invalid timeout_sec value coerced to None")
+        return None
     try:
         parsed = int(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):

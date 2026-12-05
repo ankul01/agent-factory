@@ -10,6 +10,7 @@ import subprocess
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from factory_engine.coders.base import CoderError
 from factory_engine.github.api import GitHubClient
@@ -19,7 +20,45 @@ logger = logging.getLogger(__name__)
 
 IMMUTABLE_PROTECTED = (".github/workflows/**", ".agent-factory.yml")
 
+SECRET_ENV_KEYS = (
+    "CURSOR_API_KEY",
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "OPENAI_API_KEY",
+    "NVIDIA_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENAI_COMPATIBLE_API_KEY",
+    "GITHUB_TOKEN",
+)
+
 GitRunner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def scrub_cli_secrets(
+    text: str,
+    *,
+    task_context: dict[str, Any],
+    extra_literals: tuple[str, ...] = (),
+) -> str:
+    """Redact secrets and configured CLI literals from user-visible error snippets."""
+    out = text
+    for literal in extra_literals:
+        if literal:
+            out = out.replace(literal, "[redacted]")
+    custom_cmd = (os.getenv("CUSTOM_CODER_CMD") or "").strip()
+    if custom_cmd:
+        out = out.replace(custom_cmd, "[redacted]")
+    for key in SECRET_ENV_KEYS:
+        val = (os.getenv(key) or "").strip()
+        if val:
+            out = out.replace(val, "[redacted]")
+    token = str(task_context.get("github_token") or "").strip()
+    if token:
+        out = out.replace(token, "[redacted]")
+    ctx_token = str(task_context.get("cursor_api_key") or "").strip()
+    if ctx_token:
+        out = out.replace(ctx_token, "[redacted]")
+    return out
 
 
 def run_git(

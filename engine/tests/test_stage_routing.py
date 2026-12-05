@@ -106,6 +106,62 @@ def test_load_config_accepts_custom_cli(tmp_path: Path) -> None:
     assert cfg.stages.code.provider == "custom_cli"
 
 
+def test_load_config_rejects_custom_cli_in_plan_stage(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  plan:\n    provider: custom_cli\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid LLM provider"):
+        load_config(tmp_path)
+
+
+def test_invalid_timeout_sec_extra_values_coerced(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  code:\n    provider: cursor\n    timeout_sec: 12.5\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        cfg = load_config(tmp_path)
+    assert cfg.stages is not None
+    assert cfg.stages.code is not None
+    assert cfg.stages.code.timeout_sec is None
+
+
+def test_resolve_coder_routes_fix_inherits_code_timeout() -> None:
+    cfg = FactoryConfig.model_validate(
+        {
+            "stages": {
+                "code": {
+                    "provider": "gemini_cli",
+                    "timeout_sec": 420,
+                }
+            }
+        }
+    )
+    routes = resolve_coder_routes(cfg, "fix")
+    assert len(routes) == 1
+    assert routes[0].provider == "gemini_cli"
+    assert routes[0].timeout_sec == 420
+
+
+@pytest.mark.parametrize("invalid", [0, -5, True, 12.5])
+def test_invalid_timeout_sec_coerced_values(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, invalid: object
+) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        f"stages:\n  code:\n    provider: cursor\n    timeout_sec: {invalid}\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        cfg = load_config(tmp_path)
+    assert cfg.stages is not None
+    assert cfg.stages.code is not None
+    assert cfg.stages.code.timeout_sec is None
+    assert any("Invalid timeout_sec" in r.message for r in caplog.records)
+
+
 def test_invalid_timeout_sec_coerced(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     (tmp_path / ".agent-factory.yml").write_text(
         "stages:\n  plan:\n    provider: groq\n    timeout_sec: abc\n",

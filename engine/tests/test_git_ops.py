@@ -67,6 +67,44 @@ def test_apply_json_file_payload_containment(tmp_path: Path) -> None:
         )
 
 
+def test_prepare_branch_fix_mode() -> None:
+    calls: list[list[str]] = []
+
+    def git_stub(
+        _cwd: Path,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    branch = git_ops.prepare_branch(
+        git_stub,
+        Path("/tmp/w"),
+        mode="fix",
+        base_branch="main",
+        merge_sha="",
+        pr_head_ref="cursor/fix-branch",
+    )
+    assert branch == "cursor/fix-branch"
+    assert calls == [
+        ["fetch", "origin", "cursor/fix-branch"],
+        ["checkout", "-B", "cursor/fix-branch", "FETCH_HEAD"],
+    ]
+
+
+def test_enforce_protected_paths_rename_end_blocked() -> None:
+    with pytest.raises(CoderError, match="protected path"):
+        git_ops.enforce_protected_paths(
+            [".github/workflows/ci.yml", "ci.txt"],
+            [],
+            provider="gemini_cli",
+        )
+
+
 def test_run_git_sets_git_config_without_logging_token(caplog: pytest.LogCaptureFixture) -> None:
     token = "ghp_SENTINEL_TOKEN_VALUE"
     with patch("factory_engine.coders.git_ops.subprocess.run") as run_mock:

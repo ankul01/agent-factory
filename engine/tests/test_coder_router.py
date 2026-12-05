@@ -543,8 +543,228 @@ def test_registry_matches_stage_provider_coder() -> None:
 
 
 def test_router_source_has_no_provider_specific_branches() -> None:
-    from pathlib import Path
-
-    text = Path("factory_engine/coders/router.py").read_text(encoding="utf-8")
+    router_path = Path(__file__).resolve().parents[1] / "factory_engine" / "coders" / "router.py"
+    text = router_path.read_text(encoding="utf-8")
     assert "isinstance(provider, CursorCloudCoder)" not in text
-    assert 'name == "gemini_cli"' not in text
+    assert 'provider.name == "gemini_cli"' not in text
+    assert 'provider.name == "cursor"' not in text
+
+
+def test_router_routes_constructed_provider_attrs_before_stub_swap() -> None:
+    from factory_engine.config import ResolvedCoderRoute
+
+    router = CoderRouter(
+        routes=[
+            ResolvedCoderRoute(provider="custom_cli", model="m1", timeout_sec=111),
+            ResolvedCoderRoute(provider="gemini_cli", model="gemini-x", timeout_sec=222),
+        ]
+    )
+    assert router._providers[0].model == "m1"
+    assert router._providers[0].route_timeout_sec == 111
+    assert router._providers[1].model == "gemini-x"
+    assert router._providers[1].route_timeout_sec == 222
+
+
+def test_resolve_coder_routes_default_chain() -> None:
+    from factory_engine.config import FactoryConfig, resolve_coder_routes
+
+    routes = resolve_coder_routes(FactoryConfig(), "code")
+    assert [r.provider for r in routes] == ["cursor", "gemini_cli"]
+    assert all(r.model is None for r in routes)
+
+
+@respx.mock
+def test_gemini_cli_argv_includes_model_when_set(
+    default_task_context: dict[str, Any],
+) -> None:
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout='{"files":{}}', stderr="")
+    status_proc = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=" M README.md\n", stderr=""
+    )
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run") as run_mock:
+            run_mock.return_value = proc
+            with patch.object(GeminiCliCoder, "_git") as git_mock:
+                git_mock.side_effect = [
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    status_proc,
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                ]
+                with patch.object(
+                    GitHubClient, "create_pull_request", return_value={"html_url": "p"}
+                ):
+                    GeminiCliCoder(model="gemini-x").dispatch(default_task_context)
+    argv = run_mock.call_args.args[0]
+    assert "-m" in argv
+    assert "gemini-x" in argv
+
+
+@respx.mock
+def test_default_chain_cursor_model_not_passed_to_gemini_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CURSOR_API_KEY", "key")
+    seen: list[str | None] = []
+
+    class _CapGemini:
+        name = "gemini_cli"
+        prompt_style = "local_cli"
+        model = None
+
+        def dispatch(self, ctx: dict[str, Any]) -> CoderResult:
+            seen.append(ctx.get("model"))
+            return CoderResult(provider="gemini_cli", branch_name="feature/x")
+
+    router = CoderRouter(providers=[CursorCloudCoder(), _CapGemini()])
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(400, text="busy"))
+    router.dispatch(
+        {
+            "name": "n",
+            "prompt": "p",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "abc",
+            "cursor_api_key": "key",
+            "cursor_model": "composer-2.5",
+        }
+    )
+    assert seen == [None]
+
+
+def test_gemini_cli_dispatch_passes_env_timeout_to_subprocess(
+    default_task_context: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_CLI_TIMEOUT_SEC", "600")
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout='{"files":{}}', stderr="")
+    ctx = {**default_task_context, "cli_timeout_sec": 240}
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run") as run_mock:
+            run_mock.return_value = proc
+            with patch.object(GeminiCliCoder, "_git") as git_mock:
+                git_mock.side_effect = [
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(
+                        args=[], returncode=0, stdout=" M README.md\n", stderr=""
+                    ),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+                ]
+                with patch.object(
+                    GitHubClient, "create_pull_request", return_value={"html_url": "p"}
+                ):
+                    GeminiCliCoder().dispatch(ctx)
+    assert run_mock.call_args.kwargs["timeout"] == 600.0
+
+
+@pytest.mark.parametrize(
+    "provider_name,env,ctx,expected,source",
+    [
+        (
+            "custom_cli",
+            {"CODER_FALLBACK_TIMEOUT_SEC": "450"},
+            {},
+            450.0,
+            "env:CODER_FALLBACK_TIMEOUT_SEC",
+        ),
+        ("gemini_cli", {"GEMINI_CLI_TIMEOUT_SEC": "420"}, {}, 420.0, "env:GEMINI_CLI_TIMEOUT_SEC"),
+        (
+            "gemini_cli",
+            {"CODER_FALLBACK_TIMEOUT_SEC": "500", "GEMINI_CLI_TIMEOUT_SEC": "420"},
+            {},
+            500.0,
+            "env:CODER_FALLBACK_TIMEOUT_SEC",
+        ),
+        ("custom_cli", {}, {"route_timeout_sec": 300, "cli_timeout_sec": 240}, 300.0, "config"),
+        ("gemini_cli", {}, {"cli_timeout_sec": 240}, 240.0, "stage"),
+        ("custom_cli", {}, {}, 600.0, "default"),
+        ("custom_cli", {"CODER_FALLBACK_TIMEOUT_SEC": "abc"}, {}, 600.0, "default"),
+        ("gemini_cli", {"GEMINI_CLI_TIMEOUT_SEC": "0"}, {}, 600.0, "default"),
+        ("custom_cli", {"CODER_FALLBACK_TIMEOUT_SEC": "-5"}, {}, 600.0, "default"),
+    ],
+)
+def test_cli_timeout_precedence_matrix(
+    provider_name: str,
+    env: dict[str, str],
+    ctx: dict[str, object],
+    expected: float,
+    source: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.coders.cli_timeout import resolve_cli_timeout
+
+    for key in ("CODER_FALLBACK_TIMEOUT_SEC", "GEMINI_CLI_TIMEOUT_SEC"):
+        monkeypatch.delenv(key, raising=False)
+    for key, val in env.items():
+        monkeypatch.setenv(key, val)
+    aliases = ("GEMINI_CLI_TIMEOUT_SEC",) if provider_name == "gemini_cli" else ()
+    timeout, src = resolve_cli_timeout(ctx, env_aliases=aliases)
+    assert timeout == expected
+    assert src == source
+
+
+@respx.mock
+def test_cursor_route_timeout_applied_to_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CURSOR_API_KEY", "key")
+    captured: dict[str, float] = {}
+
+    class _SpyCursor(CursorCloudCoder):
+        def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
+            from factory_engine.cursor.client import CursorClient
+
+            client = CursorClient(
+                api_key=str(task_context.get("cursor_api_key") or ""),
+                timeout_sec=float(task_context.get("timeout_sec") or 60.0),
+                base_url=CURSOR_AGENTS_URL,
+            )
+            captured["timeout"] = client.timeout_sec
+            return CoderResult(provider="cursor", agent_id="a", run_id="r", tracking_url=None)
+
+    router = CoderRouter(providers=[_SpyCursor(model=None, timeout_sec=300)])
+    router.dispatch(
+        {
+            "name": "n",
+            "prompt": "p",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "main",
+            "cursor_api_key": "key",
+            "timeout_sec": 60,
+        }
+    )
+    assert captured["timeout"] == 300.0
+
+
+def test_custom_cli_model_not_passed_to_cursor_fallback() -> None:
+    seen: list[str | None] = []
+
+    class _FailCustom:
+        name = "custom_cli"
+        prompt_style = "local_cli"
+        model = "gpt-4o"
+
+        def dispatch(self, _ctx: dict[str, Any]) -> CoderResult:
+            raise CoderFallbackError("fail")
+
+    class _CapCursor(CursorCloudCoder):
+        def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
+            seen.append(task_context.get("model"))
+            return CoderResult(provider="cursor", agent_id="a", run_id="r", tracking_url=None)
+
+    router = CoderRouter(providers=[_FailCustom(), _CapCursor(model=None, timeout_sec=None)])
+    router.dispatch(
+        {
+            "name": "n",
+            "prompt": "p",
+            "repo_url": "https://github.com/o/r",
+            "starting_ref": "main",
+            "cursor_api_key": "key",
+            "cursor_model": "composer-2.5",
+        }
+    )
+    assert seen == ["composer-2.5"]

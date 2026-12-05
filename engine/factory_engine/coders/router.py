@@ -118,19 +118,20 @@ class CoderRouter:
         self.fallback_from = None
         self.last_used_model = None
 
-        stage_default_model = task_context.get("model")
-        if not (isinstance(stage_default_model, str) and stage_default_model.strip()):
-            stage_default_model = None
+        stage_cursor_model = task_context.get("cursor_model")
+        if not (isinstance(stage_cursor_model, str) and stage_cursor_model.strip()):
+            stage_cursor_model = None
         else:
-            stage_default_model = stage_default_model.strip()
+            stage_cursor_model = stage_cursor_model.strip()
 
         for provider in self._providers:
             skip_reason_fn = getattr(provider, "skip_reason", None)
             if callable(skip_reason_fn):
                 reason = skip_reason_fn(task_context)
                 if reason:
-                    if provider.name == "cursor" and reason == "no API key":
-                        logger.info("Cursor skipped – no API key")
+                    skip_log_fn = getattr(provider, "skip_log_message", None)
+                    if callable(skip_log_fn):
+                        logger.info("%s", skip_log_fn(reason))
                     else:
                         logger.info("%s skipped – %s", provider.name, reason)
                     continue
@@ -149,13 +150,15 @@ class CoderRouter:
             if isinstance(provider_model, str) and provider_model.strip():
                 effective_model: str | None = provider_model.strip()
             elif accepts_default:
-                effective_model = stage_default_model
+                effective_model = stage_cursor_model
             else:
                 effective_model = None
 
             ctx_with_model = {**ctx, "model": effective_model}
             route_timeout = getattr(provider, "route_timeout_sec", None)
             ctx_with_model["route_timeout_sec"] = route_timeout
+            if route_timeout is not None:
+                ctx_with_model["timeout_sec"] = route_timeout
 
             try:
                 result = provider.dispatch(ctx_with_model)

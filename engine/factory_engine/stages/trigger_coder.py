@@ -567,7 +567,7 @@ def _dispatch_coder(
         "repo": repo,
         "repo_url": repo_url,
         "starting_ref": starting_ref,
-        "model": model,
+        "cursor_model": model,
         "auto_create_pr": True,
         "base_branch": base_branch,
         "plan_id": plan_id,

@@ -18,43 +18,42 @@ logger = logging.getLogger(__name__)
 
 _CUSTOM_CMD_ENV = "CUSTOM_CODER_CMD"
 
-_SECRET_ENV_KEYS = (
-    "CURSOR_API_KEY",
-    "GEMINI_API_KEY",
-    "GROQ_API_KEY",
-    "OPENAI_API_KEY",
-    "NVIDIA_API_KEY",
-    "OPENROUTER_API_KEY",
-    "OPENAI_COMPATIBLE_API_KEY",
-    "GITHUB_TOKEN",
-)
 
-
-def _scrub_text(text: str, task_context: dict[str, Any], raw_cmd: str) -> str:
-    out = text
-    if raw_cmd:
-        out = out.replace(raw_cmd, "[redacted]")
-    for key in _SECRET_ENV_KEYS:
-        val = (os.getenv(key) or "").strip()
-        if val:
-            out = out.replace(val, "[redacted]")
-    token = str(task_context.get("github_token") or "").strip()
-    if token:
-        out = out.replace(token, "[redacted]")
-    ctx_token = str(task_context.get("cursor_api_key") or "").strip()
-    if ctx_token:
-        out = out.replace(ctx_token, "[redacted]")
-    return out
+def _scrub_text(
+    text: str,
+    task_context: dict[str, Any],
+    *,
+    raw_cmd: str,
+    argv: list[str] | None = None,
+    tokenized_tail: list[str] | None = None,
+) -> str:
+    extra: list[str] = []
+    if argv:
+        extra.extend([" ".join(argv), shlex.join(argv)])
+        extra.extend(argv)
+    if tokenized_tail:
+        extra.extend(tokenized_tail)
+    return git_ops.scrub_cli_secrets(
+        text,
+        task_context=task_context,
+        extra_literals=tuple(dict.fromkeys(extra + ([raw_cmd] if raw_cmd else []))),
+    )
 
 
 def _validate_template(template: str, model: str | None) -> list[str]:
+    if not template.strip():
+        logger.warning("CUSTOM_CODER_CMD is blank or invalid; will not dispatch")
+        raise CoderFallbackError("CUSTOM_CODER_CMD is not set")
     try:
         tokens = shlex.split(template)
     except ValueError as exc:
+        logger.warning("CUSTOM_CODER_CMD failed shell tokenization; will not dispatch")
         raise CoderFallbackError("CUSTOM_CODER_CMD is not valid shell tokenization") from exc
     if not any("{prompt_file}" in t for t in tokens):
+        logger.warning("CUSTOM_CODER_CMD missing {prompt_file}; will not dispatch")
         raise CoderFallbackError("CUSTOM_CODER_CMD must include {prompt_file} placeholder")
     if any("{model}" in t for t in tokens) and not (model and model.strip()):
+        logger.warning("CUSTOM_CODER_CMD uses {model} without a configured model")
         raise CoderFallbackError("CUSTOM_CODER_CMD uses {model} but no model is configured")
     return tokens
 
@@ -171,7 +170,9 @@ class CustomCliCoder:
                 snippet = _scrub_text(
                     (proc.stderr or proc.stdout or "")[:300],
                     task_context,
-                    raw_cmd,
+                    raw_cmd=raw_cmd,
+                    argv=argv,
+                    tokenized_tail=tokenized[1:],
                 )
                 raise CoderFallbackError(f"custom CLI failed (exit {proc.returncode}): {snippet}")
 

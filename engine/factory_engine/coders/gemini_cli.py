@@ -141,7 +141,12 @@ class GeminiCliCoder:
             raise CoderFallbackError("gemini CLI timed out") from exc
 
         if proc.returncode != 0:
-            stderr_snippet = (proc.stderr or proc.stdout or "")[:300]
+            raw_snippet = (proc.stderr or proc.stdout or "")[:300]
+            stderr_snippet = git_ops.scrub_cli_secrets(
+                raw_snippet,
+                task_context=task_context,
+                extra_literals=(" ".join(argv),),
+            )
             raise CoderFallbackError(
                 f"gemini CLI failed (exit {proc.returncode}): {stderr_snippet}"
             )
@@ -155,14 +160,7 @@ class GeminiCliCoder:
             provider=self.name,
         )
 
-        status = self._git(
-            work_dir,
-            ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"],
-            capture=True,
-        )
-        changed_lines = [ln for ln in status.stdout.splitlines() if ln.strip()]
-
-        if not changed_lines:
+        if not changed_file_list:
             raise CoderFallbackError("gemini CLI produced no file changes to commit.")
 
         if mode == "fix":

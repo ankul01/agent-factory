@@ -17,8 +17,10 @@ from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.github.api import GitHubClient
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
+from factory_engine.config import FactoryConfig
 from factory_engine.stages.code_fix import (
     CodeFixError,
+    build_code_fix_prompt,
     count_autofix_attempts,
     extract_fix_feedback,
     run_code_fix,

@@ -25,6 +25,14 @@ def _parse_positive_int(raw: str) -> float | None:
     return parsed
 
 
+def _is_invalid_timeout_scalar(raw: object) -> bool:
+    if isinstance(raw, bool):
+        return True
+    if isinstance(raw, float):
+        return True
+    return False
+
+
 def _env_timeout(name: str) -> tuple[float, str] | None:
     raw = os.getenv(name)
     if raw is None or not str(raw).strip():
@@ -53,13 +61,26 @@ def resolve_cli_timeout(
 
     route_raw = task_context.get("route_timeout_sec")
     if route_raw is not None and str(route_raw).strip():
-        parsed = _parse_positive_int(str(route_raw))
-        if parsed is not None:
-            return parsed, "config"
+        if _is_invalid_timeout_scalar(route_raw):
+            logger.info(
+                "Invalid route_timeout_sec=%r; trying next timeout source",
+                route_raw,
+            )
+        else:
+            parsed = _parse_positive_int(str(route_raw))
+            if parsed is not None:
+                return parsed, "config"
+            logger.info(
+                "Invalid route_timeout_sec=%r; trying next timeout source",
+                route_raw,
+            )
 
     for key in ("cli_timeout_sec", "gemini_cli_timeout_sec"):
         stage_raw = task_context.get(key)
         if stage_raw is not None and str(stage_raw).strip():
+            if _is_invalid_timeout_scalar(stage_raw):
+                logger.info("Invalid %s=%r; trying next timeout source", key, stage_raw)
+                continue
             try:
                 stage_val = float(int(stage_raw))
             except (TypeError, ValueError):
@@ -67,5 +88,6 @@ def resolve_cli_timeout(
                 continue
             if stage_val > 0:
                 return stage_val, "stage"
+            logger.info("Invalid %s=%r; trying next timeout source", key, stage_raw)
 
     return DEFAULT_CLI_TIMEOUT_SEC, "default"

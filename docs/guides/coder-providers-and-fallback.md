@@ -46,9 +46,11 @@ Example templates (tokenize with `shlex`, no shell):
 |-----|---------------------------|
 | Aider | `aider --yes --model {model} --message-file {prompt_file}` |
 | Codex CLI | `codex --approval-mode full-auto -m {model} -f {prompt_file}` |
+| Claude Code | `claude -p --dangerously-skip-permissions --model {model} {prompt_file}` |
 
 Rules:
 
+- Never embed API keys or tokens inside `CUSTOM_CODER_CMD`; use repository secrets mapped into the process environment (for example `OPENAI_API_KEY`) instead.
 - `{prompt_file}` is required; `{model}` only when the route supplies a model.
 - The command must leave changes **uncommitted**; the engine commits and pushes.
 - Protected paths always include `.github/workflows/**` and `.agent-factory.yml`.
@@ -84,6 +86,10 @@ Invalid env or config timeout values are ignored. Keep the sum of CLI timeouts w
 ## Follow-up PR (reusable workflows)
 
 This repo’s `.github/workflows/reusable-trigger-coder.yml` and `reusable-code-fix.yml` still need a separate PR for env mapping (`GEMINI_API_KEY`, `CUSTOM_CODER_CMD`, timeout vars), `timeout-minutes: 15`, `contents: write`, and optional CLI install hooks. Bootstrap templates already document required secrets via `secrets: inherit` header comments.
+
+## Rollback
+
+To revert a `custom_cli` experiment safely, remove `provider: custom_cli` (and any `custom_cli` fallback entries) from `stages.code` / `stages.fix` in `.agent-factory.yml` **before** merging a revert commit, so dispatch never reads `CUSTOM_CODER_CMD` on the old configuration.
 
 ## OS-08 closure
 

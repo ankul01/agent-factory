@@ -19,7 +19,8 @@ from factory_engine.llm.telemetry import StageTelemetry, append_pr_telemetry_foo
 from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.stages.planner import (
-    _scrub_secrets,
+    _scrub_secrets,  # noqa: F401 — re-export surface for stage modules
+    _scrubbed_failure_reason,
     count_open_questions,
     resolve_plan_path,
 )
@@ -331,7 +332,7 @@ def run_revise(
                     plan_path=rel_plan_path,
                     branch_name=head_ref,
                     pr_number=pr_number,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise
         except Exception as exc:
@@ -353,7 +354,7 @@ def run_revise(
                     plan_path=rel_plan_path,
                     branch_name=head_ref,
                     pr_number=pr_number,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise LLMError("Configured stage auth failure") from exc
 
@@ -412,7 +413,6 @@ def run_revise(
                     type(exc).__name__,
                 )
             else:
-                safe_err = _scrub_secrets(str(exc), cursor_key, gh.token)
                 _send_revise_callback(
                     gh=gh,
                     slug=slug,
@@ -423,7 +423,7 @@ def run_revise(
                     plan_path=rel_plan_path,
                     branch_name=head_ref,
                     pr_number=pr_number,
-                    failure_reason=safe_err[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
                 raise
         else:
@@ -497,7 +497,7 @@ def run_revise(
                     plan_path=rel_plan_path,
                     branch_name=head_ref,
                     pr_number=pr_number,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise
 
@@ -643,4 +643,7 @@ def _send_revise_callback(
     try:
         post_workflow_callback(payload)
     except Exception as exc:  # noqa: BLE001
-        print(f"[planner-revise] Warning: callback failed: {exc}")
+        print(
+            f"[planner-revise] Warning: callback failed: "
+            f"{_scrubbed_failure_reason(str(exc), gh.token)}"
+        )

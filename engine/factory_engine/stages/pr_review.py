@@ -21,6 +21,10 @@ from factory_engine.llm.telemetry import (
     build_stage_telemetry,
 )
 from factory_engine.prompts.loader import load_prompts
+from factory_engine.security.secret_scan import (
+    format_secret_findings_block,
+    scan_added_diff_lines,
+)
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
 ReviewVerdict = Literal["PENDING", "APPROVED", "CHANGES_REQUESTED"]
@@ -410,89 +414,112 @@ def run_pr_review(
         target_dir=target_path,
         plan_dir=config.plan_dir,
     )
-    system_prompt, user_prompt = build_review_prompts(
-        diff_text=diff_text,
-        plan_context=plan_context,
-        config=config,
-        factory_dir=factory_path,
-    )
+
+    secret_findings = scan_added_diff_lines(diff_text)
+    effective_run_url = run_url or _default_run_url()
 
     review_text: str | None = None
     model_used: str | None = None
     route_name: str | None = None
     stage_telemetry: StageTelemetry | None = None
 
-    try:
-        from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
-
-        staged = run_configured_llm_stage(
-            config=config,
-            stage="review",
-            llm=llm,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            telemetry_stage_name="pr_review",
-            model_override=model_override or None,
+    if secret_findings:
+        stage_telemetry = build_stage_telemetry(
+            "pr_review", [], wall_clock_ms=0, status_override="success"
         )
-        if staged is not None:
-            review_text = staged.text
-            model_used = staged.model
-            route_name = staged.route_name
-            stage_telemetry = staged.stage_telemetry
-        else:
-            response = llm.generate(
-                profile="reviewer",
+        comment_body = (
+            f"{format_secret_findings_block(secret_findings)}\n\n"
+            f"---\n*[Workflow Run]({effective_run_url})*\n"
+        )
+        metrics = ReviewMetrics(
+            verdict="CHANGES_REQUESTED",
+            p0_count=len(secret_findings),
+            p1_count=0,
+        )
+    else:
+        system_prompt, user_prompt = build_review_prompts(
+            diff_text=diff_text,
+            plan_context=plan_context,
+            config=config,
+            factory_dir=factory_path,
+        )
+
+        try:
+            from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
+
+            staged = run_configured_llm_stage(
+                config=config,
+                stage="review",
+                llm=llm,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
+                telemetry_stage_name="pr_review",
                 model_override=model_override or None,
             )
-            review_text = response.text
-            model_used = response.model
-            route_name = response.route_name
-            stage_telemetry = llm.build_stage_telemetry("pr_review")
-    except LLMError as exc:
-        stage_telemetry = llm.build_stage_telemetry("pr_review", status_override="failed")
-        if telemetry_holder is not None:
-            telemetry_holder.append(stage_telemetry)
-        print(f"[pr-review] LLM waterfall failed; posting fallback notice: {exc}")
+            if staged is not None:
+                review_text = staged.text
+                model_used = staged.model
+                route_name = staged.route_name
+                stage_telemetry = staged.stage_telemetry
+            else:
+                response = llm.generate(
+                    profile="reviewer",
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    model_override=model_override or None,
+                )
+                review_text = response.text
+                model_used = response.model
+                route_name = response.route_name
+                stage_telemetry = llm.build_stage_telemetry("pr_review")
+        except LLMError as exc:
+            stage_telemetry = llm.build_stage_telemetry("pr_review", status_override="failed")
+            if telemetry_holder is not None:
+                telemetry_holder.append(stage_telemetry)
+            print(f"[pr-review] LLM waterfall failed; posting fallback notice: {exc}")
 
-    effective_run_url = run_url or _default_run_url()
-    is_truncated = len(diff_text) > MAX_DIFF_CHARS
-    comment_body = format_review_comment(
-        review_text=review_text,
-        model=model_used,
-        route_name=route_name,
-        run_url=effective_run_url,
-        test_status=normalized_test_status,
-    )
-    metrics = (
-        extract_review_metrics(comment_body)
-        if review_text
-        else ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
-    )
-    if metrics.verdict == "CHANGES_REQUESTED" and metrics.p0_count == 0 and metrics.p1_count == 0:
-        print(
-            "[pr-review] Warning: review verdict is CHANGES_REQUESTED with 0 [P0]/[P1] findings; "
-            "treating as incomplete review and downgrading verdict to PENDING."
+        is_truncated = len(diff_text) > MAX_DIFF_CHARS
+        comment_body = format_review_comment(
+            review_text=review_text,
+            model=model_used,
+            route_name=route_name,
+            run_url=effective_run_url,
+            test_status=normalized_test_status,
         )
-        metrics = ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
-        incomplete_note = (
-            "> **Warning:** Automated review returned `CHANGES_REQUESTED` without any "
-            "`[P0]` or `[P1]` findings (likely incomplete); verdict downgraded to `PENDING` "
-            "for human review.\n\n"
+        metrics = (
+            extract_review_metrics(comment_body)
+            if review_text
+            else ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
         )
-        comment_body = incomplete_note + comment_body
-    if is_truncated and metrics.verdict == "APPROVED":
-        metrics = ReviewMetrics(
-            verdict="PENDING",
-            p0_count=metrics.p0_count,
-            p1_count=metrics.p1_count,
+        incomplete_requested = (
+            metrics.verdict == "CHANGES_REQUESTED"
+            and metrics.p0_count == 0
+            and metrics.p1_count == 0
         )
-        warning_note = (
-            "> **Warning:** PR diff exceeded 100,000 characters and was truncated; "
-            "automated approval has been downgraded to `PENDING` for human review.\n\n"
-        )
-        comment_body = warning_note + comment_body
+        if incomplete_requested:
+            print(
+                "[pr-review] Warning: review verdict is CHANGES_REQUESTED "
+                "with 0 [P0]/[P1] findings; "
+                "treating as incomplete review and downgrading verdict to PENDING."
+            )
+            metrics = ReviewMetrics(verdict="PENDING", p0_count=0, p1_count=0)
+            incomplete_note = (
+                "> **Warning:** Automated review returned `CHANGES_REQUESTED` without any "
+                "`[P0]` or `[P1]` findings (likely incomplete); verdict downgraded to `PENDING` "
+                "for human review.\n\n"
+            )
+            comment_body = incomplete_note + comment_body
+        if is_truncated and metrics.verdict == "APPROVED":
+            metrics = ReviewMetrics(
+                verdict="PENDING",
+                p0_count=metrics.p0_count,
+                p1_count=metrics.p1_count,
+            )
+            warning_note = (
+                "> **Warning:** PR diff exceeded 100,000 characters and was truncated; "
+                "automated approval has been downgraded to `PENDING` for human review.\n\n"
+            )
+            comment_body = warning_note + comment_body
 
     changed_files = extract_changed_files_from_diff(diff_text)
     trusted_protected_paths = _load_trusted_protected_paths(
@@ -515,6 +542,8 @@ def run_pr_review(
             p0_count=metrics.p0_count + len(violations),
             p1_count=metrics.p1_count,
         )
+        needs_fix = False
+    elif secret_findings:
         needs_fix = False
     else:
         needs_fix = normalized_test_status == "FAILED" or metrics.p0_count > 0

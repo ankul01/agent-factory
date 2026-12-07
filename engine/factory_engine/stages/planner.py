@@ -171,6 +171,38 @@ def _scrub_secrets(text: str, *secrets: str) -> str:
     return cleaned
 
 
+_KNOWN_SECRET_ENV_NAMES: tuple[str, ...] = (
+    "CURSOR_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GEMINI_API_KEY",
+    "NVIDIA_API_KEY",
+    "GROQ_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENAI_COMPATIBLE_API_KEY",
+    "ORCHESTRATOR_CALLBACK_SECRET",
+    "FACTORY_WEBHOOK_SECRET",
+    "RENDER_DEPLOY_HOOK_URL",
+    "CUSTOM_CODER_CMD",
+)
+
+
+def _scrubbed_failure_reason(text: str, *extra_secrets: str | None) -> str:
+    """Scrub known env secrets and high-confidence patterns before truncating."""
+    from factory_engine.security.secret_scan import redact_secret_patterns
+
+    kept_extras = [s.strip() for s in extra_secrets if s and s.strip()]
+    env_values = [
+        value
+        for name in _KNOWN_SECRET_ENV_NAMES
+        if (value := (os.getenv(name) or "").strip())
+    ]
+    scrubbed = _scrub_secrets(text, *kept_extras, *env_values)
+    return redact_secret_patterns(scrubbed)[:500]
+
+
 def build_cursor_plan_prompt(
     system_prompt: str,
     user_prompt: str,
@@ -474,7 +506,7 @@ def run_plan(
                     branch_name=branch_name,
                     pr_number=seeded_pr_number,
                     pr_url=seeded_pr_url,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise
         except Exception as exc:
@@ -497,7 +529,7 @@ def run_plan(
                     branch_name=branch_name,
                     pr_number=seeded_pr_number,
                     pr_url=seeded_pr_url,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise LLMError("Configured stage auth failure") from exc
 
@@ -596,7 +628,6 @@ def run_plan(
                     type(exc).__name__,
                 )
             else:
-                safe_err = _scrub_secrets(str(exc), cursor_key, gh.token)
                 _send_plan_callback(
                     gh=gh,
                     slug=slug,
@@ -608,7 +639,7 @@ def run_plan(
                     branch_name=branch_name,
                     pr_number=seeded_pr_number,
                     pr_url=seeded_pr_url,
-                    failure_reason=safe_err[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
                 raise
         else:
@@ -678,7 +709,7 @@ def run_plan(
                     gh_run_url=run_url or None,
                     plan_path=rel_plan_path,
                     branch_name=branch_name,
-                    failure_reason=str(exc)[:500],
+                    failure_reason=_scrubbed_failure_reason(str(exc), cursor_key, gh.token),
                 )
             raise
 
@@ -831,4 +862,7 @@ def _send_plan_callback(
     try:
         post_workflow_callback(payload)
     except Exception as exc:  # noqa: BLE001
-        print(f"[planner] Warning: callback failed: {exc}")
+        print(
+            f"[planner] Warning: callback failed: "
+            f"{_scrubbed_failure_reason(str(exc), gh.token)}"
+        )

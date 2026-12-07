@@ -44,9 +44,9 @@ function assertNoGithubExpressionInRunBlocks(content: string, label: string): vo
   }
 }
 
-test("getBootstrapTemplates python-local returns ten files including Python scaffold", () => {
+test("getBootstrapTemplates python-local returns twelve files including Python scaffold", () => {
   const templates = getBootstrapTemplates("python-local");
-  assert.equal(Object.keys(templates).length, 10);
+  assert.equal(Object.keys(templates).length, 12);
   assert.ok(templates[".agent-factory.yml"].includes("deploy_mode: local"));
   assert.ok(templates[".github/workflows/ci.yml"].includes("astral-sh/setup-uv"));
   assert.ok(templates[".github/workflows/ci.yml"].includes("uv sync --group dev"));
@@ -55,9 +55,9 @@ test("getBootstrapTemplates python-local returns ten files including Python scaf
   assert.ok(templates["tests/test_smoke.py"].includes("def test_smoke"));
 });
 
-test("getBootstrapTemplates generic-local returns seven files without ci.yml", () => {
+test("getBootstrapTemplates generic-local returns nine files without ci.yml", () => {
   const templates = getBootstrapTemplates("generic-local");
-  assert.equal(Object.keys(templates).length, 7);
+  assert.equal(Object.keys(templates).length, 9);
   assert.equal(templates[".github/workflows/ci.yml"], undefined);
 });
 
@@ -157,6 +157,24 @@ test("coder and fix templates document 15-minute budget and timeout overrides", 
       assert.ok(content.includes("600"));
       assert.equal(content.includes("timeout-minutes:"), false);
     }
+  }
+});
+
+test("bootstrap templates include SECURITY.md and generic PR template", () => {
+  for (const preset of ["python-local", "generic-local"] as const) {
+    const templates = getBootstrapTemplates(preset);
+    assert.ok(templates["SECURITY.md"]);
+    assert.ok(templates[".github/PULL_REQUEST_TEMPLATE.md"]);
+    assert.ok(templates["SECURITY.md"].includes("## Reporting a vulnerability"));
+    assert.ok(templates["SECURITY.md"].includes("## Threat model (self-hosted)"));
+    const prTpl = templates[".github/PULL_REQUEST_TEMPLATE.md"];
+    assert.ok(prTpl.includes("## Summary"));
+    assert.ok(prTpl.includes("## Security / protected paths"));
+    assert.ok(prTpl.includes("test_command"));
+    assert.ok(prTpl.includes(".agent-factory.yml"));
+    assert.equal(prTpl.includes("src/proxy.ts"), false);
+    assert.equal(prTpl.includes("src/db/schema.ts"), false);
+    assert.equal(prTpl.includes("engine/"), false);
   }
 });
 

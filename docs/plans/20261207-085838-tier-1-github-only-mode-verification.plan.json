@@ -1,0 +1,35 @@
+{
+  "plan_id": "20261207-085838-tier-1-github-only-mode-verification",
+  "slug": "tier-1-github-only-mode-verification",
+  "requirement": "Guarantee the Python engine runs in Tier-1 GitHub-only mode with no Vercel, Neon, or dashboard callback env vars. Skip callback HTTP at INFO when FACTORY_CALLBACK_URL and ORCHESTRATOR_URL are unset or blank, accept empty --requirement-id and --gh-run-id on the existing CLI commands, prove all five stages offline for deploy_mode local and cloud, and add docs/guides/tier1-github-only.md.",
+  "tasks": [
+    {
+      "id": "task-tier1-github-only",
+      "title": "Tier-1 GitHub-only callback skip, CLI ids, offline tests, and setup guide",
+      "type": "engine",
+      "description": "In post_workflow_callback, return None before any httpx call when the resolved URL is blank or the secret is blank, logging one fixed INFO line and never the secret. Preserve POST, bearer auth, httpx.Timeout, and raise_for_status when both are set, including ORCHESTRATOR_URL-only derivation. Add optional --gh-run-id to plan, revise, trigger-coder, review, and fix-pr, and --requirement-id to review and fix-pr; normalize blanks to None with CLI winning over REQUIREMENT_ID and GITHUB_RUN_ID. Thread requirement_id into run_pr_review only when non-blank. Do not rename CLI commands. Add engine/tests/test_tier1_github_only.py exercising run_plan, run_revise, run_trigger_coder, run_pr_review, and run_code_fix offline for deploy_mode local and cloud with callback env unset, using a strict respx router and a spy that proves the callback helper returned None. Add docs/guides/tier1-github-only.md. Do not modify .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/github/callback.py",
+        "engine/factory_engine/cli.py",
+        "engine/factory_engine/stages/pr_review.py",
+        "engine/factory_engine/stages/planner.py",
+        "engine/factory_engine/stages/planner_revise.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/tests/test_tier1_github_only.py",
+        "docs/guides/tier1-github-only.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Unset or blank FACTORY_CALLBACK_URL and ORCHESTRATOR_URL skip callback HTTP with a single INFO line, no warning, no retry, and no non-zero exit",
+        "A configured FACTORY_CALLBACK_URL or ORCHESTRATOR_URL plus ORCHESTRATOR_CALLBACK_SECRET still POSTs once with bearer auth; a blank secret does not POST",
+        "plan, revise, trigger-coder, review, and fix-pr accept empty --requirement-id and --gh-run-id; blanks become None and do not override a non-blank env var",
+        "run_plan, run_revise, run_trigger_coder, run_pr_review, and run_code_fix succeed offline for deploy_mode local and cloud with zero /api/callbacks/workflow requests",
+        "docs/guides/tier1-github-only.md documents GEMINI_API_KEY or GROQ_API_KEY, the built-in GH_TOKEN, workflow_dispatch on planner.yml, /revise, plan/ merge, and /fix, and says not to set callback env vars",
+        "No changes to .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml",
+        "cd engine && uv run ruff check . && uv run pytest -v passes with zero errors"
+      ]
+    }
+  ]
+}

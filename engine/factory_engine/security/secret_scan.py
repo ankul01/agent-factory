@@ -16,25 +16,46 @@ _PLACEHOLDER_MARKERS_RE = re.compile(
 )
 
 _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
-    ("github_pat", re.compile(r"ghp_[A-Za-z0-9]{36}")),
+    (
+        "github_pat",
+        re.compile(r"(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
+    ),
     (
         "github_fine_grained_pat",
-        re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+        re.compile(r"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}"),
     ),
     (
         "anthropic_api_key",
-        re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}"),
     ),
     (
         "openai_api_key",
-        re.compile(r"sk-(?!ant-)[A-Za-z0-9_-]{20,}"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-(?!ant-)[A-Za-z0-9_-]{20,}"),
     ),
-    ("cursor_api_key", re.compile(r"crsr_[A-Za-z0-9]{20,}")),
-    ("cursor_api_key", re.compile(r"key_[0-9a-fA-F]{64}")),
-    ("aws_access_key_id", re.compile(r"AKIA[0-9A-Z]{16}")),
-    ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
-    ("groq_api_key", re.compile(r"gsk_[0-9A-Za-z]{40,}")),
-    ("nvidia_api_key", re.compile(r"nvapi-[0-9A-Za-z_-]{20,}")),
+    (
+        "cursor_api_key",
+        re.compile(r"(?<![A-Za-z0-9_])crsr_[A-Za-z0-9]{20,}"),
+    ),
+    (
+        "cursor_api_key",
+        re.compile(r"(?<![A-Za-z0-9_])key_[0-9a-fA-F]{64}(?![0-9a-fA-F])"),
+    ),
+    (
+        "aws_access_key_id",
+        re.compile(r"(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![0-9A-Z])"),
+    ),
+    (
+        "google_api_key",
+        re.compile(r"(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"),
+    ),
+    (
+        "groq_api_key",
+        re.compile(r"(?<![A-Za-z0-9_])gsk_[0-9A-Za-z]{40,}"),
+    ),
+    (
+        "nvidia_api_key",
+        re.compile(r"(?<![A-Za-z0-9_-])nvapi-[0-9A-Za-z_-]{20,}"),
+    ),
     (
         "private_key_header",
         re.compile(
@@ -45,7 +66,7 @@ _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
     (
         "postgres_url_with_password",
         re.compile(
-            r"postgres(?:ql)?://[^\s:@/]+:[^\s@]+@",
+            r"postgres(?:ql)?://[^\s:@/]+:[^\s@]+@[^\s/]+",
             re.IGNORECASE,
         ),
     ),
@@ -71,7 +92,7 @@ def _path_allows_placeholder_suppression(path: str) -> bool:
     base = norm.rsplit("/", 1)[-1]
     if base == ".env.example":
         return True
-    return norm.startswith("tests/") or "/tests/" in f"/{norm}/"
+    return norm.startswith("tests/") or "/tests/" in f"/{norm}"
 
 
 def _line_has_placeholder_marker(line: str) -> bool:
@@ -88,8 +109,6 @@ def _mask_match(pattern_name: str, match: re.Match[str]) -> str:
             return "postgresql://…"
         return "postgres://…"
     prefix = text[:4]
-    if len(text) <= 4:
-        return f"{prefix}…"
     return f"{prefix}…"
 
 
@@ -148,6 +167,9 @@ def scan_added_diff_lines(diff_text: str) -> list[SecretFinding]:
         if not line.startswith("+") or line.startswith("+++"):
             if line.startswith(" ") and current_line is not None:
                 current_line += 1
+            continue
+
+        if not current_path:
             continue
 
         content = line[1:]

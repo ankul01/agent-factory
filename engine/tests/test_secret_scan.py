@@ -36,7 +36,7 @@ def _assert_no_raw_secret(text: str, raw: str) -> None:
 def _diff_adding(path: str, added_line: str, line_no: int = 1) -> str:
     return (
         f"diff --git a/{path} b/{path}\n"
-        f"@@ -0,0 +1,{max(1, len(added_line))} @@\n"
+        f"@@ -0,0 +{line_no},1 @@\n"
         f"+{added_line}\n"
     )
 
@@ -123,8 +123,11 @@ def _init_git_repo(repo_dir: Path) -> None:
         (lambda: "AIza" + ("x" * 35), "google_api_key"),
         (lambda: "gsk_" + ("a" * 40), "groq_api_key"),
         (lambda: "nvapi-" + ("x" * 20), "nvidia_api_key"),
-        (lambda: "-----BEGIN RSA PRIVATE KEY-----", "private_key_header"),
-        (lambda: "postgres://user:secret@db.example.com/db", "postgres_url_with_password"),
+        (lambda: "-----BEGIN " + "RSA PRIVATE KEY-----", "private_key_header"),
+        (
+            lambda: "postgres" + "://user:" + "secret@db.example.com/db",
+            "postgres_url_with_password",
+        ),
     ],
 )
 def test_scan_positive_per_pattern(token_builder, pattern_name: str) -> None:
@@ -144,6 +147,27 @@ def test_scan_anthropic_not_labeled_openai() -> None:
     findings = scan_added_diff_lines(_diff_adding("src/a.py", token))
     names = {f.pattern_name for f in findings}
     assert names == {"anthropic_api_key"}
+
+
+def test_scan_hyphenated_slug_not_openai_key() -> None:
+    slug = "task-os-03-pr-templates-secret-guards"
+    assert scan_added_diff_lines(_diff_adding("docs/task.md", slug)) == []
+
+
+def test_scan_ignores_sixty_five_hex_cursor_key() -> None:
+    almost = "key_" + ("a" * 65)
+    assert scan_added_diff_lines(_diff_adding("src/a.py", almost)) == []
+
+
+def test_scan_ignores_postgres_url_without_host() -> None:
+    url = "postgres://user:pass@"
+    assert scan_added_diff_lines(_diff_adding("src/a.py", url)) == []
+
+
+def test_scan_malformed_diff_without_git_header_returns_empty() -> None:
+    token = _build_github_pat()
+    diff = f"+{token}\n"
+    assert scan_added_diff_lines(diff) == []
 
 
 def test_scan_ignores_cursor_identifier_and_short_key_prefix() -> None:
@@ -216,17 +240,27 @@ def test_run_pr_review_blocks_leaked_credential_skips_llm(
     gh.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
 
     llm = MagicMock()
-    with patch("factory_engine.stages.pr_review.build_review_prompts") as build_prompts:
+    summary_file = tmp_path / "review-summary.md"
+    with (
+        patch("factory_engine.stages.pr_review.build_review_prompts") as build_prompts,
+        patch(
+            "factory_engine.llm.stage_orchestrator.run_configured_llm_stage"
+        ) as run_stage,
+    ):
         result = run_pr_review(
             target_dir=tmp_path,
             factory_dir=tmp_path,
             pr_number=1,
             github_client=gh,
             llm_client=llm,
+            summary_out=summary_file,
         )
 
     build_prompts.assert_not_called()
+    run_stage.assert_not_called()
     llm.generate.assert_not_called()
+    if summary_file.exists():
+        _assert_no_raw_secret(summary_file.read_text(encoding="utf-8"), token)
     assert result.verdict == "CHANGES_REQUESTED"
     assert result.p0_count == 1
     assert "### Secret Leak" in result.comment_body
@@ -414,12 +448,22 @@ def test_scrubbed_failure_reason_redacts_known_values_and_patterns(
 
 
 def test_failure_callbacks_use_scrubber() -> None:
+    import re
+
     engine_root = Path(__file__).resolve().parents[1]
+    failure_reason_re = re.compile(r"failure_reason\s*=\s*(.+?)(?:,|\))", re.DOTALL)
     for name in ("planner.py", "planner_revise.py"):
         src = (engine_root / "factory_engine" / "stages" / name).read_text(encoding="utf-8")
         assert "failure_reason=str(exc)" not in src
         assert "failure_reason=safe_err" not in src
         assert "_scrubbed_failure_reason" in src
+        for match in failure_reason_re.finditer(src):
+            rhs = match.group(1).strip()
+            if rhs == "None":
+                continue
+            assert rhs.startswith("_scrubbed_failure_reason("), (
+                f"failure_reason assignment must use _scrubbed_failure_reason in {name}: {rhs}"
+            )
 
 
 @respx.mock
@@ -448,7 +492,9 @@ def test_run_plan_and_run_revise_scrub_failure_callback(
     (factory_dir / "skills" / "general.md").write_text("General.", encoding="utf-8")
 
     token = _build_github_pat()
-    err_message = f"plan failed gh-secret-token-value {token}"
+    err_message = (
+        f"plan failed gh-secret-token-value sentinel-custom-cmd {token}"
+    )
 
     original_run = subprocess.run
 
@@ -487,6 +533,7 @@ def test_run_plan_and_run_revise_scrub_failure_callback(
     assert "[REDACTED]" in reason
     assert "[REDACTED:github_pat]" in reason
     _assert_no_raw_secret(reason, "gh-secret-token-value")
+    _assert_no_raw_secret(reason, "sentinel-custom-cmd")
     _assert_no_raw_secret(reason, token)
     assert len(reason) <= 500
 
@@ -525,4 +572,59 @@ def test_run_plan_and_run_revise_scrub_failure_callback(
     reason2 = payload2["failureReason"]
     assert "[REDACTED]" in reason2
     assert "[REDACTED:github_pat]" in reason2
+    _assert_no_raw_secret(reason2, "gh-secret-token-value")
+    _assert_no_raw_secret(reason2, "sentinel-custom-cmd")
+    _assert_no_raw_secret(reason2, token)
     assert len(reason2) <= 500
+
+
+@respx.mock
+def test_callback_failure_print_scrubs_secrets_planner(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.stages.planner import _send_plan_callback
+
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-leak-secret")
+    token = _build_github_pat()
+    gh = MagicMock()
+    gh.repo = "owner/repo"
+    gh.token = "gh-secret-token-value"
+
+    with patch(
+        "factory_engine.stages.planner.post_workflow_callback",
+        side_effect=RuntimeError(f"callback failed {token} cb-leak-secret"),
+    ):
+        _send_plan_callback(gh, slug="x", status="failed")
+
+    captured = capsys.readouterr().out
+    assert "Warning: callback failed" in captured
+    _assert_no_raw_secret(captured, token)
+    _assert_no_raw_secret(captured, "gh-secret-token-value")
+    _assert_no_raw_secret(captured, "cb-leak-secret")
+
+
+@respx.mock
+def test_callback_failure_print_scrubs_secrets_planner_revise(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.stages.planner_revise import _send_revise_callback
+
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-leak-secret")
+    token = _build_github_pat()
+    gh = MagicMock()
+    gh.repo = "owner/repo"
+    gh.token = "gh-secret-token-value"
+
+    with patch(
+        "factory_engine.stages.planner_revise.post_workflow_callback",
+        side_effect=RuntimeError(f"callback failed {token} cb-leak-secret"),
+    ):
+        _send_revise_callback(gh, slug="x", status="failed")
+
+    captured = capsys.readouterr().out
+    assert "Warning: callback failed" in captured
+    _assert_no_raw_secret(captured, token)
+    _assert_no_raw_secret(captured, "gh-secret-token-value")
+    _assert_no_raw_secret(captured, "cb-leak-secret")

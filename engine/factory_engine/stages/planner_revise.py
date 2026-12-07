@@ -645,5 +645,5 @@ def _send_revise_callback(
     except Exception as exc:  # noqa: BLE001
         print(
             f"[planner-revise] Warning: callback failed: "
-            f"{_scrubbed_failure_reason(str(exc))}"
+            f"{_scrubbed_failure_reason(str(exc), gh.token)}"
         )

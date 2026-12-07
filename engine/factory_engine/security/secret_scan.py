@@ -66,7 +66,7 @@ _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
     (
         "postgres_url_with_password",
         re.compile(
-            r"postgres(?:ql)?://[^\s:@/]+:[^\s@]+@[^\s/]+",
+            r"postgres(?:ql)?://[^\s:@/]+:[^\s@]+@[A-Za-z0-9\[][A-Za-z0-9._:\-\]]*",
             re.IGNORECASE,
         ),
     ),

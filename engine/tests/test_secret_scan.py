@@ -160,8 +160,11 @@ def test_scan_ignores_sixty_five_hex_cursor_key() -> None:
 
 
 def test_scan_ignores_postgres_url_without_host() -> None:
-    url = "postgres://user:pass@"
-    assert scan_added_diff_lines(_diff_adding("src/a.py", url)) == []
+    assert scan_added_diff_lines(_diff_adding("src/a.py", "postgres://user:pass@")) == []
+    assert (
+        scan_added_diff_lines(_diff_adding("src/a.py", 'url = "postgres://user:pass@"'))
+        == []
+    )
 
 
 def test_scan_malformed_diff_without_git_header_returns_empty() -> None:
@@ -593,7 +596,9 @@ def test_callback_failure_print_scrubs_secrets_planner(
 
     with patch(
         "factory_engine.stages.planner.post_workflow_callback",
-        side_effect=RuntimeError(f"callback failed {token} cb-leak-secret"),
+        side_effect=RuntimeError(
+            f"callback failed {token} cb-leak-secret {gh.token}"
+        ),
     ):
         _send_plan_callback(gh, slug="x", status="failed")
 
@@ -619,7 +624,9 @@ def test_callback_failure_print_scrubs_secrets_planner_revise(
 
     with patch(
         "factory_engine.stages.planner_revise.post_workflow_callback",
-        side_effect=RuntimeError(f"callback failed {token} cb-leak-secret"),
+        side_effect=RuntimeError(
+            f"callback failed {token} cb-leak-secret {gh.token}"
+        ),
     ):
         _send_revise_callback(gh, slug="x", status="failed")
 

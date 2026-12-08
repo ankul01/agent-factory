@@ -16,6 +16,14 @@ from factory_engine.stages.pr_review import PRReviewResult, run_pr_review
 from factory_engine.stages.trigger_coder import run_trigger_coder
 
 
+def _optional_id(cli_value: str | None, env_name: str) -> str | None:
+    """Return a non-blank id from CLI (when set) or the named environment variable."""
+    if cli_value is not None and cli_value.strip():
+        return cli_value.strip()
+    env_val = (os.environ.get(env_name) or "").strip()
+    return env_val or None
+
+
 def _stage_telemetry_env() -> tuple[str | None, str | None]:
     summary = (os.environ.get("GITHUB_STEP_SUMMARY") or "").strip() or None
     url = (os.environ.get("FACTORY_TELEMETRY_URL") or "").strip() or None
@@ -47,6 +55,24 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         default=Path("."),
         help="Path to the agent-factory repository directory (default: current directory).",
     )
+
+
+def _add_run_id_args(
+    parser: argparse.ArgumentParser,
+    *,
+    include_requirement_id: bool = False,
+) -> None:
+    parser.add_argument(
+        "--gh-run-id",
+        default=None,
+        help="Optional GitHub Actions run id (defaults to GITHUB_RUN_ID).",
+    )
+    if include_requirement_id:
+        parser.add_argument(
+            "--requirement-id",
+            default=None,
+            help="Optional orchestrator requirement UUID (defaults to REQUIREMENT_ID).",
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -102,6 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Generate plan file locally without git push, PR creation, or callback.",
             )
+            _add_run_id_args(sub)
         elif name == "revise":
             sub.add_argument(
                 "--pr-number",
@@ -139,6 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Revise plan file locally without git push, PR comment, or callback.",
             )
+            _add_run_id_args(sub)
         elif name == "trigger-coder":
             sub.add_argument(
                 "--head-ref",
@@ -192,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Use legacy Cursor client only (skip pluggable CoderRouter).",
             )
+            _add_run_id_args(sub)
         elif name == "review":
             sub.add_argument(
                 "--pr-number",
@@ -230,6 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Run review without posting PR comments or callbacks.",
             )
+            _add_run_id_args(sub, include_requirement_id=True)
         elif name == "fix-pr":
             sub.add_argument(
                 "--pr-number",
@@ -280,6 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Build prompt without calling Cursor API, GitHub comments, or callback.",
             )
+            _add_run_id_args(sub, include_requirement_id=True)
 
     return parser
 
@@ -310,10 +341,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raw_slug=(
                     args.slug if args.slug is not None else os.environ.get("RAW_SLUG", "")
                 ),
-                requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
                 model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
-                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 base_branch=args.base_branch or os.environ.get("BASE_BRANCH") or "main",
                 dry_run=args.dry_run,
                 telemetry_holder=telemetry_holder,
@@ -352,10 +383,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pr_number=int(raw_pr),
                 head_ref=head_ref,
                 comment_body=comment_body,
-                requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
                 model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
-                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 dry_run=args.dry_run,
                 telemetry_holder=telemetry_holder,
             )
@@ -398,9 +429,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             pr_number=pr_number,
             pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
             cursor_model=os.environ.get("CURSOR_MODEL", ""),
-            requirement_id=args.requirement_id or os.environ.get("REQUIREMENT_ID") or None,
+            requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
             run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+            gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
             dry_run=args.dry_run,
             max_parallel=args.max_parallel,
             use_router=not args.no_coder_router,
@@ -427,7 +458,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 test_status=args.test_status or os.environ.get("TEST_STATUS"),
                 model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
                 head_ref=os.environ.get("HEAD_REF", ""),
-                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
                 dry_run=args.dry_run,
                 summary_out=args.summary_out,
                 telemetry_holder=telemetry_holder,
@@ -483,9 +515,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.cursor_model is not None
                     else os.environ.get("CURSOR_MODEL", "")
                 ),
-                requirement_id=os.environ.get("REQUIREMENT_ID") or None,
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
-                gh_run_id=os.environ.get("GITHUB_RUN_ID") or None,
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 dry_run=args.dry_run,
                 telemetry_holder=telemetry_holder,
             )

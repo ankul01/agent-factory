@@ -356,6 +356,7 @@ def run_pr_review(
     model_override: str | None = None,
     head_ref: str = "",
     gh_run_id: str | None = None,
+    requirement_id: str | None = None,
     github_client: GitHubClient | None = None,
     llm_client: LLMClient | None = None,
     dry_run: bool = False,
@@ -571,6 +572,7 @@ def run_pr_review(
             comment_url=comment_url,
             head_ref=head_ref,
             gh_run_id=gh_run_id,
+            requirement_id=requirement_id,
         )
 
     return PRReviewResult(
@@ -609,6 +611,7 @@ def _send_review_callback(
     comment_url: str | None,
     head_ref: str = "",
     gh_run_id: str | None = None,
+    requirement_id: str | None = None,
 ) -> None:
     if "/" not in gh.repo:
         return
@@ -622,7 +625,8 @@ def _send_review_callback(
         stage="review",
         status="FAILED" if test_status == "FAILED" else "IN_REVIEW",
         prNumber=pr_number,
-        ghRunId=gh_run_id,
+        requirementId=(requirement_id or "").strip() or None,
+        ghRunId=(gh_run_id or "").strip() or None,
         ghRunUrl=run_url or None,
         testStatus=test_status,
         verdict=metrics.verdict,

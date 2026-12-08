@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+_LOG_URL_UNSET = (
+    "workflow callback skipped: FACTORY_CALLBACK_URL and ORCHESTRATOR_URL are unset"
+)
+_LOG_SECRET_UNSET = "workflow callback skipped: ORCHESTRATOR_CALLBACK_SECRET is unset"
 
 StageName = Literal["plan", "coding", "review", "deploy"]
 
@@ -71,7 +79,11 @@ def post_workflow_callback(
     """
     url = _resolve_callback_url(callback_url)
     token = (secret or os.environ.get("ORCHESTRATOR_CALLBACK_SECRET", "")).strip()
-    if not url or not token:
+    if not url:
+        logger.info("%s", _LOG_URL_UNSET)
+        return None
+    if not token:
+        logger.info("%s", _LOG_SECRET_UNSET)
         return None
 
     headers = {

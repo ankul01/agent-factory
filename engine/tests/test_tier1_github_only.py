@@ -161,11 +161,29 @@ class TestPostWorkflowCallbackSkip:
         with caplog.at_level(logging.INFO):
             assert post_workflow_callback(minimal_payload, http_client=client) is None
         client.post.assert_not_called()
-        assert _LOG_URL_UNSET in caplog.text
+        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+            ("INFO", _LOG_URL_UNSET)
+        ]
         assert _LOG_SECRET_UNSET not in caplog.text
-        assert "WARNING" not in caplog.text.upper() or "callback skipped" in caplog.text
         assert "test-secret" not in caplog.text
         assert "Authorization" not in caplog.text
+
+    def test_skips_when_url_unset_secret_not_leaked(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        minimal_payload: CallbackPayload,
+    ) -> None:
+        _clear_callback_env(monkeypatch)
+        monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "sentinel-secret-val")
+        client = MagicMock()
+        with caplog.at_level(logging.INFO):
+            assert post_workflow_callback(minimal_payload, http_client=client) is None
+        client.post.assert_not_called()
+        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+            ("INFO", _LOG_URL_UNSET)
+        ]
+        assert "sentinel-secret-val" not in caplog.text
 
     @pytest.mark.parametrize("blank", [False, True])
     def test_skips_when_secret_unset(
@@ -184,8 +202,11 @@ class TestPostWorkflowCallbackSkip:
         with caplog.at_level(logging.INFO):
             assert post_workflow_callback(minimal_payload, http_client=client) is None
         client.post.assert_not_called()
-        assert _LOG_SECRET_UNSET in caplog.text
+        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+            ("INFO", _LOG_SECRET_UNSET)
+        ]
         assert _LOG_URL_UNSET not in caplog.text
+        assert "https://factory.example/cb" not in caplog.text
 
     @respx.mock
     def test_posts_with_factory_callback_url(
@@ -207,6 +228,23 @@ class TestPostWorkflowCallbackSkip:
         assert req.headers["Content-Type"] == "application/json"
         assert _LOG_URL_UNSET not in caplog.text
         assert _LOG_SECRET_UNSET not in caplog.text
+        sent = json.loads(route.calls[0].request.content.decode("utf-8"))
+        assert "requirementId" not in sent
+        assert "ghRunId" not in sent
+        assert all(v is not None for v in sent.values())
+
+    @respx.mock
+    def test_raises_on_http_500(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        minimal_payload: CallbackPayload,
+    ) -> None:
+        url = "https://factory.example.com/api/callbacks/workflow"
+        monkeypatch.setenv("FACTORY_CALLBACK_URL", url)
+        monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "test-secret")
+        respx.post(url).mock(return_value=httpx.Response(500, text="internal error"))
+        with pytest.raises(httpx.HTTPStatusError):
+            post_workflow_callback(minimal_payload)
 
     @respx.mock
     def test_posts_with_orchestrator_url_derivation(
@@ -216,6 +254,7 @@ class TestPostWorkflowCallbackSkip:
     ) -> None:
         base = "https://orch.example/base/"
         expected = "https://orch.example/base/api/callbacks/workflow"
+        monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
         monkeypatch.setenv("ORCHESTRATOR_URL", base)
         monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "tok")
         route = respx.post(expected).mock(return_value=httpx.Response(200, json={"ok": True}))
@@ -229,6 +268,7 @@ class TestPostWorkflowCallbackSkip:
         minimal_payload: CallbackPayload,
     ) -> None:
         url = "https://orch.example/api/callbacks/workflow"
+        monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
         monkeypatch.setenv("ORCHESTRATOR_URL", url)
         monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "tok")
         route = respx.post(url).mock(return_value=httpx.Response(200, json={"ok": True}))
@@ -278,6 +318,8 @@ class TestTier1StagesOffline:
         blank_env: bool,
     ) -> None:
         monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+        monkeypatch.delenv("PLAN_PROVIDER", raising=False)
         _clear_callback_env(monkeypatch, blank=blank_env)
         _fake_git_push(monkeypatch)
         spy_results = _spy_callback(monkeypatch)
@@ -334,10 +376,13 @@ class TestTier1StagesOffline:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         deploy_mode: str,
         blank_env: bool,
     ) -> None:
         monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+        monkeypatch.delenv("PLAN_PROVIDER", raising=False)
         _clear_callback_env(monkeypatch, blank=blank_env)
         _fake_git_push(monkeypatch)
         spy_results = _spy_callback(monkeypatch)
@@ -399,6 +444,7 @@ class TestTier1StagesOffline:
         assert result.pr_number == 2
         assert spy_results.count(None) >= 1
         _assert_no_callback_http()
+        assert "Warning: callback failed" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("deploy_mode", ["local", "cloud"])
     @pytest.mark.parametrize("blank_env", [False, True])
@@ -407,6 +453,7 @@ class TestTier1StagesOffline:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         deploy_mode: str,
         blank_env: bool,
     ) -> None:
@@ -453,6 +500,7 @@ class TestTier1StagesOffline:
         assert result.cursor_agent_id == "bc_1"
         assert spy_results.count(None) >= 1
         _assert_no_callback_http()
+        assert "Warning: callback failed" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("deploy_mode", ["local", "cloud"])
     @pytest.mark.parametrize("blank_env", [False, True])
@@ -461,6 +509,7 @@ class TestTier1StagesOffline:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         deploy_mode: str,
         blank_env: bool,
     ) -> None:
@@ -506,6 +555,7 @@ class TestTier1StagesOffline:
         assert result.has_diff is True
         assert spy_results.count(None) >= 1
         _assert_no_callback_http()
+        assert "Warning: callback failed" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("deploy_mode", ["local", "cloud"])
     @pytest.mark.parametrize("blank_env", [False, True])
@@ -514,6 +564,7 @@ class TestTier1StagesOffline:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         deploy_mode: str,
         blank_env: bool,
     ) -> None:
@@ -565,6 +616,123 @@ class TestTier1StagesOffline:
         assert result.dispatched is True
         assert spy_results.count(None) >= 1
         _assert_no_callback_http()
+        assert "Warning: callback failed" not in capsys.readouterr().out
+
+
+_CLI_EXTRAS: dict[str, list[str]] = {
+    "plan": ["--requirement", "r"],
+    "revise": ["--pr-number", "1", "--head-ref", "h"],
+    "trigger-coder": [],
+    "review": ["--pr-number", "1"],
+    "fix-pr": ["--pr-number", "1", "--head-ref", "h"],
+}
+
+_CLI_STAGE_ATTR: dict[str, str] = {
+    "plan": "factory_engine.cli.run_plan",
+    "revise": "factory_engine.cli.run_revise",
+    "trigger-coder": "factory_engine.cli.run_trigger_coder",
+    "review": "factory_engine.cli.run_pr_review",
+    "fix-pr": "factory_engine.cli.run_code_fix",
+}
+
+
+def _install_cli_stage_capture(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    captured: dict[str, object],
+) -> None:
+    def fake_plan(**kwargs: object) -> object:
+        captured.update(kwargs)
+        from factory_engine.stages.planner import PlanResult
+
+        return PlanResult(
+            plan_id="p",
+            slug="s",
+            plan_path="x",
+            branch_name="plan/p",
+            pr_number=1,
+            pr_url=None,
+            open_questions_count=0,
+            model_used="m",
+            route_name="r",
+        )
+
+    def fake_revise(**kwargs: object) -> object:
+        captured.update(kwargs)
+        from factory_engine.stages.planner_revise import ReviseResult
+
+        return ReviseResult(
+            plan_id="p",
+            slug="s",
+            plan_path="docs/plans/p.md",
+            branch_name="plan/p",
+            pr_number=1,
+            commit_sha="sha",
+            comment_url=None,
+            open_questions_count=0,
+            model_used="m",
+            route_name="r",
+        )
+
+    def fake_trigger(**kwargs: object) -> object:
+        captured.update(kwargs)
+        from factory_engine.stages.trigger_coder import TriggerCoderResult
+
+        return TriggerCoderResult(
+            plan_id="p",
+            slug="s",
+            plan_path="docs/plans/p.md",
+            branch_name="cursor/x",
+            merge_commit_sha="abc",
+            cursor_agent_id="id",
+            cursor_run_id="run",
+            cursor_tracking_url="https://cursor.com/agents/id",
+        )
+
+    def fake_review(**kwargs: object) -> object:
+        captured.update(kwargs)
+        from factory_engine.stages.pr_review import PRReviewResult
+
+        return PRReviewResult(
+            pr_number=1,
+            has_diff=True,
+            comment_body="c",
+            comment_url=None,
+            verdict="APPROVED",
+            p0_count=0,
+            p1_count=0,
+            model_used=None,
+            route_name=None,
+            plan_path=None,
+        )
+
+    def fake_fix(**kwargs: object) -> object:
+        captured.update(kwargs)
+        from factory_engine.stages.code_fix import CodeFixResult
+
+        return CodeFixResult(
+            pr_number=1,
+            head_ref="feat/x",
+            slug="x",
+            trigger_source="manual",
+            attempt_number=0,
+            max_retries=2,
+            dispatched=False,
+            limit_reached=False,
+            cursor_agent_id=None,
+            cursor_run_id=None,
+            cursor_tracking_url=None,
+            comment_url=None,
+        )
+
+    stage_patch = {
+        "plan": fake_plan,
+        "revise": fake_revise,
+        "trigger-coder": fake_trigger,
+        "review": fake_review,
+        "fix-pr": fake_fix,
+    }
+    monkeypatch.setattr(_CLI_STAGE_ATTR[command], stage_patch[command])
 
 
 class TestTier1Cli:
@@ -712,75 +880,115 @@ class TestTier1Cli:
         assert captured.get("requirement_id") is None
         assert captured.get("gh_run_id") is None
 
-    def test_whitespace_cli_id_falls_through_to_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        ["plan", "revise", "trigger-coder", "review", "fix-pr"],
+    )
+    def test_whitespace_cli_id_falls_through_to_env(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        command: str,
+    ) -> None:
         monkeypatch.setenv("REQUIREMENT_ID", "req-env")
         monkeypatch.setenv("GITHUB_RUN_ID", "run-env")
         monkeypatch.delenv("FACTORY_TELEMETRY_URL", raising=False)
         captured: dict[str, object] = {}
-
-        def fake_plan(**kwargs: object) -> object:
-            captured.update(kwargs)
-            from factory_engine.stages.planner import PlanResult
-
-            return PlanResult(
-                plan_id="p",
-                slug="s",
-                plan_path="x",
-                branch_name="plan/p",
-                pr_number=1,
-                pr_url=None,
-                open_questions_count=0,
-                model_used="m",
-                route_name="r",
-            )
-
-        monkeypatch.setattr("factory_engine.cli.run_plan", fake_plan)
-        assert (
-            main(["plan", "--requirement", "r", "--requirement-id", "  ", "--gh-run-id", "  "])
-            == 0
-        )
+        _install_cli_stage_capture(monkeypatch, command, captured)
+        argv = [
+            command,
+            "--requirement-id",
+            "  ",
+            "--gh-run-id",
+            "  ",
+            *_CLI_EXTRAS[command],
+        ]
+        assert main(argv) == 0
         assert captured["requirement_id"] == "req-env"
         assert captured["gh_run_id"] == "run-env"
 
-    def test_cli_id_wins_over_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        ["plan", "revise", "trigger-coder", "review", "fix-pr"],
+    )
+    def test_cli_id_wins_over_env(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        command: str,
+    ) -> None:
         monkeypatch.setenv("REQUIREMENT_ID", "req-env")
         monkeypatch.setenv("GITHUB_RUN_ID", "run-env")
         monkeypatch.delenv("FACTORY_TELEMETRY_URL", raising=False)
         captured: dict[str, object] = {}
-
-        def fake_plan(**kwargs: object) -> object:
-            captured.update(kwargs)
-            from factory_engine.stages.planner import PlanResult
-
-            return PlanResult(
-                plan_id="p",
-                slug="s",
-                plan_path="x",
-                branch_name="plan/p",
-                pr_number=1,
-                pr_url=None,
-                open_questions_count=0,
-                model_used="m",
-                route_name="r",
-            )
-
-        monkeypatch.setattr("factory_engine.cli.run_plan", fake_plan)
-        assert (
-            main(
-                [
-                    "plan",
-                    "--requirement",
-                    "r",
-                    "--requirement-id",
-                    "req-cli",
-                    "--gh-run-id",
-                    "run-cli",
-                ]
-            )
-            == 0
-        )
+        _install_cli_stage_capture(monkeypatch, command, captured)
+        argv = [
+            command,
+            "--requirement-id",
+            "req-cli",
+            "--gh-run-id",
+            "run-cli",
+            *_CLI_EXTRAS[command],
+        ]
+        assert main(argv) == 0
         assert captured["requirement_id"] == "req-cli"
         assert captured["gh_run_id"] == "run-cli"
+
+    @respx.mock
+    def test_run_pr_review_callback_requirement_id(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        url = "https://factory.example.com/api/callbacks/workflow"
+        monkeypatch.setenv("FACTORY_CALLBACK_URL", url)
+        monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "sec")
+        monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        route = respx.post(url).mock(return_value=httpx.Response(200, json={"ok": True}))
+
+        (tmp_path / ".agent-factory.yml").write_text("deploy_mode: local\n", encoding="utf-8")
+        (tmp_path / "skills").mkdir()
+        (tmp_path / "skills" / "general.md").write_text("Rules", encoding="utf-8")
+
+        gh = MagicMock()
+        gh.repo = "o/r"
+        gh.get_pr_diff.return_value = "diff --git a/a.py b/a.py\n+x=1\n"
+        gh.get_pull_request.return_value = {"body": ""}
+        gh.comment_on_pr.return_value = {
+            "html_url": "https://github.com/o/r/pull/1#issuecomment-1"
+        }
+
+        review_md = "## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"
+        respx.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-4-hydrogen:generateContent"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": review_md}]}}]},
+            )
+        )
+
+        run_pr_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=1,
+            github_client=gh,
+            llm_client=_reviewer_client(),
+            requirement_id="req-1",
+        )
+        sent = json.loads(route.calls[0].request.content.decode("utf-8"))
+        assert sent["requirementId"] == "req-1"
+
+        route.reset()
+        run_pr_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=1,
+            github_client=gh,
+            llm_client=_reviewer_client(),
+            requirement_id="   ",
+        )
+        sent2 = json.loads(route.calls[0].request.content.decode("utf-8"))
+        assert "requirementId" not in sent2
 
     @respx.mock
     def test_review_callback_includes_requirement_id(

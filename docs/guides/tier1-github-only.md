@@ -17,6 +17,8 @@ Run the full Agent Factory pipeline—plan, revise, code, review, and fix—usin
 
 `GH_TOKEN` / `GITHUB_TOKEN` is already supplied by GitHub Actions (`github.token`) in the reusable workflows. **Do not** create a separate personal access token secret for routine factory runs.
 
+- In **fresh repositories**, enable **Settings → Actions → General → Workflow permissions → Read and write permissions** and **Allow GitHub Actions to create and approve pull requests** so `GITHUB_TOKEN` can open plan and feature pull requests.
+
 ## Do not set (orchestrator / dashboard)
 
 Leave these **unset** or blank in GitHub Actions (and locally) for Tier-1:

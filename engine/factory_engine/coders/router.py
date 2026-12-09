@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -186,7 +187,7 @@ class CoderRouter:
             if errors:
                 self.fallback_occurred = True
                 self.fallback_from = failed_providers[0] if failed_providers else None
-            return result
+            return replace(result, model=effective_model)
 
         detail = "; ".join(errors) if errors else "no providers configured"
         if last_exc is not None:

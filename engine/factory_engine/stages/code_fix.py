@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import httpx
 
+from factory_engine.coders.base import format_coder_model_used
 from factory_engine.coders.router import CoderRouter
 from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
 from factory_engine.github.api import GitHubClient
@@ -378,6 +379,9 @@ def run_code_fix(
         cursor_agent_id=launch.agent_id,
         cursor_run_id=launch.run_id,
         cursor_tracking_url=launch.tracking_url,
+        model_used=format_coder_model_used(
+            launch.provider, launch.model or router.last_used_model
+        ),
     )
 
     agent_id = launch.agent_id
@@ -414,6 +418,7 @@ def _send_fix_callback(
     cursor_run_id: str | None = None,
     cursor_tracking_url: str | None = None,
     failure_reason: str | None = None,
+    model_used: str | None = None,
 ) -> None:
     if "/" not in repo:
         return
@@ -433,6 +438,7 @@ def _send_fix_callback(
         cursorRunId=cursor_run_id,
         cursorTrackingUrl=cursor_tracking_url,
         failureReason=failure_reason,
+        modelUsed=model_used,
     )
     try:
         post_workflow_callback(payload)

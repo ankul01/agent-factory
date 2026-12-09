@@ -10,7 +10,7 @@ from typing import Literal
 
 import httpx
 
-from factory_engine.coders.base import CoderResult
+from factory_engine.coders.base import CoderResult, format_coder_model_used
 from factory_engine.coders.router import CoderRouter
 from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
 from factory_engine.cursor.client import (
@@ -374,6 +374,9 @@ def run_trigger_coder(
                 cursor_agent_id=launch.agent_id,
                 cursor_run_id=launch.run_id,
                 cursor_tracking_url=launch.tracking_url,
+                model_used=format_coder_model_used(
+                    launch.provider, launch.model or router.last_used_model
+                ),
             )
             dispatched.append(
                 {
@@ -498,6 +501,9 @@ def run_trigger_coder(
         cursor_agent_id=launch.agent_id,
         cursor_run_id=launch.run_id,
         cursor_tracking_url=launch.tracking_url,
+        model_used=format_coder_model_used(
+            launch.provider, launch.model or router.last_used_model
+        ),
     )
 
     return TriggerCoderResult(
@@ -551,12 +557,14 @@ def _dispatch_coder(
             model=model,
             auto_create_pr=True,
         )
+        legacy_model = model.strip() if isinstance(model, str) and model.strip() else None
         return CoderResult(
             provider="cursor",
             agent_id=launch.agent_id,
             run_id=launch.run_id,
             tracking_url=launch.tracking_url,
             branch_name=launch.branch_name,
+            model=legacy_model,
         )
 
     logger.info("Dispatching coder via CoderRouter (use_router=true)")
@@ -632,6 +640,7 @@ def _send_coding_callback(
     cursor_run_id: str | None = None,
     cursor_tracking_url: str | None = None,
     failure_reason: str | None = None,
+    model_used: str | None = None,
 ) -> None:
     if "/" not in repo:
         return
@@ -652,6 +661,7 @@ def _send_coding_callback(
         cursorRunId=cursor_run_id,
         cursorTrackingUrl=cursor_tracking_url,
         failureReason=failure_reason,
+        modelUsed=model_used,
     )
     try:
         post_workflow_callback(payload)

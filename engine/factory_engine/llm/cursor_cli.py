@@ -42,6 +42,9 @@ def invoke_cursor_cli_plan_review(
     if not agent_bin:
         raise CursorCliUnavailable("agent binary not found on PATH")
 
+    if len(prompt.encode("utf-8")) > 120_000:
+        raise CursorCliFallbackError("Cursor CLI prompt exceeds argv byte limit")
+
     config_dir = tempfile.mkdtemp(prefix="af-cursor-")
     try:
         env = {**os.environ, "CURSOR_CONFIG_DIR": config_dir}
@@ -71,6 +74,10 @@ def invoke_cursor_cli_plan_review(
             )
         except subprocess.TimeoutExpired as exc:
             raise CursorCliFallbackError("CLI subprocess timed out") from exc
+        except OSError as exc:
+            raise CursorCliFallbackError(
+                f"Cursor CLI subprocess failed ({type(exc).__name__}, errno={exc.errno})"
+            ) from exc
 
         if proc.returncode == 0:
             stdout = (proc.stdout or "").strip()

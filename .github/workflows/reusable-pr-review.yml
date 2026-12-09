@@ -136,9 +136,10 @@ jobs:
           if curl --connect-timeout 15 --max-time 60 --retry 3 -fsSL https://cursor.com/install -o "$TMP_INSTALLER" \
             && [ -s "$TMP_INSTALLER" ] \
             && head -n 1 "$TMP_INSTALLER" | grep -qE '^#!/'; then
-            if bash "$TMP_INSTALLER"; then
-              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-              if ! PATH="$HOME/.local/bin:$PATH" agent --version; then
+            if timeout 120 bash "$TMP_INSTALLER"; then
+              if PATH="$HOME/.local/bin:$PATH" agent --version; then
+                echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              else
                 echo "::warning::Cursor agent CLI verification failed; falling back to HTTP LLM routes."
               fi
             else

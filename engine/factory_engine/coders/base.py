@@ -23,6 +23,22 @@ class CoderResult:
     run_id: str | None = None
     tracking_url: str | None = None
     branch_name: str | None = None
+    model: str | None = None
+
+
+def format_coder_model_used(provider: str | None, model: str | None) -> str | None:
+    """Encode provider and model for workflow callback ``modelUsed``."""
+    prov = provider.strip() if isinstance(provider, str) and provider.strip() else None
+    mod = model.strip() if isinstance(model, str) and model.strip() else None
+    if mod is not None and "/" in mod:
+        return mod
+    if prov is not None and mod is not None:
+        return f"{prov}/{mod}"
+    if mod is not None:
+        return mod
+    if prov is not None:
+        return prov
+    return None
 
 
 @runtime_checkable

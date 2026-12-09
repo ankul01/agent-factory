@@ -160,6 +160,7 @@ def test_run_trigger_coder_launches_agent_and_posts_callback(
         "cursorAgentId": "bc_12345",
         "cursorRunId": "run_999",
         "cursorTrackingUrl": "https://cursor.com/agents/bc_12345",
+        "modelUsed": "cursor/claude-4-sonnet",
     }
     assert "prNumber" not in cb_payload
 

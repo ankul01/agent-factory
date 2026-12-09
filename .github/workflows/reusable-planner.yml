@@ -40,11 +40,25 @@ on:
         required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
+    outputs:
+      plan_review_ready:
+        description: "Whether the generated plan PR is ready for automated plan review"
+        value: ${{ jobs.plan.outputs.plan_review_ready }}
+      pr_number:
+        description: "Pull request number for the generated plan"
+        value: ${{ jobs.plan.outputs.pr_number }}
+      head_ref:
+        description: "Head branch name for the generated plan PR"
+        value: ${{ jobs.plan.outputs.head_ref }}
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    outputs:
+      plan_review_ready: ${{ steps.generate.outputs.plan_review_ready }}
+      pr_number: ${{ steps.generate.outputs.pr_number }}
+      head_ref: ${{ steps.generate.outputs.head_ref }}
     permissions:
       contents: write
       pull-requests: write
@@ -74,6 +88,7 @@ jobs:
           cache-dependency-glob: "factory/engine/pyproject.toml"
 
       - name: Generate draft plan and open PR via factory-engine
+        id: generate
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}

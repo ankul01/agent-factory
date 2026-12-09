@@ -35,3 +35,15 @@ jobs:
       model: ${{ inputs.model }}
       requirement_id: ${{ inputs.requirement_id }}
     secrets: inherit
+
+  plan-review:
+    needs: plan
+    if: needs.plan.outputs.plan_review_ready == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-plan-review.yml@main
+    secrets: inherit
+    with:
+      pr_number: "${{ needs.plan.outputs.pr_number }}"
+      head_ref: ${{ needs.plan.outputs.head_ref }}

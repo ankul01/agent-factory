@@ -330,6 +330,48 @@ stages:
 
 
 @respx.mock
+def test_ollama_403_aborts_stage_chain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
+        return_value=httpx.Response(403, text="forbidden")
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "no"}]}}]},
+        )
+    )
+    with pytest.raises(LLMError):
+        run_configured_llm_stage(
+            config=load_config(tmp_path),
+            stage="plan",
+            llm=_planner_llm_client(),
+            system_prompt="sys",
+            user_prompt="user",
+            telemetry_stage_name="planner",
+        )
+    assert ollama.call_count == 1
+    assert gemini.call_count == 0
+
+
+@respx.mock
 def test_ollama_404_fails_over_to_gemini(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -368,6 +410,181 @@ stages:
     )
     assert outcome is not None
     assert outcome.text == "fallback plan"
+    assert ollama.call_count == 1
+    assert gemini.call_count == 1
+
+
+@respx.mock
+def test_ollama_400_fails_over_to_gemini(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
+        return_value=httpx.Response(400, text="bad request")
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "after 400"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "after 400"
+    assert ollama.call_count == 1
+    assert gemini.call_count == 1
+
+
+@respx.mock
+def test_ollama_410_fails_over_to_gemini(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
+        return_value=httpx.Response(410, text="gone")
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "after 410"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "after 410"
+    assert ollama.call_count == 1
+    assert gemini.call_count == 1
+
+
+@respx.mock
+def test_ollama_empty_choices_fails_over_to_gemini(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": []})
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "after empty choices"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "after empty choices"
+    assert ollama.call_count == 1
+    assert gemini.call_count == 1
+
+
+@respx.mock
+def test_ollama_empty_content_fails_over_to_gemini(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "   "}}]},
+        )
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "after empty content"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "after empty content"
     assert ollama.call_count == 1
     assert gemini.call_count == 1
 
@@ -466,9 +683,10 @@ def test_custom_cli_aider_style_argv_no_shell(
         with patch(
             "factory_engine.coders.git_ops.open_feature_pr",
             return_value="https://github.com/o/r/pull/2",
-        ):
+        ) as open_pr_mock:
             with patch("factory_engine.coders.custom_cli.subprocess.run", side_effect=_track_run):
                 CustomCliCoder().dispatch(default_task_context)
+    open_pr_mock.assert_called_once()
     for path in prompt_paths:
         assert not os.path.exists(path)
 

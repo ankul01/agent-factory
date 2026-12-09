@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
+import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { StatusBadge } from "./StatusBadge";
 import type { ProjectOption } from "./NewRequirementModal";
 import {
@@ -101,6 +102,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
   }, [items, selectedProjectId]);
 
   const queueCount = sortedForProject.length;
+  const hasProjects = projects.length > 0;
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -346,12 +348,15 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
           </div>
         )}
 
-        {selectedProjectId === "all" && (
+        {!hasProjects && <EmptyProjectsOnboarding />}
+
+        {hasProjects && selectedProjectId === "all" && (
           <p className="text-sm text-slate-600">
             Select a project to use <strong>Trigger Next</strong>.
           </p>
         )}
 
+        {hasProjects && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-900">Quick add</h2>
           <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => void handleQuickAdd(e)}>
@@ -413,6 +418,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
             </button>
           </form>
         </section>
+        )}
 
         <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-200 px-4 py-3">

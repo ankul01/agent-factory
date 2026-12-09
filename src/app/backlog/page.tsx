@@ -16,22 +16,7 @@ export default async function BacklogPage() {
   }
 
   const db = getDb();
-  let projectRows = await db.select().from(projects).orderBy(asc(projects.id));
-  if (projectRows.length === 0) {
-    await db
-      .insert(projects)
-      .values({
-        name: "Task Manager",
-        repoOwner: "ankul01",
-        repoName: "task-manager",
-        defaultBranch: "main",
-        plannerWorkflow: "planner.yml",
-      })
-      .onConflictDoNothing({
-        target: [projects.repoOwner, projects.repoName],
-      });
-    projectRows = await db.select().from(projects).orderBy(asc(projects.id));
-  }
+  const projectRows = await db.select().from(projects).orderBy(asc(projects.id));
 
   const initialProjects: ProjectOption[] = projectRows.map((p) => ({
     id: p.id,

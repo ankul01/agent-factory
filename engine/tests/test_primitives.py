@@ -218,6 +218,46 @@ def test_missing_adr_and_traversal(tmp_path: Path) -> None:
         validate_primitives(tmp_path)
 
 
+def test_adr_h3_decision_heading_excluded(tmp_path: Path) -> None:
+    decisions = tmp_path / "docs" / "decisions"
+    decisions.mkdir(parents=True)
+    (decisions / "0001-h3.md").write_text(
+        "---\nstatus: active\n---\n\n"
+        "### Decision\n\n- must not appear\n\n"
+        "## Decision\n\n- level two appears\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".agent-factory").mkdir()
+    (tmp_path / ".agent-factory" / "primitives.yaml").write_text(
+        "domains:\n  - id: d\n    name: n\n    description: d\n    paths: [a.py]\n"
+        "    adrs: [docs/decisions/0001-h3.md]\n",
+        encoding="utf-8",
+    )
+    block = render_primitives_context(tmp_path, match_mode="all")
+    assert "level two appears" in block
+    assert "must not appear" not in block
+
+
+def test_adr_symlink_escape_raises(tmp_path: Path) -> None:
+    outside = tmp_path.parent / f"outside-{tmp_path.name}.md"
+    outside.write_text(
+        "---\nstatus: active\n---\n\n## Decision\n\n- outside\n",
+        encoding="utf-8",
+    )
+    decisions = tmp_path / "docs" / "decisions"
+    decisions.mkdir(parents=True)
+    link = decisions / "0001-link.md"
+    link.symlink_to(outside)
+    (tmp_path / ".agent-factory").mkdir()
+    (tmp_path / ".agent-factory" / "primitives.yaml").write_text(
+        "domains:\n  - id: d\n    name: n\n    description: d\n    paths: [a.py]\n"
+        "    adrs: [docs/decisions/0001-link.md]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PrimitivesValidationError, match="escapes target_dir"):
+        validate_primitives(tmp_path)
+
+
 def test_adr_status_and_superseded_rendering(tmp_path: Path) -> None:
     _write_fixture_tree(tmp_path)
     superseded = tmp_path / "docs" / "decisions" / "0002-super.md"
@@ -452,6 +492,32 @@ def test_run_pr_review_injects_primitives_once(tmp_path: Path) -> None:
     )
     assert result.has_diff is True
     assert captured["user_prompt"].count("nextRequirementStatus") == 1
+
+
+def test_run_pr_review_broken_catalog_on_clean_diff(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory").mkdir()
+    (tmp_path / ".agent-factory" / "primitives.yaml").write_text("domains: [bad", encoding="utf-8")
+    diff = (
+        "diff --git a/src/lib/status.ts b/src/lib/status.ts\n"
+        "--- a/src/lib/status.ts\n+++ b/src/lib/status.ts\n"
+        "+const x = 1;\n"
+    )
+    gh = MagicMock()
+    gh.repo = None
+    gh.get_pr_diff.return_value = diff
+    llm = MagicMock()
+
+    with pytest.raises(PrimitivesValidationError):
+        run_pr_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=3,
+            pr_body="No plan",
+            github_client=gh,
+            llm_client=llm,
+            dry_run=True,
+        )
+    llm.generate.assert_not_called()
 
 
 def test_run_pr_review_secret_skips_broken_catalog(tmp_path: Path) -> None:

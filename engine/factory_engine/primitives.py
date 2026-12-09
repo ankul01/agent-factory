@@ -16,7 +16,7 @@ TRUNCATION_MARKER = "...[primitives context truncated]..."
 ADR_NAME_RE = re.compile(r"^(\d{4})-.+\.md$")
 _DOMAIN_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MAX_ADR_READ_CHARS = 65_536
-_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 
 
 class PrimitivesValidationError(ValueError):
@@ -159,11 +159,10 @@ def _read_adr_file(adr_path: Path, target_root: Path, repo_rel: str) -> tuple[st
         )
     if not resolved.is_file():
         raise PrimitivesValidationError(f"missing ADR file: {repo_rel}")
-    raw = resolved.read_text(encoding="utf-8", errors="replace")
+    with resolved.open(encoding="utf-8", errors="replace") as handle:
+        raw = handle.read(_MAX_ADR_READ_CHARS)
     if raw.startswith("\ufeff"):
         raw = raw[1:]
-    if len(raw) > _MAX_ADR_READ_CHARS:
-        raw = raw[:_MAX_ADR_READ_CHARS]
     frontmatter, body = _split_frontmatter(raw)
     if frontmatter is None:
         raise PrimitivesValidationError(
@@ -184,8 +183,9 @@ def _extract_adr_bullets(body: str) -> list[str]:
     for line in body.splitlines():
         heading = _HEADING_RE.match(line)
         if heading:
-            title = heading.group(1).strip()
-            in_section = title in allowed
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            in_section = level == 2 and title in allowed
             continue
         if not in_section:
             continue

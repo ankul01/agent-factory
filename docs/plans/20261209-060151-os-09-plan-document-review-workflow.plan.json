@@ -1,0 +1,35 @@
+{
+  "plan_id": "20261209-060151-os-09-plan-document-review-workflow",
+  "slug": "os-09-plan-document-review-workflow",
+  "requirement": "Add a one-level AI document review for plan PRs only (head plan/*, file under docs/plans/**). Reuse stages.review routing, comment on the PR, and do not auto-merge, approve, fix, or revise. Add plan-review.yml and reusable-plan-review.yml. Skip seed stubs. Keep pr-review.yml unchanged. Human commits the protected workflow files.",
+  "tasks": [
+    {
+      "id": "task-plan-document-review",
+      "title": "Add plan-document review stage and workflows",
+      "type": "general",
+      "description": "Add factory-engine review-plan using stages.review, deterministic stub and protected-path checks, and a PR comment. Add plan-review.yml and reusable-plan-review.yml. Call the reusable workflow from planner.yml only when the plan file is not a stub. Classify plan-review.yml as ignored in classifyWorkflowStage. Do not change pr-review.yml, schema, or proxy. A human commits the workflow files because coder protected-path enforcement must stay fail-closed.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/stages/plan_review.py",
+        "engine/factory_engine/stages/planner.py",
+        "engine/factory_engine/cli.py",
+        "engine/tests/test_plan_review.py",
+        "src/lib/status.ts",
+        "src/lib/status.test.ts",
+        ".github/workflows/plan-review.yml",
+        ".github/workflows/reusable-plan-review.yml",
+        ".github/workflows/planner.yml",
+        ".github/workflows/reusable-planner.yml"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Code PRs still use pr-review.yml and plan/* heads still skip that workflow",
+        "review-plan comments on a non-stub plan/* PR and skips the seed stub without an LLM call",
+        "Protected paths in the plan text are [P0] and the verdict is CHANGES_REQUESTED",
+        "No callback, no codingTasks insert, and plan-review.yml classifies as ignored",
+        "No auto-fix, auto-revise, auto-approve, or auto-merge steps",
+        "Engine pytest, ruff, npm lint, tsc, build, and npm test pass"
+      ]
+    }
+  ]
+}

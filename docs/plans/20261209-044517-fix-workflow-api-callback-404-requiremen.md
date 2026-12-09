@@ -2,7 +2,7 @@
 plan_id: 20261209-044517-fix-workflow-api-callback-404-requiremen
 status: draft
 created_at: 2026-12-09T04:45:17Z
-revised_at: "2026-12-09T05:21:29Z"
+revised_at: "2026-12-09T05:25:11Z"
 ---
 
 # Draft Plan: 20261209-044517-fix-workflow-api-callback-404-requiremen
@@ -110,7 +110,7 @@ Do not change `src/app/api/callbacks/workflow/route.ts`. AC7–AC10 are the rout
 {
   "plan_id": "20261209-044517-fix-workflow-api-callback-404-requiremen",
   "slug": "fix-workflow-api-callback-404-requiremen",
-  "requirement": "The manual /fix workflow callback to POST /api/callbacks/workflow returns 404 Requirement not found because factory-engine fix-pr sends no requirement id and builds the wrong slug from cursor/implement-<timestamp>-<slug> branch names. Forward optional REQUIREMENT_ID from reusable-code-fix.yml and send the corrected requirement slug so a /fix callback returns 200 and updates the coding-task job status.",
+  "requirement": "The manual /fix workflow callback to POST /api/callbacks/workflow returns 404 Requirement not found because factory-engine fix-pr sends no requirement id and builds the wrong slug from cursor/implement-<timestamp>-<slug> branch names. When REQUIREMENT_ID or --requirement-id parses as a UUID, emit the canonical requirementId; when it is blank or invalid, omit requirementId and send the corrected requirement slug so a /fix callback returns 200 and updates the existing coding-task row. Do not edit .github/workflows/** in this autonomous PR; adding optional inputs.requirement_id and env REQUIREMENT_ID on reusable-code-fix.yml is a separate manual follow-up.",
   "tasks": [
     {
       "id": "task-fix-callback-requirement-match",

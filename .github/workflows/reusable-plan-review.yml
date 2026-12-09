@@ -1,0 +1,118 @@
+name: Reusable Plan Document Review
+
+on:
+  workflow_call:
+    inputs:
+      factory_ref:
+        description: "Agent Factory branch/tag"
+        required: false
+        type: string
+        default: "main"
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      head_ref:
+        description: "Optional PR head ref"
+        required: false
+        type: string
+        default: ""
+      base_ref:
+        description: "Optional PR base ref"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      GEMINI_API_KEY:
+        required: false
+      NVIDIA_API_KEY:
+        required: false
+      GROQ_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      CURSOR_API_KEY:
+        required: false
+
+jobs:
+  plan-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout target PR head
+        uses: actions/checkout@v4
+        with:
+          path: target
+          ref: ${{ inputs.head_ref }}
+          fetch-depth: 0
+
+      - name: Checkout agent-factory engine
+        uses: actions/checkout@v4
+        with:
+          repository: ankul01/agent-factory
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          sparse-checkout: |
+            engine
+            skills
+            .agent-factory/prompts
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "factory/engine/pyproject.toml"
+
+      - name: Install Cursor CLI for headless PR review
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$CURSOR_API_KEY" ]; then
+            echo "CURSOR_API_KEY not set; skipping Cursor CLI install."
+            exit 0
+          fi
+          set -o pipefail
+          TMP_INSTALLER=$(mktemp)
+          trap 'rm -f "$TMP_INSTALLER"' EXIT
+          if curl --connect-timeout 15 --max-time 60 --retry 3 -fsSL https://cursor.com/install -o "$TMP_INSTALLER" \
+            && [ -s "$TMP_INSTALLER" ] \
+            && head -n 1 "$TMP_INSTALLER" | grep -qE '^#!/'; then
+            if timeout 120 bash "$TMP_INSTALLER"; then
+              if PATH="$HOME/.local/bin:$PATH" agent --version; then
+                echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              else
+                echo "::warning::Cursor agent CLI verification failed; falling back to HTTP LLM routes."
+              fi
+            else
+              echo "::warning::Cursor CLI installation failed; falling back to HTTP LLM routes."
+            fi
+          else
+            echo "::warning::Cursor CLI installer download/verification failed; falling back to HTTP LLM routes."
+          fi
+
+      - name: Run plan document review via factory-engine
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_REF: ${{ inputs.head_ref }}
+          BASE_REF: ${{ inputs.base_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        shell: bash
+        run: |
+          uv run --project ../factory/engine factory-engine review-plan \
+            --target-dir . \
+            --factory-dir ../factory \
+            --pr-number "$PR_NUMBER"

@@ -1,0 +1,37 @@
+name: Plan Document Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["docs/plans/**"]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: plan-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan-review-on-pr:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'plan/') && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-plan-review.yml@main
+    secrets: inherit
+    with:
+      pr_number: "${{ github.event.pull_request.number }}"
+      head_ref: ${{ github.head_ref }}
+      base_ref: ${{ github.base_ref }}
+
+  plan-review-on-comment:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && github.actor == github.repository_owner && startsWith(github.event.comment.body, '/review-plan')
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-plan-review.yml@main
+    secrets: inherit
+    with:
+      pr_number: "${{ github.event.issue.number }}"
+      head_ref: ""
+      base_ref: ""

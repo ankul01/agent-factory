@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: "main"
+      requirement_id:
+        description: "Optional orchestrator requirement UUID"
+        required: false
+        type: string
+        default: ""
     secrets:
       CURSOR_API_KEY:
         required: false
@@ -107,6 +112,7 @@ jobs:
           HEAD_REF: ${{ steps.pr_info.outputs.head_ref }}
           COMMENT_BODY: ${{ inputs.comment_body }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
+          REQUIREMENT_ID: ${{ inputs.requirement_id }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}

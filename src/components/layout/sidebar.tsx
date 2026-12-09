@@ -66,10 +66,15 @@ export function Sidebar({
             router.push(value === "all" ? "/" : `/projects/${value}`);
           }}
         >
-          <SelectTrigger aria-label="Workspace repository" className="h-auto min-h-11 text-xs">
-            <div className="flex min-w-0 items-center gap-2">
+          <SelectTrigger
+            aria-label="Workspace repository"
+            className="h-auto min-h-11 min-w-0 overflow-hidden text-xs"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <GitBranch className="size-3.5 shrink-0" />
-              <SelectValue />
+              <span className="truncate">
+                <SelectValue />
+              </span>
             </div>
           </SelectTrigger>
           <SelectContent>
@@ -145,7 +150,7 @@ export function Sidebar({
             <p>Admin session</p>
             <p className="truncate text-[10px] text-muted-foreground">Signed in as {username}</p>
           </div>
-          <div className="ml-auto flex shrink-0">
+          <div className="af-admin-actions ml-auto flex shrink-0">
             <ThemeToggle />
             <Button
               type="button"

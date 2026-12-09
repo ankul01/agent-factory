@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { cookies } from "next/headers";
 import { ThemeProvider, type Theme } from "@/components/layout/theme-provider";
+import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
 const geist = Geist({
@@ -27,7 +28,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const cookieStore = await cookies();
-  const theme: Theme = cookieStore.get("af-theme")?.value === "light" ? "light" : "dark";
+  // Light until page skins land. This PR merges to main ahead of that pass.
+  const theme: Theme = cookieStore.get("af-theme")?.value === "dark" ? "dark" : "light";
 
   return (
     <html
@@ -36,7 +38,10 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
-        <ThemeProvider initialTheme={theme}>{children}</ThemeProvider>
+        <ThemeProvider initialTheme={theme}>
+          {children}
+          <Toaster />
+        </ThemeProvider>
       </body>
     </html>
   );

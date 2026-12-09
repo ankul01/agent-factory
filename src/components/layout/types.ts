@@ -1,8 +1,12 @@
+/** Sidebar mission badge: requirements that need attention. Backlog is counted separately. */
 export const MISSION_ACTION_STATUSES = [
   "AWAITING_PLAN_APPROVAL",
   "IN_REVIEW",
   "FAILED",
 ] as const;
+
+/** Sidebar backlog badge counts only this status. */
+export const BACKLOG_COUNT_STATUS = "BACKLOG";
 
 export interface ShellProject {
   id: number;

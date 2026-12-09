@@ -10,18 +10,20 @@ import { RequirementsTable, type RequirementListItem } from "./RequirementsTable
 interface DashboardClientProps {
   initialProjects: ProjectOption[];
   initialRequirements: RequirementListItem[];
+  openComposer?: boolean;
 }
 
 export function DashboardClient({
   initialProjects,
   initialRequirements,
+  openComposer = false,
 }: DashboardClientProps) {
   const router = useRouter();
   const [projects] = useState<ProjectOption[]>(initialProjects);
   const [requirements, setRequirements] =
     useState<RequirementListItem[]>(initialRequirements);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
-  const [modalOpen, setModalOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(openComposer && initialProjects.length > 0);
   const [refreshing, setRefreshing] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -105,6 +107,20 @@ export function DashboardClient({
     router.push("/login");
     router.refresh();
   };
+
+  useEffect(() => {
+    if (!openComposer) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("compose") !== "1") {
+      return;
+    }
+    params.delete("compose");
+    const next = params.toString();
+    const path = window.location.pathname;
+    window.history.replaceState(null, "", next ? `${path}?${next}` : path);
+  }, [openComposer]);
 
   useEffect(() => {
     const openComposer = () => {

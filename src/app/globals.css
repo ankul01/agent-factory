@@ -545,21 +545,6 @@
   color: var(--muted-foreground);
   font-size: 9px;
 }
-.af-demo {
-  position: fixed;
-  right: 14px;
-  bottom: 12px;
-  z-index: 40;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 8px;
-  font-size: 9px;
-  box-shadow: var(--shadow-subtle);
-}
 .af-empty {
   display: grid;
   place-items: center;
@@ -960,7 +945,6 @@
 }
 .af-budget div {
   height: 100%;
-  width: 66%;
   background: var(--success);
 }
 .af-wizard-steps {
@@ -996,6 +980,11 @@
 }
 .af-shell[data-collapsed="true"] .af-admin {
   flex-direction: column;
+}
+.af-shell[data-collapsed="true"] .af-admin-actions {
+  flex-direction: column;
+  align-items: center;
+  margin-left: 0;
 }
 .af-shell[data-collapsed="true"] .af-admin button {
   margin: 0;
@@ -1303,12 +1292,6 @@
   .analytics-metrics .af-metric:last-child {
     grid-column: 1/-1;
   }
-}
-/* Keep prototype controls in document flow, clear of sticky review actions. */
-.af-demo {
-  position: static;
-  width: fit-content;
-  margin: 0 20px 15px auto;
 }
 @media (min-width: 768px) and (max-width: 900px) {
   .af-shell,

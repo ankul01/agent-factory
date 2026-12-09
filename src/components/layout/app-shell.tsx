@@ -5,6 +5,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { workspaceTitle } from "@/components/layout/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -12,7 +18,8 @@ import { TopBar } from "@/components/layout/top-bar";
 import type { ShellData } from "@/components/layout/types";
 
 function persistCollapsed(collapsed: boolean) {
-  document.cookie = `af-sidebar=${collapsed ? "1" : "0"}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `af-sidebar=${collapsed ? "1" : "0"}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
 }
 
 export function AppShell({
@@ -30,6 +37,7 @@ export function AppShell({
   const [mobile, setMobile] = useState(false);
   const [guide, setGuide] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -42,26 +50,19 @@ export function AppShell({
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    if (pathname !== "/" || projects.length === 0) {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("compose") !== "1") {
-      return;
-    }
-    window.dispatchEvent(new Event("af:new-requirement"));
-    params.delete("compose");
-    const next = params.toString();
-    window.history.replaceState(null, "", next ? `/?${next}` : "/");
-  }, [pathname, projects.length]);
-
   const signOut = async () => {
     setSigningOut(true);
+    setSignOutError(null);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        setSignOutError("Sign-out did not complete. Your session is still active.");
+        return;
+      }
       router.push("/login");
       router.refresh();
+    } catch {
+      setSignOutError("Sign-out did not complete. Your session is still active.");
     } finally {
       setSigningOut(false);
     }
@@ -87,7 +88,10 @@ export function AppShell({
     onSignOut: () => {
       void signOut();
     },
-    onOpenGuide: () => setGuide(true),
+    onOpenGuide: () => {
+      setMobile(false);
+      setGuide(true);
+    },
   };
 
   return (
@@ -115,6 +119,22 @@ export function AppShell({
           onCreateRequirement={createRequirement}
         />
         <div className="af-content">
+          {signOutError && (
+            <div role="alert" className="af-error mb-4">
+              <span>{signOutError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={signingOut}
+                onClick={() => {
+                  void signOut();
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {children}
           <footer className="af-footer">
             <span className="flex items-center gap-2">
@@ -133,13 +153,13 @@ export function AppShell({
         projects={projects}
         requirements={requirements}
       />
-      <Dialog open={mobile} onOpenChange={setMobile}>
-        <DialogContent>
-          <DialogTitle>Agent Factory</DialogTitle>
-          <DialogDescription>Workspace navigation</DialogDescription>
+      <Sheet open={mobile} onOpenChange={setMobile}>
+        <SheetContent side="left" className="w-[260px] overflow-y-auto p-0">
+          <SheetTitle className="sr-only">Agent Factory</SheetTitle>
+          <SheetDescription className="sr-only">Workspace navigation</SheetDescription>
           <Sidebar {...sidebarProps} onNavigate={() => setMobile(false)} />
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
       <Dialog open={guide} onOpenChange={setGuide}>
         <DialogContent>
           <DialogTitle>Tier-1 · GitHub-Only</DialogTitle>

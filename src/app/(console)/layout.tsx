@@ -2,7 +2,11 @@ import { asc, count, desc, eq, inArray } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { AppShell } from "@/components/layout/app-shell";
-import { MISSION_ACTION_STATUSES, type ShellData } from "@/components/layout/types";
+import {
+  BACKLOG_COUNT_STATUS,
+  MISSION_ACTION_STATUSES,
+  type ShellData,
+} from "@/components/layout/types";
 import { getDb } from "@/db";
 import { projects, requirements } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
@@ -42,7 +46,10 @@ export default async function ConsoleLayout({
       .from(requirements)
       .orderBy(desc(requirements.createdAt))
       .limit(100),
-    db.select({ value: count() }).from(requirements).where(eq(requirements.status, "BACKLOG")),
+    db
+      .select({ value: count() })
+      .from(requirements)
+      .where(eq(requirements.status, BACKLOG_COUNT_STATUS)),
     db
       .select({ value: count() })
       .from(requirements)

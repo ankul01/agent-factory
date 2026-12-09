@@ -15,7 +15,8 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 function persistTheme(theme: Theme) {
   document.documentElement.classList.toggle("dark", theme === "dark");
   document.documentElement.style.colorScheme = theme;
-  document.cookie = `af-theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `af-theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
 }
 
 export function ThemeProvider({

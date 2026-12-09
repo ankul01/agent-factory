@@ -22,8 +22,11 @@ from factory_engine.stages.code_fix import (
     count_autofix_attempts,
     extract_fix_feedback,
     run_code_fix,
+    slug_from_fix_head_ref,
 )
 from factory_engine.stages.pr_review import MAX_DIFF_CHARS, run_pr_review
+
+CANONICAL_UUID = "11111111-1111-4111-8111-111111111111"
 
 
 def _setup_workspace(tmp_path: Path) -> tuple[Path, Path]:
@@ -47,6 +50,33 @@ def _setup_workspace(tmp_path: Path) -> tuple[Path, Path]:
         "Staff engineer rules.", encoding="utf-8"
     )
     return target_dir, factory_dir
+
+
+def test_fix_slug_from_cursor_implement_branch() -> None:
+    head = "cursor/implement-20261204-041547-os-01-webhook-bootstrap-audit-ab12"
+    assert slug_from_fix_head_ref(head, 42) == "os-01-webhook-bootstrap-audit"
+
+
+def test_fix_slug_from_feat_timestamp_unchanged() -> None:
+    assert slug_from_fix_head_ref("feat/20261128-120000-add-auth", 8) == "add-auth"
+    assert slug_from_fix_head_ref("FEAT/20261128-120000-ADD-AUTH", 8) == "add-auth"
+
+
+def test_fix_slug_hex_only_suffix_not_empty() -> None:
+    assert slug_from_fix_head_ref("cursor/implement-20261204-041547-ab12", 99) == "ab12"
+
+
+def test_fix_slug_truncation_strips_trailing_hyphen() -> None:
+    segments = "-".join(["abcd"] * 10) + "-"
+    head = f"cursor/implement-20261204-041547-{segments}"
+    expected = "abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd"
+    assert slug_from_fix_head_ref(head, 1) == expected
+    assert len(expected) == 39
+    assert not expected.endswith("-")
+
+
+def test_fix_slug_feature_branch_keeps_trailing_hex() -> None:
+    assert slug_from_fix_head_ref("feature/my-slug-ab12", 5) == "my-slug-ab12"
 
 
 def test_count_autofix_attempts() -> None:
@@ -511,3 +541,311 @@ def test_code_fix_falls_back_to_gemini_on_cursor_400(
     posted_comment = gh.comment_on_pr.call_args[0][1]
     assert posted_comment.startswith("Provider: gemini_cli (")
     assert "(fallback from cursor)" in posted_comment.split("\n", maxsplit=1)[0]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "raw_id",
+    [
+        CANONICAL_UUID,
+        CANONICAL_UUID.upper(),
+        "11111111111141118111111111111111",
+        f"  {CANONICAL_UUID}  ",
+    ],
+)
+def test_fix_callback_canonicalizes_uuid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raw_id: str,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
+
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.list_pr_comments.return_value = []
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_1", "url": "https://cursor.com/agents/bc_1"}},
+        )
+    )
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/20261128-120000-add-auth",
+        trigger_source="manual",
+        feedback="/fix",
+        requirement_id=raw_id,
+        github_client=gh,
+    )
+
+    cb_payload = json.loads(cb_route.calls[0].request.content.decode("utf-8"))
+    assert cb_payload["requirementId"] == CANONICAL_UUID
+    assert cb_payload["stage"] == "coding"
+    assert cb_payload["status"] == "RUNNING"
+
+
+@pytest.mark.parametrize("invalid_id", [None, "", "   ", "not-a-uuid"])
+def test_fix_callback_omits_blank_and_non_uuid(invalid_id: str | None) -> None:
+    from factory_engine.stages.code_fix import _send_fix_callback
+
+    payloads: list[dict] = []
+
+    def _capture(payload, **_kwargs):
+        payloads.append(payload.model_dump(exclude_none=True))
+        return {"ok": True}
+
+    import factory_engine.stages.code_fix as code_fix_mod
+
+    original = code_fix_mod.post_workflow_callback
+    code_fix_mod.post_workflow_callback = _capture  # type: ignore[assignment]
+    try:
+        _send_fix_callback(
+            repo="ankul01/agent-factory",
+            slug="add-auth",
+            status="RUNNING",
+            pr_number=8,
+            branch_name="feat/add-auth",
+            requirement_id=invalid_id,
+        )
+    finally:
+        code_fix_mod.post_workflow_callback = original
+
+    assert len(payloads) == 1
+    assert "requirementId" not in payloads[0]
+
+
+@respx.mock
+def test_fix_callback_cursor_implement_slug_on_wire(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
+
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+    gh = MagicMock()
+    gh.repo = "ankul01/agent-factory"
+    gh.list_pr_comments.return_value = []
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+
+    head = "cursor/implement-20261204-041547-os-01-webhook-bootstrap-audit-ab12"
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_1", "url": "https://cursor.com/agents/bc_1"}},
+        )
+    )
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref=head,
+        trigger_source="manual",
+        feedback="/fix",
+        github_client=gh,
+    )
+
+    cb_payload = json.loads(cb_route.calls[0].request.content.decode("utf-8"))
+    assert cb_payload["slug"] == "os-01-webhook-bootstrap-audit"
+
+
+@respx.mock
+def test_fix_callback_requirement_id_on_running_failed_needs_human(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
+
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    # RUNNING
+    gh_run = MagicMock()
+    gh_run.repo = "ankul01/agent-factory"
+    gh_run.list_pr_comments.return_value = []
+    gh_run.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_1", "url": "https://cursor.com/agents/bc_1"}},
+        )
+    )
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/add-auth",
+        trigger_source="manual",
+        feedback="/fix",
+        requirement_id=CANONICAL_UUID,
+        github_client=gh_run,
+    )
+
+    # FAILED
+    gh_fail = MagicMock()
+    gh_fail.repo = "ankul01/agent-factory"
+    gh_fail.list_pr_comments.return_value = []
+    fail_router = CoderRouter(providers=[CursorCloudCoder()])
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(500, text="dispatch failed"))
+    with pytest.raises(CodeFixError):
+        run_code_fix(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            cursor_api_key="cur_secret_key",
+            repo="ankul01/agent-factory",
+            pr_number=8,
+            head_ref="feat/add-auth",
+            trigger_source="auto",
+            feedback="CI failed",
+            requirement_id=CANONICAL_UUID,
+            github_client=gh_fail,
+            coder_router=fail_router,
+        )
+
+    # NEEDS_HUMAN
+    gh_esc = MagicMock()
+    gh_esc.repo = "ankul01/agent-factory"
+    gh_esc.list_pr_comments.return_value = [
+        {"body": "<!-- factory-autofix-attempt: 1 -->"},
+        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+    ]
+    gh_esc.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/add-auth",
+        trigger_source="auto",
+        feedback="still failing",
+        max_retries=2,
+        requirement_id=CANONICAL_UUID,
+        github_client=gh_esc,
+    )
+
+    assert cb_route.call_count == 3
+    for call in cb_route.calls:
+        payload = json.loads(call.request.content.decode("utf-8"))
+        assert payload.get("requirementId") == CANONICAL_UUID
+        assert payload["stage"] == "coding"
+
+    statuses = [
+        json.loads(c.request.content.decode("utf-8"))["status"] for c in cb_route.calls
+    ]
+    assert statuses == ["RUNNING", "FAILED", "NEEDS_HUMAN"]
+
+
+@respx.mock
+def test_fix_callback_omits_requirement_id_on_running_failed_needs_human_when_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur_secret_key")
+
+    target_dir, factory_dir = _setup_workspace(tmp_path)
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    gh_run = MagicMock()
+    gh_run.repo = "ankul01/agent-factory"
+    gh_run.list_pr_comments.return_value = []
+    gh_run.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_1", "url": "https://cursor.com/agents/bc_1"}},
+        )
+    )
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/add-auth",
+        trigger_source="manual",
+        feedback="/fix",
+        requirement_id="not-a-uuid",
+        github_client=gh_run,
+    )
+
+    gh_fail = MagicMock()
+    gh_fail.repo = "ankul01/agent-factory"
+    gh_fail.list_pr_comments.return_value = []
+    fail_router = CoderRouter(providers=[CursorCloudCoder()])
+    respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(500, text="fail"))
+    with pytest.raises(CodeFixError):
+        run_code_fix(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            cursor_api_key="cur_secret_key",
+            repo="ankul01/agent-factory",
+            pr_number=8,
+            head_ref="feat/add-auth",
+            trigger_source="auto",
+            feedback="CI failed",
+            requirement_id="",
+            github_client=gh_fail,
+            coder_router=fail_router,
+        )
+
+    gh_esc = MagicMock()
+    gh_esc.repo = "ankul01/agent-factory"
+    gh_esc.list_pr_comments.return_value = [
+        {"body": "<!-- factory-autofix-attempt: 1 -->"},
+        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+    ]
+    gh_esc.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
+    run_code_fix(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_secret_key",
+        repo="ankul01/agent-factory",
+        pr_number=8,
+        head_ref="feat/add-auth",
+        trigger_source="auto",
+        feedback="still failing",
+        max_retries=2,
+        requirement_id=None,
+        github_client=gh_esc,
+    )
+
+    assert cb_route.call_count == 3
+    for call in cb_route.calls:
+        payload = json.loads(call.request.content.decode("utf-8"))
+        assert "requirementId" not in payload

@@ -16,6 +16,7 @@ from factory_engine.stages.plan_review import (
     extract_requirement_text,
     run_plan_review,
 )
+from factory_engine.stages.pr_review import MAX_DIFF_CHARS
 
 
 def _plan_markdown(
@@ -531,6 +532,205 @@ def test_cli_review_plan_does_not_write_needs_fix(
     assert code == 0
     if out_file.is_file():
         assert "needs_fix" not in out_file.read_text(encoding="utf-8")
+
+
+def test_compute_missing_acceptance_criteria_is_p0() -> None:
+    plan = _plan_markdown(include_ac=False)
+    findings = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=[],
+        requirement_text="req",
+    )
+    ac_p0 = [f for f in findings if f.severity == "P0" and "Acceptance Criteria" in f.message]
+    assert len(ac_p0) == 1
+
+
+def test_run_plan_review_skips_fork_head_repo(tmp_path: Path) -> None:
+    rel = "docs/plans/20260101-test.md"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(_plan_markdown(), encoding="utf-8")
+    gh = _mock_gh(
+        diff=_diff_for_paths([rel]),
+        head_repo="attacker/fork",
+        repo="owner/repo",
+    )
+    with patch(
+        "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+    ) as run_stage:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=5,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+        )
+    assert result.skipped
+    run_stage.assert_not_called()
+    gh.comment_on_pr.assert_not_called()
+
+
+def test_run_plan_review_missing_requirement_not_approved(tmp_path: Path) -> None:
+    rel = "docs/plans/20260101-test.md"
+    plan_body = (
+        "---\n"
+        "plan_id: 20260101-test\n"
+        "status: draft\n"
+        "---\n\n"
+        "# Draft Plan\n\n"
+        "## 3. Acceptance Criteria\n1. Ships\n\n"
+        "## Verification\nRun unit tests.\n\n"
+        "```json plan-manifest\n"
+        '{"plan_id":"20260101-test","slug":"test","requirement":"","tasks":[]}\n'
+        "```\n"
+    )
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(plan_body, encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel]), pr_body="")
+
+    staged = MagicMock()
+    staged.text = "## Automated Plan Review Summary\n- **Verdict:** `APPROVED`\n"
+    staged.model = "m"
+    staged.route_name = "r"
+    staged.stage_telemetry = None
+
+    with patch(
+        "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+        return_value=staged,
+    ):
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=6,
+            head_ref="plan/20260101-test",
+            pr_body="",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+
+    assert result.verdict != "APPROVED"
+    assert any(
+        f.severity == "P1" and "requirement" in f.message.lower()
+        for f in result.deterministic_findings
+    )
+
+
+def test_run_plan_review_downgrades_approved_when_plan_truncated(tmp_path: Path) -> None:
+    rel = "docs/plans/20260101-test.md"
+    huge_body = "x" * (MAX_DIFF_CHARS + 500)
+    plan_text = _plan_markdown(extra_body=huge_body)
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(plan_text, encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel]))
+
+    staged = MagicMock()
+    staged.text = "## Automated Plan Review Summary\n- **Verdict:** `APPROVED`\n"
+    staged.model = "m"
+    staged.route_name = "r"
+    staged.stage_telemetry = None
+
+    with patch(
+        "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+        return_value=staged,
+    ):
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=9,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+
+    assert result.verdict == "PENDING"
+    assert "adjusted to `PENDING`" in result.comment_body
+
+
+def test_run_plan_review_never_calls_post_workflow_callback(tmp_path: Path) -> None:
+    rel = "docs/plans/20260101-test.md"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(_plan_markdown(), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel]))
+
+    staged = MagicMock()
+    staged.text = "## Automated Plan Review Summary\n- **Verdict:** `APPROVED`\n"
+    staged.model = "m"
+    staged.route_name = "r"
+    staged.stage_telemetry = None
+
+    with (
+        patch(
+            "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+            return_value=staged,
+        ),
+        patch(
+            "factory_engine.github.callback.post_workflow_callback",
+        ) as post_callback,
+    ):
+        run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=10,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+
+    post_callback.assert_not_called()
+
+
+def test_run_plan_review_get_pull_request_error_exits_one(tmp_path: Path) -> None:
+    rel = "docs/plans/x.md"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(_plan_markdown(), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel]))
+    request = httpx.Request("GET", "https://api.github.com/test")
+    response = httpx.Response(403, request=request)
+    gh.get_pull_request.side_effect = httpx.HTTPStatusError(
+        "forbidden", request=request, response=response
+    )
+
+    with pytest.raises(httpx.HTTPStatusError):
+        run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=11,
+            head_ref="",
+            github_client=gh,
+            dry_run=True,
+        )
+
+
+def test_cli_review_plan_get_pull_request_error_exits_one(tmp_path: Path) -> None:
+    rel = "docs/plans/x.md"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(_plan_markdown(), encoding="utf-8")
+
+    request = httpx.Request("GET", "https://api.github.com/test")
+    response = httpx.Response(401, request=request)
+    http_err = httpx.HTTPStatusError("unauthorized", request=request, response=response)
+
+    with patch("factory_engine.cli.run_plan_review", side_effect=http_err):
+        code = main(
+            [
+                "review-plan",
+                "--target-dir",
+                str(tmp_path),
+                "--factory-dir",
+                str(tmp_path),
+                "--pr-number",
+                "1",
+                "--head-ref",
+                "",
+            ]
+        )
+    assert code == 1
 
 
 def test_cli_review_plan_http_error_exits_one(tmp_path: Path) -> None:

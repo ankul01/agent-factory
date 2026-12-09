@@ -491,7 +491,8 @@ def format_plan_review_comment(
     return (
         "## Automated Plan Review Notice\n\n"
         "> **Notice:** Automated plan review could not be generated due to temporary AI "
-        f"service unavailability.\n\n"
+        "service unavailability.\n\n"
+        "- **Verdict:** `PENDING`\n\n"
         f"---\n*[Workflow Run]({run_url})*\n"
     )
 
@@ -577,10 +578,7 @@ def run_plan_review(
     def _pull_request_meta() -> dict[str, object]:
         nonlocal pr_meta_cache
         if pr_meta_cache is None:
-            try:
-                pr_meta_cache = gh.get_pull_request(pr_number)
-            except Exception:  # noqa: BLE001
-                pr_meta_cache = {}
+            pr_meta_cache = gh.get_pull_request(pr_number)
         return pr_meta_cache
 
     if not resolved_head or not resolved_body:

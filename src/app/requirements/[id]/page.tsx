@@ -4,6 +4,7 @@ import { z } from "zod";
 import { SyncRequirementButton } from "@/components/RequirementsTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getRequirementDetail } from "@/db";
+import { classifyCodingProvider } from "@/lib/analytics";
 import { requireAdminSession } from "@/lib/auth";
 import { getSafeCursorUrl, getSafePlanTrackingUrl } from "@/lib/cursor";
 
@@ -150,7 +151,13 @@ export default async function RequirementDetailPage({
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <span>{plan.modelUsed ?? "waterfall"}</span>
+                        {plan.modelUsed?.trim() ? (
+                          <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[11px] text-sky-900">
+                            {plan.modelUsed.trim()}
+                          </span>
+                        ) : (
+                          <span>waterfall</span>
+                        )}
                         {plan.openQuestionsCount > 0 && (
                           <span className="ml-2 text-amber-700">
                             {plan.openQuestionsCount} Qs
@@ -182,19 +189,21 @@ export default async function RequirementDetailPage({
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5">Branch</th>
                   <th className="px-4 py-2.5">Cursor / PR / Run</th>
+                  <th className="px-4 py-2.5">Model</th>
                   <th className="px-4 py-2.5">Updated</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {detail.codingTasks.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-4 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-4 text-center text-slate-400">
                       No coding tasks started yet.
                     </td>
                   </tr>
                 ) : (
                   detail.codingTasks.map((task) => {
                     const cursorUrl = getSafeCursorUrl(task.cursorTrackingUrl, task.cursorAgentId);
+                    const codingProvider = classifyCodingProvider(task);
                     return (
                     <tr key={task.id}>
                       <td className="px-4 py-3 font-mono text-slate-800">
@@ -238,6 +247,17 @@ export default async function RequirementDetailPage({
                             Actions Run
                           </a>
                         )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={
+                            codingProvider === "cursor"
+                              ? "rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[11px] text-sky-900"
+                              : "rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700"
+                          }
+                        >
+                          {codingProvider}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-slate-500">
                         {task.updatedAt.toLocaleString()}
@@ -285,7 +305,11 @@ export default async function RequirementDetailPage({
                       </td>
                       <td className="px-4 py-3">
                         P0: {rev.p0Count} · P1: {rev.p1Count}
-                        {rev.modelUsed ? ` · ${rev.modelUsed}` : ""}
+                        {rev.modelUsed?.trim() ? (
+                          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[11px] text-sky-900">
+                            {rev.modelUsed.trim()}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 space-x-3">
                         {rev.commentUrl && (

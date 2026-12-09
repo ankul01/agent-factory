@@ -23,6 +23,7 @@ StageProviderLLM = Literal[
     "openrouter",
     "openai_compat",
     "cursor",
+    "ollama",
 ]
 StageProviderCoder = Literal["cursor", "gemini_cli", "custom_cli"]
 
@@ -156,15 +157,7 @@ class FactoryConfig(BaseModel):
 
 def _validate_stage_provider(stage_key: str, provider: str) -> None:
     if stage_key in _LLM_STAGE_KEYS:
-        allowed = {
-            "gemini",
-            "groq",
-            "nvidia",
-            "openai",
-            "openrouter",
-            "openai_compat",
-            "cursor",
-        }
+        allowed = set(get_args(StageProviderLLM))
         if provider not in allowed:
             raise ValueError(
                 f"Invalid LLM provider '{provider}' for stages.{stage_key}; "

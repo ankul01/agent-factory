@@ -150,10 +150,9 @@ class OpenAICompatAdapter(ProviderAdapter):
         if route.max_tokens is not None:
             payload["max_tokens"] = route.max_tokens
 
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        }
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         resp = client.post(url, json=payload, headers=headers, timeout=httpx.Timeout(timeout_sec))
         resp.raise_for_status()
         result = resp.json()
@@ -448,9 +447,13 @@ class LLMClient:
         fallback_from: str | None = None,
     ) -> LLMResponse:
         for tier_index, route in enumerate(routes):
-            api_key = os.environ.get(route.api_key_env, "").strip()
-            if not api_key:
-                attempt_log.append(f"[SKIP] {route.name}: {route.api_key_env} not configured")
+            api_key = ""
+            if route.api_key_env:
+                api_key = os.environ.get(route.api_key_env, "").strip()
+            if not api_key and not route.api_key_optional:
+                attempt_log.append(
+                    f"[SKIP] {route.name}: {route.api_key_env} not configured"
+                )
                 continue
 
             total_chars = len(system_prompt) + len(user_prompt)

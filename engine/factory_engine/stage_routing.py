@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from typing import Literal
+from urllib.parse import urlparse
 
 from factory_engine.config import ResolvedStageRoute, StageRouteConfig
 from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG, RouteConfig
@@ -17,6 +18,7 @@ _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "openai": "gpt-6-luna",
     "openrouter": "openai/gpt-4o",
     "openai_compat": "gpt-4o",
+    "ollama": "qwen2.5-coder:14b",
 }
 
 
@@ -108,6 +110,24 @@ def llm_provider_to_route(
             model=resolved_model,
             api_key_env="OPENAI_COMPATIBLE_API_KEY",
             max_tokens=8192,
+        )
+    if provider == "ollama":
+        raw_base = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        stripped_base = raw_base.strip() or "http://localhost:11434/v1"
+        parsed = urlparse(stripped_base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return None
+        return RouteConfig(
+            name="stage-ollama",
+            adapter="openai_compat",
+            base_url=stripped_base.rstrip("/"),
+            model=resolved_model,
+            api_key_env="",
+            api_key_optional=True,
+            max_tokens=8192,
+            timeout_sec=180.0,
+            retries=0,
+            backoff_sec=10.0,
         )
     return None
 

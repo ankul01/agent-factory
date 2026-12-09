@@ -21,8 +21,13 @@ stages:
     fallback:
       - gemini_cli
   review:
-    provider: gemini          # Or "openai" with model: gpt-6.2-sol
+    provider: cursor
+    model: composer-2.5
     fallback:
+      - provider: gemini
+        model: gemini-4-hydrogen
+      - provider: nvidia
+        model: z-ai/glm-5.3-flash
       - provider: groq
         model: openai/gpt-oss-120b
   fix:

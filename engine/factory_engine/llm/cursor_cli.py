@@ -42,15 +42,30 @@ def invoke_cursor_cli_plan_review(
     if not agent_bin:
         raise CursorCliUnavailable("agent binary not found on PATH")
 
+    if len(prompt.encode("utf-8")) > 120_000:
+        raise CursorCliFallbackError("Cursor CLI prompt exceeds argv byte limit")
+
     config_dir = tempfile.mkdtemp(prefix="af-cursor-")
     try:
         env = {**os.environ, "CURSOR_CONFIG_DIR": config_dir}
-        cmd: list[str] = [agent_bin, "--mode", mode, "-p", prompt]
+        cli_mode = "ask" if mode == "review" else mode
+        # --trust bypasses the interactive workspace-trust prompt in headless CI;
+        # --mode ask keeps PR reviews read-only and stdin=DEVNULL prevents hanging.
+        cmd: list[str] = [
+            agent_bin,
+            "--mode",
+            cli_mode,
+            "--trust",
+            "--output-format",
+            "text",
+        ]
         if model and model.strip():
             cmd.extend(["--model", model.strip()])
+        cmd.extend(["-p", prompt])
         try:
             proc = subprocess.run(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
@@ -59,6 +74,10 @@ def invoke_cursor_cli_plan_review(
             )
         except subprocess.TimeoutExpired as exc:
             raise CursorCliFallbackError("CLI subprocess timed out") from exc
+        except OSError as exc:
+            raise CursorCliFallbackError(
+                f"Cursor CLI subprocess failed ({type(exc).__name__}, errno={exc.errno})"
+            ) from exc
 
         if proc.returncode == 0:
             stdout = (proc.stdout or "").strip()

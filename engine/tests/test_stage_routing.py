@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import subprocess
 from pathlib import Path
@@ -23,8 +24,14 @@ from factory_engine.config import (
 )
 from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.llm.client import LLMClient, LLMError
-from factory_engine.llm.cursor_cli import CursorCliUnavailable, invoke_cursor_cli_plan_review
+from factory_engine.llm.cursor_cli import (
+    CursorCliAuthError,
+    CursorCliFallbackError,
+    CursorCliUnavailable,
+    invoke_cursor_cli_plan_review,
+)
 from factory_engine.llm.models import LLMProfilesConfig, ProfileRoutes, RouteConfig
+from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
 from factory_engine.stage_routing import expand_llm_stage_chain, llm_provider_to_route
 from factory_engine.stages.planner import run_plan
 from factory_engine.stages.planner_revise import run_revise
@@ -267,6 +274,52 @@ def test_cursor_cli_removes_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert text == "plan output"
     assert removed == ["/tmp/af-cursor-test"]
+
+
+def test_cursor_cli_review_uses_ask_mode_and_devnull_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-review-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(cmd, **kwargs):  # noqa: ANN001, ANN003
+        captured["cmd"] = cmd
+        captured["stdin"] = kwargs.get("stdin")
+
+        class _Proc:
+            returncode = 0
+            stdout = "review output"
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    text = invoke_cursor_cli_plan_review(
+        mode="review",
+        prompt="diff content",
+        model="composer-2.5",
+        timeout_sec=5.0,
+    )
+    assert text == "review output"
+    assert captured["cmd"] == [
+        "/bin/agent",
+        "--mode",
+        "ask",
+        "--trust",
+        "--output-format",
+        "text",
+        "--model",
+        "composer-2.5",
+        "-p",
+        "diff content",
+    ]
+    assert captured["stdin"] is subprocess.DEVNULL
 
 
 def test_resolve_llm_stage_empty_when_unset() -> None:
@@ -639,6 +692,245 @@ stages:
     assert compat_route.call_count == 1
     assert result.verdict == "APPROVED"
     assert result.route_name is not None
+
+
+@respx.mock
+def test_run_pr_review_stages_falls_back_on_cursor_cli_auth_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-auth-test",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(*_a, **_k):  # noqa: ANN002
+        class _Proc:
+            returncode = 1
+            stdout = ""
+            stderr = "HTTP 401 Unauthorized"
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    monkeypatch.setenv("CURSOR_API_KEY", "test-cursor-key")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"verdict":"APPROVED","p0_count":0,"p1_count":0}'
+                        }
+                    }
+                ]
+            },
+        )
+    )
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = "diff --git a/foo b/foo\n+line\n"
+    gh.get_pull_request.return_value = {"body": ""}
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment"}
+
+    result = run_pr_review(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        pr_number=10,
+        github_client=gh,
+        dry_run=True,
+    )
+
+    assert compat_route.call_count == 1
+    assert result.verdict == "APPROVED"
+    assert result.stage_telemetry is not None
+    assert result.stage_telemetry.attempts[0].error_type == "CursorCliAuthError"
+    assert result.stage_telemetry.attempts[1].status == "success"
+
+
+@respx.mock
+def test_run_plan_stages_reraises_cursor_cli_auth_error_with_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-plan-auth",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(*_a, **_k):  # noqa: ANN002
+        class _Proc:
+            returncode = 1
+            stdout = ""
+            stderr = "HTTP 401 Unauthorized"
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    monkeypatch.setenv("CURSOR_API_KEY", "test-cursor-key")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+    )
+
+    with pytest.raises(CursorCliAuthError):
+        run_configured_llm_stage(
+            config=load_config(tmp_path),
+            stage="plan",
+            llm=_planner_llm_client(),
+            system_prompt="sys",
+            user_prompt="user",
+            telemetry_stage_name="planner",
+        )
+    assert compat_route.call_count == 0
+
+
+def test_run_review_stages_reraises_cursor_cli_auth_error_when_last_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-review-last-auth",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_run(*_a, **_k):  # noqa: ANN002
+        class _Proc:
+            returncode = 1
+            stdout = ""
+            stderr = "HTTP 403 Forbidden"
+
+        return _Proc()
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_run)
+    monkeypatch.setenv("CURSOR_API_KEY", "test-cursor-key")
+
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CursorCliAuthError):
+        run_configured_llm_stage(
+            config=load_config(tmp_path),
+            stage="review",
+            llm=_planner_llm_client(),
+            system_prompt="sys",
+            user_prompt="diff",
+            telemetry_stage_name="pr_review",
+        )
+
+
+@respx.mock
+def test_cursor_cli_oversized_prompt_and_e2big_fail_over_to_http_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.which", lambda _: "/bin/agent")
+    monkeypatch.setattr(
+        "factory_engine.llm.cursor_cli.tempfile.mkdtemp",
+        lambda **_: "/tmp/af-cursor-e2big",
+    )
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.shutil.rmtree", lambda *_a, **_k: None)
+
+    def fake_e2big(*_a, **_k):  # noqa: ANN002
+        raise OSError(errno.E2BIG, "Argument list too long")
+
+    monkeypatch.setattr("factory_engine.llm.cursor_cli.subprocess.run", fake_e2big)
+
+    with pytest.raises(CursorCliFallbackError, match="argv byte limit"):
+        invoke_cursor_cli_plan_review(
+            mode="review",
+            prompt="x" * 120_001,
+            model="composer-2.5",
+            timeout_sec=5.0,
+        )
+
+    with pytest.raises(CursorCliFallbackError, match="OSError"):
+        invoke_cursor_cli_plan_review(
+            mode="review",
+            prompt="small prompt",
+            model="composer-2.5",
+            timeout_sec=5.0,
+        )
+
+    monkeypatch.setenv("CURSOR_API_KEY", "test-cursor-key")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "https://compat.example/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "compat-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  review:
+    provider: cursor
+    fallback:
+      - provider: openai_compat
+        model: gpt-4o
+""".lstrip(),
+        encoding="utf-8",
+    )
+    compat_route = respx.post("https://compat.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"verdict":"APPROVED"}'}}]},
+        )
+    )
+
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="review",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="diff",
+        telemetry_stage_name="pr_review",
+    )
+    assert outcome is not None
+    assert compat_route.call_count == 1
+    assert outcome.stage_telemetry.attempts[0].error_type == "CursorCliFallbackError"
+    assert outcome.stage_telemetry.attempts[1].status == "success"
 
 
 @respx.mock

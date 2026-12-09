@@ -185,6 +185,13 @@ def run_configured_llm_stage(
                         fallback_from=fallback_from,
                     )
                 )
+                if stage == "review" and tier + 1 < len(chain):
+                    logger.warning(
+                        "Cursor CLI auth failed on review stage; failing over to next route."
+                    )
+                    if fallback_from is None:
+                        fallback_from = "cursor"
+                    continue
                 raise
             except CursorCliFallbackError as exc:
                 attempts.append(

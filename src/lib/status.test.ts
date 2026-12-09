@@ -105,6 +105,8 @@ test("classifyWorkflowStage maps standard workflow filenames and ignores unknown
   assert.equal(classifyWorkflowStage(".github/workflows/pr-review.yml"), "review");
   assert.equal(classifyWorkflowStage(".github/workflows/ci.yml"), "review");
   assert.equal(classifyWorkflowStage(".github/workflows/deploy.yml"), "deploy");
+  assert.equal(classifyWorkflowStage(".github/workflows/plan-review.yml"), "ignored");
+  assert.equal(classifyWorkflowStage(".github/workflows/reusable-plan-review.yml"), "ignored");
   assert.equal(classifyWorkflowStage(".github/workflows/release.yml"), "ignored");
   assert.equal(classifyWorkflowStage(""), "ignored");
 });

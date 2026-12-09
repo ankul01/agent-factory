@@ -117,6 +117,15 @@ export function classifyWorkflowStage(workflowPath: string): WorkflowStage {
     return "deploy";
   }
 
+  if (
+    filename === "plan-review.yml" ||
+    filename === "plan-review.yaml" ||
+    filename === "reusable-plan-review.yml" ||
+    filename === "reusable-plan-review.yaml"
+  ) {
+    return "ignored";
+  }
+
   if (filename.includes("plan")) {
     return "planner";
   }

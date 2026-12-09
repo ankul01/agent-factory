@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -18,7 +19,10 @@ from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.llm.telemetry import StageTelemetry, build_stage_telemetry
 from factory_engine.prompts.loader import load_prompts
-from factory_engine.stages.planner_revise import extract_slug_from_plan_id
+
+_FIX_BRANCH_PREFIX_RE = re.compile(r"^(cursor|feat|feature|fix)/", re.IGNORECASE)
+_TIMESTAMP_TAIL_RE = re.compile(r"^\d{8}-\d{6}-(.+)$")
+_TRAILING_HEX_SUFFIX_RE = re.compile(r"-[a-f0-9]{4,8}$")
 
 TriggerSource = Literal["auto", "manual"]
 _AUTOFIX_MARKER_RE = re.compile(r"<!--\s*factory-autofix-attempt:\s*(\d+)\s*-->")
@@ -64,6 +68,32 @@ def _code_fix_telemetry(
         wall_clock_ms=wall_ms,
         status_override="success" if dispatched else "failed",
     )
+
+
+def slug_from_fix_head_ref(head_ref: str, pr_number: int) -> str:
+    """Derive the requirement slug for fix callbacks from a PR head branch name."""
+    normalized = head_ref.strip().lower()
+    remainder = _FIX_BRANCH_PREFIX_RE.sub("", normalized, count=1)
+
+    marker_stripped = False
+    if remainder.startswith("implement-"):
+        remainder = remainder[len("implement-") :]
+        marker_stripped = True
+
+    ts_match = _TIMESTAMP_TAIL_RE.match(remainder)
+    if ts_match:
+        remainder = ts_match.group(1)
+        marker_stripped = True
+
+    if marker_stripped:
+        without_hex = _TRAILING_HEX_SUFFIX_RE.sub("", remainder)
+        if without_hex:
+            remainder = without_hex
+
+    slug = remainder[:40].rstrip("-")
+    if not slug:
+        slug = f"pr-{pr_number}"[:40]
+    return slug
 
 
 def count_autofix_attempts(comments: list[dict[str, Any]]) -> int:
@@ -219,8 +249,7 @@ def run_code_fix(
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
 
-    raw_tail = head_ref.split("/", 1)[-1]
-    slug = extract_slug_from_plan_id(raw_tail) if raw_tail else f"pr-{pr_number}"
+    slug = slug_from_fix_head_ref(head_ref, pr_number) if head_ref.strip() else f"pr-{pr_number}"
     normalized_feedback = extract_fix_feedback(feedback)
     effective_repo_url = f"https://github.com/{repo}" if repo else ""
     effective_pr_url = pr_url.strip() or (
@@ -423,11 +452,25 @@ def _send_fix_callback(
     if "/" not in repo:
         return
     owner, repo_name = repo.split("/", 1)
+
+    canonical_requirement_id: str | None = None
+    if requirement_id is not None:
+        stripped_id = requirement_id.strip()
+        if stripped_id:
+            try:
+                canonical_requirement_id = str(uuid.UUID(stripped_id))
+            except ValueError:
+                pass
+
+    wire_slug = slug[:40].rstrip("-")
+    if not wire_slug:
+        wire_slug = f"pr-{pr_number}"[:40]
+
     payload = CallbackPayload(
         repoOwner=owner,
         repoName=repo_name,
-        slug=slug[:40],
-        requirementId=requirement_id or None,
+        slug=wire_slug,
+        requirementId=canonical_requirement_id,
         stage="coding",
         status=status,
         prNumber=pr_number,

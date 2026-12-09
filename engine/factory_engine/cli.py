@@ -10,6 +10,7 @@ from pathlib import Path
 
 from factory_engine.llm.telemetry import StageTelemetry, emit_telemetry, write_step_summary
 from factory_engine.stages.code_fix import CodeFixResult, run_code_fix
+from factory_engine.stages.plan_review import PLAN_STUB_MARKER, PlanReviewResult, run_plan_review
 from factory_engine.stages.planner import PlanResult, run_plan
 from factory_engine.stages.planner_revise import ReviseResult, run_revise
 from factory_engine.stages.pr_review import PRReviewResult, run_pr_review
@@ -88,6 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("revise", "Revise an existing draft plan from PR feedback."),
         ("trigger-coder", "Trigger coding agent on an approved plan."),
         ("review", "Run automated AI code review on a pull request."),
+        ("review-plan", "Run automated AI review on a plan pull request."),
         ("fix-pr", "Dispatch Cursor Cloud Agent to fix an open pull request."),
         ("check-primitives", "Validate optional primitives.yaml and ADR numbering."),
     ):
@@ -224,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Use legacy Cursor client only (skip pluggable CoderRouter).",
             )
             _add_run_id_args(sub)
-        elif name == "review":
+        elif name in ("review", "review-plan"):
             sub.add_argument(
                 "--pr-number",
                 type=int,
@@ -241,27 +243,39 @@ def build_parser() -> argparse.ArgumentParser:
                 default="",
                 help="Workflow run URL (defaults to RUN_URL or GitHub Actions env vars).",
             )
-            sub.add_argument(
-                "--test-status",
-                default=None,
-                help="Automated test suite status (PASSED, FAILED, PENDING).",
-            )
+            if name == "review":
+                sub.add_argument(
+                    "--test-status",
+                    default=None,
+                    help="Automated test suite status (PASSED, FAILED, PENDING).",
+                )
+                sub.add_argument(
+                    "--summary-out",
+                    type=Path,
+                    default=None,
+                    help="Optional path to write review/test summary when needs_fix=true.",
+                )
             sub.add_argument(
                 "--model-override",
                 default=None,
                 help="Optional LLM model override.",
             )
             sub.add_argument(
-                "--summary-out",
-                type=Path,
-                default=None,
-                help="Optional path to write review/test summary when needs_fix=true.",
-            )
-            sub.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="Run review without posting PR comments or callbacks.",
             )
+            if name == "review-plan":
+                sub.add_argument(
+                    "--head-ref",
+                    default=None,
+                    help="PR head branch (defaults to HEAD_REF env var).",
+                )
+                sub.add_argument(
+                    "--base-ref",
+                    default=None,
+                    help="PR base branch (defaults to BASE_REF env var).",
+                )
             _add_run_id_args(sub, include_requirement_id=True)
         elif name == "fix-pr":
             sub.add_argument(
@@ -372,6 +386,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"[factory-engine] plan complete: plan_id={result.plan_id} "
             f"branch={result.branch_name} pr=#{result.pr_number}"
         )
+        gh_output = os.environ.get("GITHUB_OUTPUT", "").strip()
+        if gh_output:
+            plan_file = (target_dir / result.plan_path).resolve()
+            plan_review_ready = "false"
+            if (
+                result.pr_number is not None
+                and not args.dry_run
+                and plan_file.is_file()
+                and PLAN_STUB_MARKER not in plan_file.read_text(encoding="utf-8")
+            ):
+                plan_review_ready = "true"
+            with Path(gh_output).open("a", encoding="utf-8") as fh:
+                fh.write(f"plan_review_ready={plan_review_ready}\n")
+                if result.pr_number is not None:
+                    fh.write(f"pr_number={result.pr_number}\n")
+                fh.write(f"head_ref={result.branch_name}\n")
         return 0
 
     if args.command == "revise":
@@ -490,6 +520,60 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             f"[factory-engine] review complete: pr=#{result.pr_number} "
             f"has_diff={result.has_diff} verdict={result.verdict} needs_fix={result.needs_fix}"
+        )
+        return 0
+
+    if args.command == "review-plan":
+        import httpx
+
+        raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
+        if not raw_pr:
+            parser.error(
+                "--pr-number or PR_NUMBER environment variable is required for 'review-plan'."
+            )
+        telemetry_holder: list[StageTelemetry] = []
+        result: PlanReviewResult | None = None
+        exit_code = 0
+        try:
+            result = run_plan_review(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                pr_number=int(raw_pr),
+                head_ref=(
+                    args.head_ref
+                    if args.head_ref is not None
+                    else os.environ.get("HEAD_REF", "")
+                ),
+                base_ref=(
+                    args.base_ref
+                    if args.base_ref is not None
+                    else os.environ.get("BASE_REF", "")
+                ),
+                pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                dry_run=args.dry_run,
+            )
+        except ValueError as exc:
+            print(f"[factory-engine] review-plan failed: {exc}", file=sys.stderr)
+            exit_code = 1
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code if exc.response is not None else "unknown"
+            print(
+                f"[factory-engine] review-plan comment failed: HTTP {status}",
+                file=sys.stderr,
+            )
+            exit_code = 1
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
+        if exit_code != 0 or result is None:
+            return exit_code
+        print(
+            f"[factory-engine] review-plan complete: pr=#{result.pr_number} "
+            f"skipped={result.skipped} verdict={result.verdict}"
         )
         return 0
 

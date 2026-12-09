@@ -393,6 +393,8 @@ def run_plan(
             )
 
             if not branch_created:
+                from factory_engine.stages.plan_review import PLAN_STUB_MARKER
+
                 stub_doc = (
                     f"---\n"
                     f"plan_id: {plan_id}\n"
@@ -400,7 +402,7 @@ def run_plan(
                     f"created_at: {created_at}\n"
                     f"---\n\n"
                     f"# Draft Plan: {plan_id}\n\n"
-                    f"_Generating plan via Cursor Cloud Agent..._\n"
+                    f"{PLAN_STUB_MARKER}\n"
                 )
                 full_plan_path.parent.mkdir(parents=True, exist_ok=True)
                 full_plan_path.write_text(stub_doc, encoding="utf-8")
@@ -575,6 +577,8 @@ def run_plan(
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")
 
+        from factory_engine.stages.plan_review import PLAN_STUB_MARKER
+
         stub_doc = (
             f"---\n"
             f"plan_id: {plan_id}\n"
@@ -582,7 +586,7 @@ def run_plan(
             f"created_at: {created_at}\n"
             f"---\n\n"
             f"# Draft Plan: {plan_id}\n\n"
-            f"_Generating plan via Cursor Cloud Agent..._\n"
+            f"{PLAN_STUB_MARKER}\n"
         )
         full_plan_path.parent.mkdir(parents=True, exist_ok=True)
         full_plan_path.write_text(stub_doc, encoding="utf-8")

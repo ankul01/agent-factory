@@ -115,6 +115,92 @@ def test_compute_deterministic_protected_owned_paths_and_negation() -> None:
     assert not any("src/db/schema.ts" in f.message for f in neg_findings if f.severity == "P0")
 
 
+def test_compute_agent_factory_yml_protected_in_scope() -> None:
+    affirmative = _plan_markdown(
+        extra_body="## Scope\nUpdate `./.agent-factory.yml` with archetype settings.\n",
+    )
+    findings = compute_deterministic_findings(
+        plan_text=affirmative,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md", ".agent-factory.yml"],
+        requirement_text="req",
+    )
+    p0_agent = [f for f in findings if f.severity == "P0" and "agent-factory.yml" in f.message]
+    assert len(p0_agent) >= 1
+
+    negated = _plan_markdown(
+        extra_body="## Scope\nDo not edit .agent-factory.yml during this change.\n",
+    )
+    neg_findings = compute_deterministic_findings(
+        plan_text=negated,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md"],
+        requirement_text="req",
+    )
+    assert not any(f.severity == "P0" for f in neg_findings if "agent-factory.yml" in f.message)
+
+
+def test_run_plan_review_agent_factory_yml_forces_changes_requested(
+    tmp_path: Path,
+) -> None:
+    rel = "docs/plans/20260101-test.md"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(
+        _plan_markdown(
+            extra_body="## Scope\nModify `.agent-factory.yml` to set deploy_mode.\n",
+        ),
+        encoding="utf-8",
+    )
+    gh = _mock_gh(diff=_diff_for_paths([rel]))
+    staged = MagicMock()
+    staged.text = "## Automated Plan Review Summary\n- **Verdict:** `APPROVED`\n"
+    staged.model = "m"
+    staged.route_name = "r"
+    staged.stage_telemetry = None
+
+    with patch(
+        "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+        return_value=staged,
+    ):
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=8,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [".agent-factory.yml"],
+        )
+
+    assert result.verdict == "CHANGES_REQUESTED"
+    assert any(
+        f.severity == "P0" and "agent-factory.yml" in f.message
+        for f in result.deterministic_findings
+    )
+
+
+def test_compute_fenced_manifest_paths_not_missing_path_findings() -> None:
+    plan = _plan_markdown(owned_paths=["src/only-in-fenced-manifest.ts"])
+    findings = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/only-in-fenced-manifest.ts"],
+        base_tree_files=["README.md"],
+        requirement_text="req",
+    )
+    missing = [
+        f
+        for f in findings
+        if f.severity == "P1" and "only-in-fenced-manifest.ts" in f.message
+    ]
+    assert missing == []
+
+
 def test_compute_missing_path_affirmative_and_non_goals() -> None:
     body = (
         "## Scope\n"
@@ -293,9 +379,9 @@ def test_run_plan_review_secret_findings_skip_llm(tmp_path: Path) -> None:
     rel = "docs/plans/x.md"
     (tmp_path / rel).parent.mkdir(parents=True)
     (tmp_path / rel).write_text(_plan_markdown(), encoding="utf-8")
+    fake_token = "ghp_" + ("1" * 36)
     secret_diff = (
-        'diff --git a/docs/plans/x.md b/docs/plans/x.md\n'
-        "+ghp_123456789012345678901234567890123456\n"
+        f"diff --git a/docs/plans/x.md b/docs/plans/x.md\n+{fake_token}\n"
     )
     gh = _mock_gh(diff=secret_diff)
 

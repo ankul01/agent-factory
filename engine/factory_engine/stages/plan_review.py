@@ -62,6 +62,7 @@ _INLINE_PATH_RE = re.compile(
     r"(?:^|[\s(,;])([a-zA-Z0-9][a-zA-Z0-9._*-]*(?:/[a-zA-Z0-9._*-]+)+)"
 )
 _BASE_REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+_FENCE_LINE_RE = re.compile(r"^(```|~~~)")
 
 _DEFAULT_PLAN_REVIEW_SYSTEM_PROMPT = """You are a staff software engineer reviewing a draft \
 implementation plan for an automated software factory.
@@ -230,17 +231,31 @@ def _collect_owned_paths(
     return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
 
 
+def _normalize_repo_path_candidate(candidate: str) -> str:
+    return candidate.strip().strip("*").rstrip(".,:").replace("\\", "/").removeprefix("./")
+
+
 def _looks_like_repo_path(candidate: str) -> bool:
     cleaned = candidate.strip().strip("*").rstrip(".,;:")
     if not cleaned or "://" in cleaned or cleaned.startswith("http"):
         return False
     if cleaned.startswith("*"):
         return False
+    norm = _normalize_repo_path_candidate(candidate)
+    if norm == ".agent-factory.yml":
+        return True
     if "/" not in cleaned:
         return False
     if cleaned.endswith("/**") or cleaned.endswith("/*"):
         return True
     return bool(re.match(r"^[a-zA-Z0-9._-]+/", cleaned))
+
+
+def _advance_fence_state(line: str, in_fence: bool) -> tuple[bool, bool]:
+    """Return (new_in_fence, is_fence_line). Fence delimiter lines are not prose."""
+    if _FENCE_LINE_RE.match(line.lstrip()):
+        return not in_fence, True
+    return in_fence, False
 
 
 def _extract_paths_from_line(line: str) -> list[str]:
@@ -263,8 +278,12 @@ def _in_scope_lines(plan_text: str) -> list[str]:
     lines = plan_text.splitlines()
     in_skip = False
     skip_level = 0
+    in_fence = False
     in_scope: list[str] = []
     for line in lines:
+        in_fence, is_fence_line = _advance_fence_state(line, in_fence)
+        if is_fence_line or in_fence:
+            continue
         heading = _HEADING_RE.match(line)
         if heading:
             level = len(heading.group(1))
@@ -287,19 +306,22 @@ def _verification_section_text(plan_text: str) -> str:
     lines = plan_text.splitlines()
     collecting = False
     section_level = 0
+    in_fence = False
     chunks: list[str] = []
     for line in lines:
-        heading = _HEADING_RE.match(line)
-        if heading:
-            level = len(heading.group(1))
-            title = heading.group(2)
-            if _VERIFICATION_HEADING_RE.search(title):
-                collecting = True
-                section_level = level
-                continue
-            if collecting and level <= section_level:
-                break
-        if collecting:
+        in_fence, is_fence_line = _advance_fence_state(line, in_fence)
+        if not in_fence and not is_fence_line:
+            heading = _HEADING_RE.match(line)
+            if heading:
+                level = len(heading.group(1))
+                title = heading.group(2)
+                if _VERIFICATION_HEADING_RE.search(title):
+                    collecting = True
+                    section_level = level
+                    continue
+                if collecting and level <= section_level:
+                    break
+        if collecting and not is_fence_line:
             chunks.append(line)
     return "\n".join(chunks)
 
@@ -550,23 +572,28 @@ def run_plan_review(
     resolved_base = base_ref.strip()
     resolved_body = pr_body
 
+    pr_meta_cache: dict[str, object] | None = None
+
+    def _pull_request_meta() -> dict[str, object]:
+        nonlocal pr_meta_cache
+        if pr_meta_cache is None:
+            try:
+                pr_meta_cache = gh.get_pull_request(pr_number)
+            except Exception:  # noqa: BLE001
+                pr_meta_cache = {}
+        return pr_meta_cache
+
     if not resolved_head or not resolved_body:
-        try:
-            pr_meta = gh.get_pull_request(pr_number)
-        except Exception:  # noqa: BLE001
-            pr_meta = {}
+        pr_meta = _pull_request_meta()
         if not resolved_head:
             resolved_head = str((pr_meta.get("head") or {}).get("ref") or "")
         if not resolved_body:
-            resolved_body = pr_meta.get("body") or ""
+            resolved_body = str(pr_meta.get("body") or "")
 
     head_repo = ""
     if gh.repo:
-        try:
-            pr_meta = gh.get_pull_request(pr_number)
-            head_repo = str((pr_meta.get("head") or {}).get("repo", {}).get("full_name") or "")
-        except Exception:  # noqa: BLE001
-            head_repo = ""
+        pr_meta = _pull_request_meta()
+        head_repo = str((pr_meta.get("head") or {}).get("repo", {}).get("full_name") or "")
 
     if not resolved_head.startswith("plan/"):
         return _skip_result(pr_number, f"head ref {resolved_head!r} does not start with plan/")
@@ -635,11 +662,8 @@ def run_plan_review(
         )
 
     if not resolved_base:
-        try:
-            pr_meta = gh.get_pull_request(pr_number)
-            resolved_base = str(pr_meta.get("base", {}).get("ref") or "main")
-        except Exception:  # noqa: BLE001
-            resolved_base = "main"
+        pr_meta = _pull_request_meta()
+        resolved_base = str((pr_meta.get("base") or {}).get("ref") or "main")
 
     requirement_text = extract_requirement_text(combined_plan_text, resolved_body)
     frontmatter = _parse_frontmatter(combined_plan_text)

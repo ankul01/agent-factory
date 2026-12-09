@@ -1,0 +1,37 @@
+{
+  "plan_id": "20261209-040927-os-06-open-source-v1-0-hygiene-pass",
+  "slug": "os-06-open-source-v1-0-hygiene-pass",
+  "requirement": "Make ankul01/agent-factory clean, generic, secure, and ready for public open-source v1.0 by removing hardcoded ankul01/task-manager seeding, adding MIT LICENSE, .env.example, and CONTRIBUTING.md, and rewriting README.md into a 10-minute self-hosting quickstart. Single Wave-1 task. Do not modify .github/workflows/**, src/db/schema.ts, src/proxy.ts, or root .agent-factory.yml.",
+  "tasks": [
+    {
+      "id": "task-oss-hygiene",
+      "title": "Open-source v1.0 hygiene pass",
+      "type": "general",
+      "description": "Remove silent ankul01/task-manager seeding from the dashboard, backlog, GET /api/projects, and db:seed. Show an Add / Bootstrap Project empty state that POSTs to the existing projects route. Add MIT LICENSE, CONTRIBUTING.md, a secrets-free .env.example update, a 10-minute README with Tier 1 vs Tier 2 and a Vercel deploy button, and a short repo-primitives guide stub. Do not edit workflows, schema, proxy, root .agent-factory.yml, or unit-test fixtures.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/app/page.tsx",
+        "src/app/backlog/page.tsx",
+        "src/app/api/projects/route.ts",
+        "src/db/seed.ts",
+        "src/components/DashboardClient.tsx",
+        "src/components/BacklogClient.tsx",
+        "src/components/EmptyProjectsOnboarding.tsx",
+        "README.md",
+        "LICENSE",
+        "CONTRIBUTING.md",
+        ".env.example",
+        "docs/guides/repo-primitives.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "An empty projects table renders Add / Bootstrap Project on / and /backlog and inserts no ankul01/task-manager row",
+        "GET /api/projects on an empty table returns 200 { projects: [] } and POST status codes stay 201, 409, 400, and 401",
+        "npm run db:seed inserts nothing and still fails with the existing message when both database URLs are unset",
+        "LICENSE, CONTRIBUTING.md, .env.example, and README.md exist at the repo root with the Vercel button and both stages snippets, and .env.example has no real secrets",
+        "rg finds no ankul01/task-manager or agent-factory-weld under src or engine/factory_engine outside *.test.ts, and the only non-test ankul01 hit under src is FACTORY_REF",
+        "npm run lint && npx tsc --noEmit && npm run build && npm test and cd engine && uv run ruff check . && uv run pytest -v pass with zero errors"
+      ]
+    }
+  ]
+}

@@ -30,22 +30,7 @@ export default async function DashboardPage() {
   }
 
   const db = getDb();
-  let projectRows = await db.select().from(projects).orderBy(asc(projects.id));
-  if (projectRows.length === 0) {
-    await db
-      .insert(projects)
-      .values({
-        name: "Task Manager",
-        repoOwner: "ankul01",
-        repoName: "task-manager",
-        defaultBranch: "main",
-        plannerWorkflow: "planner.yml",
-      })
-      .onConflictDoNothing({
-        target: [projects.repoOwner, projects.repoName],
-      });
-    projectRows = await db.select().from(projects).orderBy(asc(projects.id));
-  }
+  const projectRows = await db.select().from(projects).orderBy(asc(projects.id));
 
   const reqRows = await db
     .select()

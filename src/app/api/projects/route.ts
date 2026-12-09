@@ -20,23 +20,7 @@ export async function GET() {
   }
 
   const db = getDb();
-  let rows = await db.select().from(projects).orderBy(asc(projects.id));
-
-  if (rows.length === 0) {
-    await db
-      .insert(projects)
-      .values({
-        name: "Task Manager",
-        repoOwner: "ankul01",
-        repoName: "task-manager",
-        defaultBranch: "main",
-        plannerWorkflow: "planner.yml",
-      })
-      .onConflictDoNothing({
-        target: [projects.repoOwner, projects.repoName],
-      });
-    rows = await db.select().from(projects).orderBy(asc(projects.id));
-  }
+  const rows = await db.select().from(projects).orderBy(asc(projects.id));
 
   return NextResponse.json({ projects: rows });
 }

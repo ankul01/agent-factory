@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
+import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { NewRequirementModal, type ProjectOption } from "./NewRequirementModal";
 import { RequirementsTable, type RequirementListItem } from "./RequirementsTable";
 
@@ -129,6 +130,8 @@ export function DashboardClient({
       ? Number(selectedProjectId)
       : (projects[0]?.id ?? null);
 
+  const hasProjects = projects.length > 0;
+
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-800 bg-slate-950 text-white">
@@ -192,8 +195,9 @@ export function DashboardClient({
 
             <button
               type="button"
+              disabled={!hasProjects}
               onClick={() => setModalOpen(true)}
-              className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-400"
+              className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               + New Requirement
             </button>
@@ -215,6 +219,8 @@ export function DashboardClient({
             {bannerError}
           </div>
         )}
+
+        {!hasProjects && <EmptyProjectsOnboarding />}
 
         <section className="grid grid-cols-2 gap-4 sm:grid-cols-5">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

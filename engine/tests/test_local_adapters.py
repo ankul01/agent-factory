@@ -316,17 +316,19 @@ stages:
             json={"candidates": [{"content": {"parts": [{"text": "no"}]}}]},
         )
     )
+    llm = _planner_llm_client()
     with pytest.raises(LLMError):
         run_configured_llm_stage(
             config=load_config(tmp_path),
             stage="plan",
-            llm=_planner_llm_client(),
+            llm=llm,
             system_prompt="sys",
             user_prompt="user",
             telemetry_stage_name="planner",
         )
     assert ollama.call_count == 1
     assert gemini.call_count == 0
+    assert any(a.error_type == "HTTP401" for a in llm._last_attempts)
 
 
 @respx.mock
@@ -358,17 +360,63 @@ stages:
             json={"candidates": [{"content": {"parts": [{"text": "no"}]}}]},
         )
     )
+    llm = _planner_llm_client()
     with pytest.raises(LLMError):
         run_configured_llm_stage(
             config=load_config(tmp_path),
             stage="plan",
-            llm=_planner_llm_client(),
+            llm=llm,
             system_prompt="sys",
             user_prompt="user",
             telemetry_stage_name="planner",
         )
     assert ollama.call_count == 1
     assert gemini.call_count == 0
+    assert any(a.error_type == "HTTP403" for a in llm._last_attempts)
+
+
+@respx.mock
+def test_ollama_file_base_url_skips_http_and_falls_back_at_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "file:///tmp/x")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: ollama
+    model: llama3.3
+    fallback:
+      - provider: gemini
+""".lstrip(),
+        encoding="utf-8",
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "gemini after skip"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "gemini after skip"
+    assert gemini.call_count == 1
+    assert any(
+        a.error_type == "RouteNotConfigured" and a.provider == "ollama"
+        for a in outcome.stage_telemetry.attempts
+    )
 
 
 @respx.mock

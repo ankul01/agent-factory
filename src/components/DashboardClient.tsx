@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { NewRequirementModal, type ProjectOption } from "./NewRequirementModal";
 import { RequirementsTable, type RequirementListItem } from "./RequirementsTable";
@@ -105,6 +105,16 @@ export function DashboardClient({
     router.push("/login");
     router.refresh();
   };
+
+  useEffect(() => {
+    const openComposer = () => {
+      if (projects.length > 0) {
+        setModalOpen(true);
+      }
+    };
+    window.addEventListener("af:new-requirement", openComposer);
+    return () => window.removeEventListener("af:new-requirement", openComposer);
+  }, [projects.length]);
 
   const kpis = useMemo(() => {
     const total = requirements.length;

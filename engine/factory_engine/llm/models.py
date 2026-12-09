@@ -17,6 +17,7 @@ class RouteConfig(BaseModel):
     base_url: str
     model: str
     api_key_env: str
+    api_key_optional: bool = False
     timeout_sec: float = Field(default=120.0, gt=0)
     retries: int = Field(default=1, ge=0)
     backoff_sec: float = Field(default=10.0, ge=0)

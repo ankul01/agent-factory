@@ -1,0 +1,39 @@
+{
+  "plan_id": "20261208-085751-os-04-agent-analytics-attribution",
+  "slug": "os-04-agent-analytics-attribution",
+  "requirement": "Surface per-stage model and provider attribution and pipeline health in the control plane without a database migration: pure analytics summary, admin GET /api/analytics, /analytics dashboard, detail-page badges, and modelUsed on successful coding and code-fix callbacks.",
+  "tasks": [
+    {
+      "id": "task-analytics-attribution",
+      "title": "Admin analytics summary, UI, detail badges, and coding callback modelUsed",
+      "type": "general",
+      "description": "Add a pure summarizeAnalytics helper and node:test coverage; add an admin-only GET /api/analytics with optional projectId capped to PostgreSQL int4 (1..2147483647) and a 2000-row cap; completionRate is deployed/(total-backlog); add /analytics and a DashboardClient nav link using existing Tailwind cards; badge plan/review modelUsed and coding cursor vs fallback (cursor.com/cursor.sh https URLs or a non-blank cursorAgentId only) on the requirement detail page; stamp CoderResult.model in CoderRouter and pass modelUsed from that field on successful code_fix and trigger_coder RUNNING callbacks. Do not modify src/db/schema.ts, src/proxy.ts, the workflow callback route, .github/workflows/**, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/analytics.ts",
+        "src/lib/analytics.test.ts",
+        "src/lib/analytics-data.ts",
+        "src/app/api/analytics/route.ts",
+        "src/app/analytics/page.tsx",
+        "src/components/AnalyticsClient.tsx",
+        "src/components/DashboardClient.tsx",
+        "src/app/requirements/[id]/page.tsx",
+        "engine/factory_engine/coders/base.py",
+        "engine/factory_engine/coders/router.py",
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/tests/test_coder_model_attribution.py"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "GET /api/analytics returns 401 when requireAdminSession() is null, 400 for a projectId outside 1..2147483647 (including 0, negatives, decimals, and 2147483648), and 200 with zeroed metrics when the filter matches nothing",
+        "Summaries count BACKLOG, active pipeline statuses, DEPLOYED plus READY_FOR_LOCAL, and FAILED separately, with completionRate = deployed / (total - backlog) when total > backlog, else 0",
+        "Plan and review modelUsed values group by trimmed string, blank values as unknown; coding tasks count as cursor only for a non-blank cursorAgentId or an https URL on cursor.com, cursor.sh, or a subdomain, and GitHub PR tracking URLs count as fallback, with no schema change",
+        "Review buckets are mutually exclusive across APPROVED, CHANGES_REQUESTED, testStatus FAILED, PENDING, and other; SKIPPED smoke tests are not counted as passed or failed",
+        "/analytics renders KPI cards, model tables, a CSS review bar, and project filtering, and links to / and /backlog; the Completion card shows deployed/pipelineTotal; DashboardClient links to /analytics",
+        "CoderRouter stamps CoderResult.model; successful RUNNING coding and code-fix callbacks include modelUsed from that field (for example cursor/composer-2.5 or gemini_cli) even if router.last_used_model differs; FAILED and NEEDS_HUMAN callbacks omit modelUsed",
+        "npm run lint, npx tsc --noEmit, npm run build, npm test, and cd engine && uv run ruff check . && uv run pytest -v pass with zero errors"
+      ]
+    }
+  ]
+}

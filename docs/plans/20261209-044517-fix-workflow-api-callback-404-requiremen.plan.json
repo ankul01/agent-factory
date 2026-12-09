@@ -1,0 +1,28 @@
+{
+  "plan_id": "20261209-044517-fix-workflow-api-callback-404-requiremen",
+  "slug": "fix-workflow-api-callback-404-requiremen",
+  "requirement": "The manual /fix workflow callback to POST /api/callbacks/workflow returns 404 Requirement not found because factory-engine fix-pr sends no requirement id and builds the wrong slug from cursor/implement-<timestamp>-<slug> branch names. When REQUIREMENT_ID or --requirement-id parses as a UUID, emit the canonical requirementId; when it is blank or invalid, omit requirementId and send the corrected requirement slug so a /fix callback returns 200 and updates the existing coding-task row. Do not edit .github/workflows/** in this autonomous PR; adding optional inputs.requirement_id and env REQUIREMENT_ID on reusable-code-fix.yml is a separate manual follow-up.",
+  "tasks": [
+    {
+      "id": "task-fix-callback-requirement-match",
+      "title": "Canonicalize requirement id and correct the /fix callback slug",
+      "type": "engine",
+      "description": "Canonicalize a requirement id already supplied via REQUIREMENT_ID or --requirement-id onto the coding callback when it parses as a UUID, and omit requirementId when it is blank or invalid. Derive the requirement slug from cursor/implement-<timestamp>-<slug> branches in code_fix.py, including the empty-hex and 40-character truncation edges, and cover the payload with offline tests. Do not edit .github/workflows/**, the callback route, schema, proxy, or .agent-factory.yml. Adding inputs.requirement_id on reusable-code-fix.yml is a separate manual follow-up.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/stages/code_fix.py",
+        "engine/tests/test_code_fix.py"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "A UUID supplied via REQUIREMENT_ID or --requirement-id is posted as canonical requirementId on stage coding for RUNNING, FAILED, and NEEDS_HUMAN",
+        "Uppercase, unhyphenated, and whitespace-padded UUIDs are canonicalized; a blank or invalid id is omitted from the callback JSON",
+        "cursor/implement-20261204-041547-os-01-webhook-bootstrap-audit-ab12 yields slug os-01-webhook-bootstrap-audit",
+        "cursor/implement-20261204-041547-ab12 yields slug ab12 and does not collapse to an empty string",
+        "A recovered slug longer than 40 characters is truncated with no trailing hyphen",
+        "feat/20261128-120000-add-auth still yields slug add-auth",
+        "cd engine && uv run ruff check . && uv run pytest -v passes offline"
+      ]
+    }
+  ]
+}

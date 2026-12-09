@@ -1,13 +1,13 @@
 {
   "plan_id": "20261209-060151-os-09-plan-document-review-workflow",
   "slug": "os-09-plan-document-review-workflow",
-  "requirement": "Add a one-level AI document review for plan PRs only (head plan/*, file under docs/plans/**). Reuse stages.review routing, comment on the PR, and do not auto-merge, approve, fix, or revise. Add plan-review.yml and reusable-plan-review.yml. Skip seed stubs. Keep pr-review.yml unchanged. Human commits the protected workflow files.",
+  "requirement": "Add a one-level AI document review for plan PRs only (head plan/*, markdown under docs/plans/**). Reuse stages.review routing, comment on the PR, and do not auto-merge, approve, fix, or revise. Skip seed stubs. Keep pr-review.yml unchanged. Wave-1 owned_paths are the engine stage, CLI, tests, and status classifier only. Workflow YAML is a manual follow-up (plan-review.yml, reusable-plan-review.yml, planner.yml, reusable-planner.yml with on.workflow_call.outputs) because ADR 0002 blocks autonomous workflow edits. Deterministic protected-path and missing-path findings use owned_paths and affirmative lines outside Non-Goals and Verification; negated citations such as Do not edit src/db/schema.ts produce zero [P0]. Companion .plan.json files inside plan_dir are allowed.",
   "tasks": [
     {
       "id": "task-plan-document-review",
-      "title": "Add plan-document review stage and workflows",
+      "title": "Add plan-document review stage",
       "type": "general",
-      "description": "Add factory-engine review-plan using stages.review, deterministic stub and protected-path checks, and a PR comment. Add plan-review.yml and reusable-plan-review.yml. Call the reusable workflow from planner.yml only when the plan file is not a stub. Classify plan-review.yml as ignored in classifyWorkflowStage. Do not change pr-review.yml, schema, or proxy. A human commits the workflow files because coder protected-path enforcement must stay fail-closed.",
+      "description": "Add factory-engine review-plan using stages.review, deterministic stub checks, and a PR comment. Flag protected paths only from tasks[].owned_paths (plan-manifest or companion .plan.json) and from non-negated affirmative lines outside Non-Goals and Verification. The sentence Do not edit src/db/schema.ts or .github/workflows/** produces zero [P0]. An owned_paths entry or affirmative step for a protected path forces CHANGES_REQUESTED. Apply the same skip to missing-path [P1]. Classify plan-review workflow names as ignored in classifyWorkflowStage. Emit plan_review_ready, pr_number, and head_ref on GITHUB_OUTPUT. Do not edit .github/workflows/**, pr-review.yml, schema, or proxy. Do not parse the new workflow YAML in tests. A human follow-up commits the workflow files, including reusable-planner.yml on.workflow_call.outputs from jobs.plan.outputs.*, because coder protected-path enforcement must stay fail-closed.",
       "depends_on": [],
       "owned_paths": [
         "engine/factory_engine/stages/plan_review.py",
@@ -15,20 +15,17 @@
         "engine/factory_engine/cli.py",
         "engine/tests/test_plan_review.py",
         "src/lib/status.ts",
-        "src/lib/status.test.ts",
-        ".github/workflows/plan-review.yml",
-        ".github/workflows/reusable-plan-review.yml",
-        ".github/workflows/planner.yml",
-        ".github/workflows/reusable-planner.yml"
+        "src/lib/status.test.ts"
       ],
       "skills": ["fullstack-next"],
       "acceptance_criteria": [
-        "Code PRs still use pr-review.yml and plan/* heads still skip that workflow",
-        "review-plan comments on a non-stub plan/* PR and skips the seed stub without an LLM call",
-        "Protected paths in the plan text are [P0] and the verdict is CHANGES_REQUESTED",
+        "Code PRs still use pr-review.yml and plan/* heads still skip that workflow; this task does not edit .github/workflows/**",
+        "review-plan comments on a non-stub plan/* PR and skips the seed stub without an LLM call, exits 0, and never writes needs_fix",
+        "Protected paths in owned_paths or on an affirmative non-negated line outside Non-Goals and Verification are [P0] and force CHANGES_REQUESTED; Do not edit src/db/schema.ts or .github/workflows/** produces zero [P0]",
+        "Companion .plan.json files under plan_dir do not raise an outside-plan_dir [P0]",
         "No callback, no codingTasks insert, and plan-review.yml classifies as ignored",
-        "No auto-fix, auto-revise, auto-approve, or auto-merge steps",
-        "Engine pytest, ruff, npm lint, tsc, build, and npm test pass"
+        "No auto-fix, auto-revise, auto-approve, or auto-merge in the engine path",
+        "Engine pytest, ruff, npm lint, tsc, build, and npm test pass without parsing the new workflow YAML"
       ]
     }
   ]

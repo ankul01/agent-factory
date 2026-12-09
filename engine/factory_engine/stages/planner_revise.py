@@ -86,6 +86,7 @@ def build_revise_prompts(
     revised_at: str,
     config: FactoryConfig,
     factory_dir: Path,
+    target_dir: Path | None = None,
 ) -> tuple[str, str]:
     """Construct `(system_prompt, user_prompt)` for revising an existing plan."""
     bundle = load_prompts(factory_dir, config.archetype, "planner-revise")
@@ -103,6 +104,12 @@ def build_revise_prompts(
         f"User Feedback:\n"
         f"{feedback}\n"
     )
+    if target_dir is not None:
+        from factory_engine.primitives import render_primitives_context
+
+        primitives_block = render_primitives_context(target_dir, match_mode="all")
+        if primitives_block:
+            user_prompt += f"\n{primitives_block}"
     return system_prompt, user_prompt
 
 
@@ -198,6 +205,10 @@ def run_revise(
     current_plan = full_plan_path.read_text(encoding="utf-8")
     revised_at = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    from factory_engine.primitives import validate_primitives
+
+    validate_primitives(target_path)
+
     gh = github_client or GitHubClient()
     llm = llm_client or LLMClient()
 
@@ -207,6 +218,7 @@ def run_revise(
         revised_at=revised_at,
         config=config,
         factory_dir=factory_path,
+        target_dir=target_path,
     )
 
     stages_plan_cfg = config.stages.plan if config.stages else None

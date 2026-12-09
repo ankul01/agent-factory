@@ -89,9 +89,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("trigger-coder", "Trigger coding agent on an approved plan."),
         ("review", "Run automated AI code review on a pull request."),
         ("fix-pr", "Dispatch Cursor Cloud Agent to fix an open pull request."),
+        ("check-primitives", "Validate optional primitives.yaml and ADR numbering."),
     ):
         sub = subparsers.add_parser(name, help=help_text)
         _add_common_args(sub)
+        if name == "check-primitives":
+            continue
         if name == "plan":
             sub.add_argument(
                 "--requirement",
@@ -322,6 +325,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     target_dir = args.target_dir.resolve()
     factory_dir = args.factory_dir.resolve()
+
+    if args.command == "check-primitives":
+        from factory_engine.primitives import PrimitivesValidationError, validate_primitives
+
+        try:
+            validate_primitives(target_dir)
+        except PrimitivesValidationError as exc:
+            print(f"[factory-engine] check-primitives failed: {exc}", file=sys.stderr)
+            return 1
+        print("[factory-engine] check-primitives ok")
+        return 0
 
     if args.command == "plan":
         requirement = (

@@ -1,0 +1,31 @@
+{
+  "plan_id": "20261209-053231-os-08-local-llm-cli-coder-adapters",
+  "slug": "os-08-local-llm-cli-coder-adapters",
+  "requirement": "Add an ollama provider for stages.plan and stages.review that uses the openai_compat adapter against OLLAMA_BASE_URL (default http://localhost:11434/v1), default model qwen2.5-coder:14b, a 180s timeout, and no API key. Add RouteConfig.api_key_optional so local routes run keyless while cloud routes with missing keys still skip. Keep custom_cli as an opt-in coder on the existing git_ops helpers, with offline tests and a local-models guide. Do not edit workflows, schema, proxy, or root .agent-factory.yml.",
+  "tasks": [
+    {
+      "id": "task-local-llm-cli-adapters",
+      "title": "Add Ollama plan/review routes and lock local coder tests",
+      "type": "engine",
+      "description": "Accept ollama on stages.plan and stages.review only, map it to openai_compat with a keyless RouteConfig, and skip non-http(s) base URLs. Preserve cursor, gemini_cli, DEFAULT_ORDER, and the existing custom_cli/git_ops implementation. Add offline tests in engine/tests/test_local_adapters.py and docs/guides/local-models-and-coders.md.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/config.py",
+        "engine/factory_engine/stage_routing.py",
+        "engine/factory_engine/llm/models.py",
+        "engine/factory_engine/llm/client.py",
+        "engine/tests/test_local_adapters.py",
+        "docs/guides/local-models-and-coders.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "stages.plan and stages.review with provider ollama and model llama3.3 succeed through run_configured_llm_stage with no API key and no Authorization header against a mocked localhost:11434/v1/chat/completions",
+        "Omitted ollama model resolves to qwen2.5-coder:14b, timeout_sec defaults to 180 and honors stage timeout_sec, and a non-http OLLAMA_BASE_URL yields no HTTP route",
+        "Cloud routes with api_key_optional false still skip when the key env var is unset; HTTP 401 from ollama aborts the chain; HTTP 404 fails over",
+        "custom_cli stays opt-in, runs argv via shlex without shell=True, blocks protected paths before commit, unlinks the prompt file, and supports feature and fix modes",
+        "docs/guides/local-models-and-coders.md documents ollama and custom_cli with no secrets",
+        "cd engine && uv run ruff check . && uv run pytest -v passes offline"
+      ]
+    }
+  ]
+}

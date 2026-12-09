@@ -151,6 +151,11 @@ def build_planner_prompts(
         user_prompt += (
             f"\n{build_planner_repo_context(target_dir, req_text)}\n"
         )
+        from factory_engine.primitives import render_primitives_context
+
+        primitives_block = render_primitives_context(target_dir, match_mode="all")
+        if primitives_block:
+            user_prompt += f"\n{primitives_block}"
     if config.deploy_mode == "local":
         user_prompt += (
             "\n### deploy_mode: local\n"
@@ -314,6 +319,10 @@ def run_plan(
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
+
+    from factory_engine.primitives import validate_primitives
+
+    validate_primitives(target_path)
 
     slug = sanitize_slug(raw_slug, req_text)
     now_utc = datetime.datetime.now(datetime.UTC)

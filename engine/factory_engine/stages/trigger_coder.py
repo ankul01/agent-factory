@@ -92,6 +92,7 @@ def build_coder_prompt(
     factory_dir: Path,
     task: PlanTask | None = None,
     coder_provider: CoderProviderName = "cursor",
+    target_dir: Path | None = None,
 ) -> str:
     """Construct the Cursor Cloud Agent implementation prompt (single or task-scoped)."""
     bundle = load_prompts(factory_dir, config.archetype, "coder")
@@ -135,6 +136,32 @@ def build_coder_prompt(
     ]
     if bundle.archetype_skill:
         parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
+
+    primitives_block = ""
+    if target_dir is not None:
+        from factory_engine.primitives import render_primitives_context
+
+        if task is not None and task.owned_paths:
+            primitives_block = render_primitives_context(
+                target_dir,
+                match_paths=list(task.owned_paths),
+                match_mode="owned",
+            )
+        else:
+            primitives_block = render_primitives_context(target_dir, match_mode="all")
+    if primitives_block:
+        insert_idx = len(parts)
+        for i, part in enumerate(parts):
+            if part.startswith("### deploy_mode: local"):
+                insert_idx = i
+                break
+        else:
+            for i, part in enumerate(parts):
+                if part.startswith("### Assigned Task:"):
+                    insert_idx = i
+                    break
+        parts.insert(insert_idx, primitives_block)
+
     if config.deploy_mode == "local":
         parts.append(
             "### deploy_mode: local\n"
@@ -247,6 +274,10 @@ def run_trigger_coder(
     factory_path = Path(factory_dir).resolve()
     config = load_config(target_path)
 
+    from factory_engine.primitives import validate_primitives
+
+    validate_primitives(target_path)
+
     plan_id, full_plan_path, rel_plan_path = resolve_approved_plan(
         target_dir=target_path,
         plan_dir=config.plan_dir,
@@ -313,6 +344,7 @@ def run_trigger_coder(
                 factory_dir=factory_path,
                 task=task,
                 coder_provider="cursor",
+                target_dir=target_path,
             )
             task_prompt_gemini = build_coder_prompt(
                 plan_id=plan_id,
@@ -323,6 +355,7 @@ def run_trigger_coder(
                 factory_dir=factory_path,
                 task=task,
                 coder_provider="gemini_cli",
+                target_dir=target_path,
             )
             try:
                 launch = _dispatch_coder(
@@ -420,6 +453,7 @@ def run_trigger_coder(
         config=config,
         factory_dir=factory_path,
         coder_provider="cursor",
+        target_dir=target_path,
     )
     prompt_text_gemini = build_coder_prompt(
         plan_id=plan_id,
@@ -429,6 +463,7 @@ def run_trigger_coder(
         config=config,
         factory_dir=factory_path,
         coder_provider="gemini_cli",
+        target_dir=target_path,
     )
 
     if dry_run:

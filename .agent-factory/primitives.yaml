@@ -1,0 +1,95 @@
+domains:
+  - id: control-plane-webhooks
+    name: Control-plane webhooks
+    description: Webhook signatures and public routes.
+    paths:
+      - src/app/api/webhooks/**
+      - src/app/api/callbacks/**
+      - src/lib/webhook.ts
+      - src/lib/github-webhook-route-deps.ts
+      - src/lib/crypto.ts
+      - src/proxy.ts
+    invariants:
+      - Timing-safe HMAC-SHA256 on the raw body before JSON parse or database writes.
+      - Do not add requirement, project, or dispatch routes to PUBLIC_EXACT_PATHS.
+    adrs:
+      - docs/decisions/0001-zero-dollar-free-tier-first.md
+      - docs/decisions/0002-protected-paths-boundary.md
+
+  - id: state-machine
+    name: Requirement state machine
+    description: Monotonic status transitions.
+    paths:
+      - src/lib/status.ts
+    invariants:
+      - Write requirements.status only through nextRequirementStatus or transitionRequirementStatus.
+      - BACKLOG ignores FAILED. DEPLOYED and READY_FOR_LOCAL are terminal with no stage.
+    adrs:
+      - docs/decisions/0003-monotonic-state-machine.md
+      - docs/decisions/0002-protected-paths-boundary.md
+
+  - id: backlog-queue
+    name: Backlog queue
+    description: Backlog API, priority, trigger, and UI.
+    paths:
+      - src/app/api/backlog/**
+      - src/app/backlog/**
+      - src/lib/backlog-priority.ts
+      - src/lib/backlog-trigger.ts
+      - src/components/BacklogClient.tsx
+    invariants:
+      - Do not mark BACKLOG as FAILED from an out-of-order workflow event.
+    adrs:
+      - docs/decisions/0003-monotonic-state-machine.md
+
+  - id: bootstrap-templates
+    name: Bootstrap templates
+    description: Repo bootstrap and GitHub file seeding.
+    paths:
+      - src/lib/bootstrap-templates.ts
+      - src/lib/bootstrap-repo.ts
+      - src/lib/bootstrap-github.ts
+      - src/app/api/projects/**
+    invariants:
+      - No target stack in engine defaults; settings stay in that repo's .agent-factory.yml.
+    adrs:
+      - docs/decisions/0001-zero-dollar-free-tier-first.md
+      - docs/decisions/0002-protected-paths-boundary.md
+
+  - id: engine-stage-routing
+    name: Engine stage routing
+    description: Planner, revise, coder, and review.
+    paths:
+      - engine/factory_engine/cli.py
+      - engine/factory_engine/stage_routing.py
+      - engine/factory_engine/stages/**
+    invariants:
+      - Writes stay under target_dir. factory_dir is read-only.
+      - New stages ship with offline tests and no live network.
+    adrs:
+      - docs/decisions/0001-zero-dollar-free-tier-first.md
+      - docs/decisions/0002-protected-paths-boundary.md
+
+  - id: engine-coder-router
+    name: Engine coder router
+    description: Coder routing, git, and CLI timeouts.
+    paths:
+      - engine/factory_engine/coders/**
+    invariants:
+      - Keep coder subprocess timeouts explicit. Do not edit protected paths.
+    adrs:
+      - docs/decisions/0001-zero-dollar-free-tier-first.md
+      - docs/decisions/0002-protected-paths-boundary.md
+
+  - id: engine-pr-review
+    name: Engine PR review
+    description: Diff review, protected paths, and secrets.
+    paths:
+      - engine/factory_engine/stages/pr_review.py
+      - engine/factory_engine/security/**
+    invariants:
+      - Do not treat a truncated diff or a skipped secret scan as APPROVED.
+      - Use immutable defaults and the trusted base ref, including a/ and b/ renames.
+    adrs:
+      - docs/decisions/0001-zero-dollar-free-tier-first.md
+      - docs/decisions/0002-protected-paths-boundary.md

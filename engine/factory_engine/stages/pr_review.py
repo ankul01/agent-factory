@@ -285,6 +285,8 @@ def build_review_prompts(
     plan_context: str,
     config: FactoryConfig,
     factory_dir: Path,
+    target_dir: Path | None = None,
+    changed_files: list[str] | None = None,
 ) -> tuple[str, str]:
     """Construct `(system_prompt, user_prompt)` for PR code review."""
     bundle = load_prompts(factory_dir, config.archetype, "reviewer")
@@ -298,14 +300,34 @@ def build_review_prompts(
 
     cleaned_diff = strip_lockfile_diffs(diff_text)
     truncated = truncate_diff(cleaned_diff or "(Only lockfile changes in diff.)")
-    user_prompt = (
-        f"{plan_context}\n\n"
-        f"---\n"
-        f"### Pull Request Diff\n"
-        f"```diff\n"
-        f"{truncated}\n"
-        f"```"
-    )
+    primitives_block = ""
+    if target_dir is not None:
+        from factory_engine.primitives import render_primitives_context
+
+        primitives_block = render_primitives_context(
+            target_dir,
+            match_paths=list(changed_files or []),
+            match_mode="files",
+        )
+    if primitives_block:
+        user_prompt = (
+            f"{plan_context}\n\n"
+            f"{primitives_block}\n"
+            f"---\n"
+            f"### Pull Request Diff\n"
+            f"```diff\n"
+            f"{truncated}\n"
+            f"```"
+        )
+    else:
+        user_prompt = (
+            f"{plan_context}\n\n"
+            f"---\n"
+            f"### Pull Request Diff\n"
+            f"```diff\n"
+            f"{truncated}\n"
+            f"```"
+        )
     return system_prompt, user_prompt
 
 
@@ -438,11 +460,17 @@ def run_pr_review(
             p1_count=0,
         )
     else:
+        from factory_engine.primitives import validate_primitives
+
+        validate_primitives(target_path)
+        changed_for_primitives = extract_changed_files_from_diff(diff_text)
         system_prompt, user_prompt = build_review_prompts(
             diff_text=diff_text,
             plan_context=plan_context,
             config=config,
             factory_dir=factory_path,
+            target_dir=target_path,
+            changed_files=changed_for_primitives,
         )
 
         try:

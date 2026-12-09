@@ -1,0 +1,39 @@
+{
+  "plan_id": "20261209-033043-os-05-repo-primitives-classification",
+  "slug": "os-05-repo-primitives-classification",
+  "requirement": "Add optional .agent-factory/primitives.yaml domain classification, deterministic ADR reference and NNNN- prefix checks, and a hard <= 4000 character prompt block wired into Planner, Coder, and PR Review, plus self-dogfooding primitives and three veto-list ADRs for ankul01/agent-factory. No database migration, no workflow edits, and no extra LLM calls.",
+  "tasks": [
+    {
+      "id": "task-repo-primitives",
+      "title": "Primitives catalog, ADR checks, and bounded prompt injection",
+      "type": "engine",
+      "description": "Add engine/factory_engine/primitives.py and factory-engine check-primitives. Fail closed on invalid catalogs and duplicate ADR prefixes. Inject a deterministic <= 4000 character domain and active-ADR block into planner, revise, coder, and PR review prompts. In run_pr_review, post secret findings before validate_primitives. Add this repo's .agent-factory/primitives.yaml and three docs/decisions ADRs sized so the full-map render is 3200-3500 characters, with offline tests. Do not modify workflows, schema, proxy, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/primitives.py",
+        "engine/factory_engine/cli.py",
+        "engine/factory_engine/stages/planner.py",
+        "engine/factory_engine/stages/planner_revise.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/factory_engine/stages/pr_review.py",
+        "engine/tests/test_primitives.py",
+        ".agent-factory/primitives.yaml",
+        "docs/decisions/0001-zero-dollar-free-tier-first.md",
+        "docs/decisions/0002-protected-paths-boundary.md",
+        "docs/decisions/0003-monotonic-state-machine.md"
+      ],
+      "skills": [
+        "fullstack-next"
+      ],
+      "acceptance_criteria": [
+        "A missing .agent-factory/primitives.yaml yields an empty prompt block, no warning, and check-primitives exit 0",
+        "Path traversal, blank or absolute globs, missing ADR refs, invalid YAML, unknown ADR status, and duplicate NNNN- prefixes fail validation with check-primitives exit 1 and no LLM call",
+        "Superseded ADRs are omitted, active Decision, Constraints, and Do Not bullets are included, and the rendered block is always <= 4000 characters with an explicit truncation marker only when cut",
+        "Planner and revise receive the full domain map; coder filters on non-empty owned_paths and otherwise receives the full map; PR review injects only domains whose globs match changed files and omits the section when nothing matches",
+        "This repo's primitives.yaml and docs/decisions validate, and the full-map render names all seven domain ids and three ADRs, is 3200-3500 characters, and has no truncation marker",
+        "A secret finding in run_pr_review posts the deterministic P0 block and sets needs_fix false without calling validate_primitives or the LLM, even when the catalog is invalid",
+        "cd engine && uv run ruff check . && uv run pytest -v passes offline with zero errors"
+      ]
+    }
+  ]
+}

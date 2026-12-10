@@ -102,12 +102,6 @@ export function DashboardClient({
     }
   };
 
-  const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  };
-
   useEffect(() => {
     if (!openComposer) {
       return;
@@ -226,14 +220,6 @@ export function DashboardClient({
               className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               + New Requirement
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              Logout
             </button>
           </div>
         </div>

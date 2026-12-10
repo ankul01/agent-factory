@@ -34,7 +34,8 @@ export default async function ConsoleLayout({
         repoName: projects.repoName,
       })
       .from(projects)
-      .orderBy(asc(projects.id)),
+      .orderBy(asc(projects.id))
+      .limit(100),
     db
       .select({
         id: requirements.id,

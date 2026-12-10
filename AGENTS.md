@@ -112,3 +112,13 @@ Focus exclusively on high-signal `[P0]` blockers and `[P1]` correctness, securit
   - **Invariant:** Any Next.js route reading repository files from disk (e.g., `skills/**`, or `.agent-factory/prompts/**` when present) must declare them in `next.config.*` `outputFileTracingIncludes` and resolve paths via `process.cwd()`. UI components rendering agent-generated text, PR comments, or staging URLs must avoid `dangerouslySetInnerHTML`, validate URL schemes (`http:`/`https:`), and gracefully handle `null` Phase 2 fields on legacy v1.1 database rows.
   - **Why:** Vercel's serverless bundler strips untraced Markdown files at runtime, causing production `ENOENT` crashes; unvalidated markdown/URLs introduce XSS and break older dashboard records.
   - **Safe path:** Plain React text rendering or sanitized markdown components, `rel="noopener noreferrer"` on external links, and nullish fallbacks (`?? "—"`) for optional deployment fields.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

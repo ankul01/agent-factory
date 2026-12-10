@@ -23,11 +23,17 @@ import { resolveDeployMode } from "@/lib/factory-config";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ compose?: string }>;
+}) {
   const session = await requireAdminSession();
   if (!session) {
     redirect("/login");
   }
+
+  const { compose } = await searchParams;
 
   const db = getDb();
   const projectRows = await db.select().from(projects).orderBy(asc(projects.id));
@@ -192,6 +198,7 @@ export default async function DashboardPage() {
     <DashboardClient
       initialProjects={initialProjects}
       initialRequirements={initialRequirements}
+      openComposer={compose === "1"}
     />
   );
 }

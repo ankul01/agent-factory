@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { NewRequirementModal, type ProjectOption } from "./NewRequirementModal";
 import { RequirementsTable, type RequirementListItem } from "./RequirementsTable";
@@ -10,18 +10,20 @@ import { RequirementsTable, type RequirementListItem } from "./RequirementsTable
 interface DashboardClientProps {
   initialProjects: ProjectOption[];
   initialRequirements: RequirementListItem[];
+  openComposer?: boolean;
 }
 
 export function DashboardClient({
   initialProjects,
   initialRequirements,
+  openComposer = false,
 }: DashboardClientProps) {
   const router = useRouter();
   const [projects] = useState<ProjectOption[]>(initialProjects);
   const [requirements, setRequirements] =
     useState<RequirementListItem[]>(initialRequirements);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
-  const [modalOpen, setModalOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(openComposer && initialProjects.length > 0);
   const [refreshing, setRefreshing] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -100,11 +102,29 @@ export function DashboardClient({
     }
   };
 
-  const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  };
+  useEffect(() => {
+    if (!openComposer) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("compose") !== "1") {
+      return;
+    }
+    params.delete("compose");
+    const next = params.toString();
+    const path = window.location.pathname;
+    window.history.replaceState(null, "", next ? `${path}?${next}` : path);
+  }, [openComposer]);
+
+  useEffect(() => {
+    const openComposer = () => {
+      if (projects.length > 0) {
+        setModalOpen(true);
+      }
+    };
+    window.addEventListener("af:new-requirement", openComposer);
+    return () => window.removeEventListener("af:new-requirement", openComposer);
+  }, [projects.length]);
 
   const kpis = useMemo(() => {
     const total = requirements.length;
@@ -200,14 +220,6 @@ export function DashboardClient({
               className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               + New Requirement
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              Logout
             </button>
           </div>
         </div>

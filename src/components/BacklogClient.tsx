@@ -104,12 +104,6 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
   const queueCount = sortedForProject.length;
   const hasProjects = projects.length > 0;
 
-  const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  };
-
   const confirmTrigger = (item: BacklogListItem): boolean => {
     const repo = item.project
       ? `${item.project.repoOwner}/${item.project.repoName}`
@@ -328,14 +322,6 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
               className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {triggerNextLoading ? "Triggering..." : "Trigger Next ▶"}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              Logout
             </button>
           </div>
         </div>

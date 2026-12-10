@@ -47,7 +47,7 @@ const TYPE_BADGE_STYLES: Record<PlanTaskType, string> = {
   db: "bg-amber-100 text-amber-800 ring-amber-300",
   engine: "bg-emerald-100 text-emerald-800 ring-emerald-300",
   infra: "bg-rose-100 text-rose-800 ring-rose-300",
-  general: "bg-slate-100 text-slate-700 ring-slate-300",
+  general: "bg-muted text-foreground ring-border",
 };
 
 function isPlanPrActive(state: PlanPrState | undefined): boolean {
@@ -241,17 +241,17 @@ export function PlanTaskPanel({
 
   return (
     <section
-      className="rounded-xl border border-slate-200 bg-white shadow-sm"
+      className="rounded-xl border border-border bg-card shadow-sm"
       aria-labelledby={`${panelId}-heading`}
     >
-      <header className="border-b border-slate-100 px-4 py-3 sm:px-5">
+      <header className="border-b border-border px-4 py-3 sm:px-5">
         <h2
           id={`${panelId}-heading`}
-          className="text-base font-semibold text-slate-900"
+          className="text-base font-semibold text-foreground"
         >
           Plan tasks & actions
         </h2>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm text-muted-foreground">
           Inspect atomic tasks from the plan manifest and trigger plan workflow actions.
         </p>
       </header>
@@ -261,17 +261,17 @@ export function PlanTaskPanel({
           <div
             role="status"
             aria-busy="true"
-            className="animate-pulse space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-4"
+            className="animate-pulse space-y-3 rounded-lg border border-border bg-card p-4"
           >
-            <div className="h-4 w-1/3 rounded bg-slate-200" />
-            <div className="h-3 w-full rounded bg-slate-200" />
-            <div className="h-3 w-5/6 rounded bg-slate-200" />
+            <div className="h-4 w-1/3 rounded bg-border" />
+            <div className="h-3 w-full rounded bg-border" />
+            <div className="h-3 w-5/6 rounded bg-border" />
             <span className="sr-only">Loading plan manifest…</span>
           </div>
         )}
 
         {effectiveLoadState === "empty" && (
-          <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm text-slate-600">
+          <p className="rounded-lg border border-dashed border-border bg-muted px-4 py-6 text-sm text-muted-foreground">
             No <code className="text-xs">.plan.json</code> task manifest is available for this
             plan yet. Provide <span className="font-medium">planPath</span> and{" "}
             <span className="font-medium">refName</span> when the companion manifest exists on the
@@ -296,15 +296,15 @@ export function PlanTaskPanel({
 
         {effectiveLoadState === "loaded" && effectiveManifest && (
           <div className="space-y-4">
-            <div className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+            <div className="rounded-lg border border-border bg-muted px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">{effectiveManifest.slug}</span>
+                <span className="text-sm font-semibold text-foreground">{effectiveManifest.slug}</span>
                 <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800 ring-1 ring-inset ring-indigo-300">
                   {effectiveManifest.tasks.length} task{effectiveManifest.tasks.length === 1 ? "" : "s"}
                 </span>
               </div>
-              <p className="mt-1 font-mono text-xs text-slate-500">{effectiveManifest.plan_id}</p>
-              <p className="mt-2 text-sm text-slate-700">{effectiveManifest.requirement}</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">{effectiveManifest.plan_id}</p>
+              <p className="mt-2 text-sm text-foreground">{effectiveManifest.requirement}</p>
             </div>
 
             <ul className="space-y-3" role="list">
@@ -314,12 +314,12 @@ export function PlanTaskPanel({
                 return (
                   <li
                     key={task.id}
-                    className="rounded-lg border border-slate-200 p-4"
+                    className="rounded-lg border border-border p-4"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <p className="font-mono text-xs text-slate-500">{task.id}</p>
-                        <h3 className="text-sm font-semibold text-slate-900">{task.title}</h3>
+                        <p className="font-mono text-xs text-muted-foreground">{task.id}</p>
+                        <h3 className="text-sm font-semibold text-foreground">{task.title}</h3>
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${TYPE_BADGE_STYLES[task.type]}`}
@@ -329,17 +329,17 @@ export function PlanTaskPanel({
                     </div>
 
                     {task.description.trim() !== "" && (
-                      <p className="mt-2 text-sm text-slate-600">{task.description}</p>
+                      <p className="mt-2 text-sm text-muted-foreground">{task.description}</p>
                     )}
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {task.depends_on.length === 0 ? (
-                        <span className="text-xs text-slate-500">No dependencies</span>
+                        <span className="text-xs text-muted-foreground">No dependencies</span>
                       ) : (
                         task.depends_on.map((dep) => (
                           <span
                             key={dep}
-                            className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700"
+                            className="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
                           >
                             {dep}
                           </span>
@@ -365,7 +365,7 @@ export function PlanTaskPanel({
                         {task.owned_paths.map((path) => (
                           <li
                             key={path}
-                            className="max-w-full break-all rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-xs text-slate-700"
+                            className="max-w-full break-all rounded border border-border bg-card px-2 py-0.5 font-mono text-xs text-foreground"
                           >
                             {path}
                           </li>
@@ -374,7 +374,7 @@ export function PlanTaskPanel({
                     )}
 
                     {task.acceptance_criteria.length > 0 && (
-                      <div className="mt-3 border-t border-slate-100 pt-3">
+                      <div className="mt-3 border-t border-border pt-3">
                         <button
                           type="button"
                           id={`${panelId}-toggle-${task.id}`}
@@ -389,7 +389,7 @@ export function PlanTaskPanel({
                         {expanded && (
                           <ul
                             id={criteriaId}
-                            className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700"
+                            className="mt-2 list-disc space-y-1 pl-5 text-sm text-foreground"
                           >
                             {task.acceptance_criteria.map((item, index) => (
                               <li key={`${task.id}-ac-${index}`}>{item}</li>
@@ -464,8 +464,8 @@ function PlanActionBar({
   const busy = submittingAction !== null;
 
   return (
-    <div className="space-y-4 border-t border-slate-100 pt-4">
-      <h3 className="text-sm font-semibold text-slate-900">Actions</h3>
+    <div className="space-y-4 border-t border-border pt-4">
+      <h3 className="text-sm font-semibold text-foreground">Actions</h3>
 
       {actionStatus && (
         <p role="status" className="text-sm text-emerald-700">
@@ -480,14 +480,14 @@ function PlanActionBar({
       )}
 
       {showPlanActions && planPrNumber !== undefined && (
-        <div className="space-y-3 rounded-lg border border-slate-200 p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+        <div className="space-y-3 rounded-lg border border-border p-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Plan PR #{planPrNumber}
           </p>
           <div>
             <label
               htmlFor="plan-revise-feedback"
-              className="block text-sm font-medium text-slate-700"
+              className="block text-sm font-medium text-foreground"
             >
               Revise feedback
             </label>
@@ -497,7 +497,7 @@ function PlanActionBar({
               value={reviseFeedback}
               disabled={busy}
               onChange={(e) => onReviseFeedbackChange(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
+              className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm text-foreground shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-muted"
               placeholder="Describe what should change in the plan…"
             />
           </div>
@@ -506,7 +506,7 @@ function PlanActionBar({
               type="button"
               disabled={busy || reviseFeedback.trim() === ""}
               onClick={onRevise}
-              className="rounded-md bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2"
+              className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               {submittingAction === "revise" ? "Submitting…" : "Submit /revise"}
             </button>
@@ -523,14 +523,14 @@ function PlanActionBar({
       )}
 
       {showCodeActions && codePrNumber !== undefined && (
-        <div className="space-y-3 rounded-lg border border-slate-200 p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+        <div className="space-y-3 rounded-lg border border-border p-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Code PR #{codePrNumber}
           </p>
           <div>
             <label
               htmlFor="code-fix-feedback"
-              className="block text-sm font-medium text-slate-700"
+              className="block text-sm font-medium text-foreground"
             >
               Fix feedback
             </label>
@@ -540,7 +540,7 @@ function PlanActionBar({
               value={fixFeedback}
               disabled={busy}
               onChange={(e) => onFixFeedbackChange(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
+              className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm text-foreground shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-muted"
               placeholder="Describe what should be fixed in the implementation…"
             />
           </div>
@@ -548,7 +548,7 @@ function PlanActionBar({
             type="button"
             disabled={busy || fixFeedback.trim() === ""}
             onClick={onFix}
-            className="rounded-md bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2"
+            className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             {submittingAction === "fix" ? "Submitting…" : "Submit /fix"}
           </button>

@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { BootstrapRepoButton } from "@/components/BootstrapRepoButton";
+import { PageHeading } from "@/components/console/presentation";
 import { getDb } from "@/db";
 import { projects } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
@@ -48,68 +48,84 @@ export default async function ProjectDetailPage({
     ),
   ]);
 
+  const guardrailWidth = isBootstrapped ? "100%" : "0%";
+
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-800 bg-slate-950 text-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-            >
-              &larr; Dashboard
-            </Link>
-            <h1 className="text-base font-semibold">{project.name}</h1>
+    <div className="space-y-6">
+      <PageHeading
+        eyebrow="Repository"
+        title={project.name}
+        description={`${project.repoOwner}/${project.repoName}`}
+        actions={
+          <span className="af-status" data-tone={isBootstrapped ? "success" : "neutral"}>
+            {isBootstrapped ? "Bootstrapped" : "Not bootstrapped"}
+          </span>
+        }
+      />
+
+      <section className="rounded-xl border border-border bg-card p-5">
+        <h2 className="text-sm font-medium">Project</h2>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-muted-foreground">Repository</dt>
+            <dd className="font-mono">
+              {project.repoOwner}/{project.repoName}
+            </dd>
           </div>
-          <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-200">
-            {project.repoOwner}/{project.repoName}
+          <div>
+            <dt className="text-muted-foreground">Default branch</dt>
+            <dd className="font-mono">{project.defaultBranch}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Planner workflow</dt>
+            <dd className="font-mono">{project.plannerWorkflow}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Deploy mode</dt>
+            <dd className="capitalize">{deployMode}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="rounded-xl border border-border bg-card p-5">
+        <h2 className="text-sm font-medium">One-click bootstrap</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Initialize this repository with Agent Factory workflow callers committed to{" "}
+          <code className="font-mono text-xs">{project.defaultBranch}</code>.
+        </p>
+        <div className="mt-4">
+          <BootstrapRepoButton projectId={project.id} isBootstrapped={isBootstrapped} />
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-border bg-card p-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-medium">Stage routing</h2>
+          <span className="af-status" data-tone="neutral">
+            Read-only
           </span>
         </div>
-      </header>
+        <div className="af-route-chain mt-4">
+          <div className="af-routing-node">Plan · {project.plannerWorkflow}</div>
+          <div className="af-routing-node">Code · coding workflow</div>
+          <div className="af-routing-node">Review · review workflow</div>
+          <div className="af-routing-node">Deploy · {deployMode}</div>
+        </div>
+      </section>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900">Project</h2>
-          <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-slate-500">Repository</dt>
-              <dd className="font-mono text-slate-900">
-                {project.repoOwner}/{project.repoName}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Default branch</dt>
-              <dd className="font-mono text-slate-900">{project.defaultBranch}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Planner workflow</dt>
-              <dd className="font-mono text-slate-900">{project.plannerWorkflow}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Deploy mode</dt>
-              <dd className="capitalize text-slate-900">{deployMode}</dd>
-            </div>
-          </dl>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Actions</h2>
-            {isBootstrapped && (
-              <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                Bootstrapped
-              </span>
-            )}
-          </div>
-          <p className="mt-2 text-sm text-slate-600">
-            Initialize a greenfield repository with Agent Factory workflow callers and
-            configuration committed to <code className="font-mono text-xs">main</code>.
-          </p>
-          <div className="mt-4">
-            <BootstrapRepoButton projectId={project.id} isBootstrapped={isBootstrapped} />
-          </div>
-        </section>
-      </main>
+      <section className="rounded-xl border border-border bg-card p-5">
+        <h2 className="text-sm font-medium">Guardrails</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Bootstrap coverage is {isBootstrapped ? "complete" : "not started"} for this repository.
+        </p>
+        <div className="af-budget mt-3" aria-label="Bootstrap coverage">
+          <div style={{ width: guardrailWidth }} />
+        </div>
+        <ul className="mt-4 space-y-2 text-sm">
+          <li>.github/workflows/** protected</li>
+          <li>.agent-factory.yml protected</li>
+        </ul>
+      </section>
     </div>
   );
 }

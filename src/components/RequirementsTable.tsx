@@ -41,7 +41,7 @@ export function SyncRequirementButton({ requirementId }: { requirementId: string
         type="button"
         disabled={syncing}
         onClick={handleSync}
-        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        className="rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
       >
         {syncing ? "Syncing..." : "Sync Now"}
       </button>
@@ -154,9 +154,9 @@ export function RequirementsTable({
   };
   if (requirements.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
-        <p className="text-sm font-medium text-slate-700">No requirements submitted yet.</p>
-        <p className="mt-1 text-xs text-slate-500">
+      <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
+        <p className="text-sm font-medium text-foreground">No requirements submitted yet.</p>
+        <p className="mt-1 text-xs text-muted-foreground">
           Click &ldquo;+ New Requirement&rdquo; to dispatch a planner workflow.
         </p>
       </div>
@@ -164,9 +164,9 @@ export function RequirementsTable({
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-      <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-        <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
+    <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
+      <table className="min-w-full divide-y divide-border text-left text-sm">
+        <thead className="bg-muted text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           <tr>
             <th className="px-4 py-3">Requirement</th>
             <th className="px-4 py-3">Status</th>
@@ -177,7 +177,7 @@ export function RequirementsTable({
             <th className="px-4 py-3 text-right">Actions</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-200 bg-white">
+        <tbody className="divide-y divide-border bg-card">
           {requirements.map((req) => {
             const primaryTask = req.codingTasks[0] ?? null;
             const isSyncing = syncingId === req.id;
@@ -186,16 +186,16 @@ export function RequirementsTable({
             const fallbackRunUrl = req.latestPlanRun?.ghRunUrl ?? null;
 
             return (
-              <tr key={req.id} className="hover:bg-slate-50/70">
+              <tr key={req.id} className="hover:bg-muted/70">
                 <td className="px-4 py-3 align-top">
                   <Link
                     href={`/requirements/${req.id}`}
-                    className="font-semibold text-slate-900 hover:text-sky-700 hover:underline"
+                    className="font-semibold text-foreground hover:text-info hover:underline"
                   >
                     {req.title}
                   </Link>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
                       {req.slug}
                     </span>
                     {req.project && (
@@ -237,7 +237,7 @@ export function RequirementsTable({
                   {(() => {
                     const planCursorUrl = getSafeCursorUrl(req.planTrackingUrl);
                     if (!req.latestPlanRun && !planCursorUrl) {
-                      return <span className="text-xs text-slate-400">—</span>;
+                      return <span className="text-xs text-muted-foreground">—</span>;
                     }
                     return (
                       <div className="space-y-1">
@@ -272,7 +272,7 @@ export function RequirementsTable({
                               href={req.latestPlanRun.ghRunUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-slate-600 hover:underline"
+                              className="text-muted-foreground hover:underline"
                             >
                               Run
                             </a>
@@ -283,7 +283,7 @@ export function RequirementsTable({
                             </span>
                           )}
                           {req.latestPlanRun?.modelUsed && (
-                            <span className="font-mono text-slate-500">
+                            <span className="font-mono text-muted-foreground">
                               {req.latestPlanRun.modelUsed}
                             </span>
                           )}
@@ -332,7 +332,7 @@ export function RequirementsTable({
                       );
                     })()
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
 
@@ -343,7 +343,7 @@ export function RequirementsTable({
                         <StatusBadge status={req.latestReviewRun.testStatus} />
                         <StatusBadge status={req.latestReviewRun.verdict} />
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-slate-600">
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span>P0:{req.latestReviewRun.p0Count}</span>
                         <span>P1:{req.latestReviewRun.p1Count}</span>
                         {req.latestReviewRun.commentUrl && (
@@ -359,7 +359,7 @@ export function RequirementsTable({
                       </div>
                     </div>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
 
@@ -384,7 +384,7 @@ export function RequirementsTable({
                         )}
 
                         {req.latestDeployment.deployProvider && (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                             {req.latestDeployment.deployProvider === "render"
                               ? "Render Free · GHCR"
                               : req.latestDeployment.deployProvider}
@@ -432,7 +432,7 @@ export function RequirementsTable({
                           </span>
                         )}
                         {req.latestDeployment.commitSha && (
-                          <span className="font-mono text-[11px] text-slate-500">
+                          <span className="font-mono text-[11px] text-muted-foreground">
                             {req.latestDeployment.commitSha.slice(0, 7)}
                           </span>
                         )}
@@ -441,7 +441,7 @@ export function RequirementsTable({
                             href={req.latestDeployment.deployRunUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-slate-600 hover:underline"
+                            className="text-muted-foreground hover:underline"
                           >
                             Run
                           </a>
@@ -459,7 +459,7 @@ export function RequirementsTable({
                       </div>
                     </div>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
 
@@ -480,7 +480,7 @@ export function RequirementsTable({
                         type="button"
                         disabled={isSyncing || isRetrying}
                         onClick={() => onSync(req.id)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
                       >
                         {isSyncing ? "Syncing..." : "Sync"}
                       </button>
@@ -488,14 +488,14 @@ export function RequirementsTable({
                         <button
                           type="button"
                           onClick={() => toggleExpanded(req.id)}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
                         >
                           {isExpanded ? "Hide" : "More"}
                         </button>
                       )}
                       <Link
                         href={`/requirements/${req.id}`}
-                        className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                        className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
                       >
                         Details
                       </Link>

@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { PageHeading } from "./console/presentation";
 import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { StatusBadge } from "./StatusBadge";
 import type { ProjectOption } from "./NewRequirementModal";
@@ -61,6 +62,8 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
     String(projects[0]?.id ?? ""),
   );
   const [adding, setAdding] = useState(false);
+  const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
 
   const fetchBacklog = useCallback(async (projectFilter: string) => {
     setLoading(true);
@@ -94,12 +97,16 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
   };
 
   const sortedForProject = useMemo(() => {
-    if (selectedProjectId === "all") {
-      return items;
-    }
-    const pid = Number.parseInt(selectedProjectId, 10);
-    return items.filter((i) => i.projectId === pid);
-  }, [items, selectedProjectId]);
+    const pid =
+      selectedProjectId === "all" ? null : Number.parseInt(selectedProjectId, 10);
+    const query = search.trim().toLowerCase();
+    return items.filter((item) => {
+      if (pid !== null && item.projectId !== pid) return false;
+      if (priorityFilter !== "all" && item.priority !== priorityFilter) return false;
+      if (!query) return true;
+      return `${item.title} ${item.description}`.toLowerCase().includes(query);
+    });
+  }, [items, selectedProjectId, priorityFilter, search]);
 
   const queueCount = sortedForProject.length;
   const hasProjects = projects.length > 0;
@@ -131,8 +138,11 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
         throw new Error(body.error || `Trigger failed (${res.status})`);
       }
       setItems((prev) => prev.filter((i) => i.id !== id));
+      toast.success("Plan triggered");
     } catch (err: unknown) {
-      setBannerError(err instanceof Error ? err.message : "Trigger failed");
+      const message = err instanceof Error ? err.message : "Trigger failed";
+      setBannerError(message);
+      toast.error(message);
     } finally {
       setTriggeringId(null);
     }
@@ -268,35 +278,18 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
   };
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-800 bg-slate-950 text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500 font-mono text-sm font-bold text-slate-950"
-            >
-              AF
-            </Link>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">Backlog Queue</h1>
-              <p className="text-xs text-slate-400">Stage requirements before planning</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/"
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800"
-            >
-              Dashboard
-            </Link>
-
+    <div className="space-y-6">
+      <PageHeading
+        eyebrow="Queue"
+        title="Backlog Queue"
+        description="BACKLOG items stay queued until Trigger Plan runs. They are not marked FAILED before that."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedProjectId}
               onChange={(e) => handleProjectChange(e.target.value)}
               aria-label="Filter by project"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="h-8 rounded-lg border border-border bg-card px-2 text-sm"
             >
               <option value="all">All Projects</option>
               {projects.map((p) => (
@@ -305,11 +298,27 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                 </option>
               ))}
             </select>
-
-            <span className="rounded-full bg-violet-500/20 px-3 py-1 text-xs font-semibold text-violet-200 ring-1 ring-violet-400/40">
-              {queueCount} queued
-            </span>
-
+            <select
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              aria-label="Filter by priority"
+              className="h-8 rounded-lg border border-border bg-card px-2 text-sm"
+            >
+              <option value="all">All priorities</option>
+              {BACKLOG_PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>
+                  {priority}
+                </option>
+              ))}
+            </select>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search backlog"
+              placeholder="Search"
+              className="h-8 rounded-lg border border-border bg-card px-2 text-sm"
+            />
+            <span className="text-xs text-muted-foreground">{queueCount} queued</span>
             <button
               type="button"
               disabled={selectedProjectId === "all" || triggerNextLoading || queueCount === 0}
@@ -319,39 +328,37 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                   : "Trigger the highest-priority backlog item"
               }
               onClick={() => void handleTriggerNext()}
-              className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-8 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
-              {triggerNextLoading ? "Triggering..." : "Trigger Next ▶"}
+              {triggerNextLoading ? "Triggering..." : "Trigger Next"}
             </button>
           </div>
+        }
+      />
+      {bannerError && (
+        <div role="alert" className="af-security-banner">
+          {bannerError}
         </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        {bannerError && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-            {bannerError}
-          </div>
-        )}
+      )}
 
         {!hasProjects && <EmptyProjectsOnboarding />}
 
         {hasProjects && selectedProjectId === "all" && (
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-muted-foreground">
             Select a project to use <strong>Trigger Next</strong>.
           </p>
         )}
 
         {hasProjects && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900">Quick add</h2>
+        <section className="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <h2 className="text-sm font-semibold text-foreground">Quick add</h2>
           <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => void handleQuickAdd(e)}>
-            <label className="block text-xs font-medium text-slate-600 sm:col-span-2">
+            <label className="block text-xs font-medium text-muted-foreground sm:col-span-2">
               Project
               <select
                 value={addProjectId}
                 onChange={(e) => setAddProjectId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={String(p.id)}>
@@ -360,22 +367,22 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                 ))}
               </select>
             </label>
-            <label className="block text-xs font-medium text-slate-600">
+            <label className="block text-xs font-medium text-muted-foreground">
               Title
               <input
                 value={addTitle}
                 onChange={(e) => setAddTitle(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
                 maxLength={160}
                 required
               />
             </label>
-            <label className="block text-xs font-medium text-slate-600">
+            <label className="block text-xs font-medium text-muted-foreground">
               Priority
               <select
                 value={addPriority}
                 onChange={(e) => setAddPriority(e.target.value as BacklogPriority | "")}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
               >
                 <option value="">None</option>
                 {BACKLOG_PRIORITIES.map((p) => (
@@ -385,13 +392,13 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                 ))}
               </select>
             </label>
-            <label className="block text-xs font-medium text-slate-600 sm:col-span-2">
+            <label className="block text-xs font-medium text-muted-foreground sm:col-span-2">
               Description
               <textarea
                 value={addDescription}
                 onChange={(e) => setAddDescription(e.target.value)}
                 rows={3}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
                 required
               />
             </label>
@@ -406,16 +413,16 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
         </section>
         )}
 
-        <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h2 className="text-sm font-semibold text-slate-900">Queue</h2>
+        <section className="rounded-xl border border-border bg-card shadow-sm">
+          <div className="border-b border-border px-4 py-3">
+            <h2 className="text-sm font-semibold text-foreground">Queue</h2>
           </div>
           {loading ? (
-            <p className="px-4 py-6 text-sm text-slate-500">Loading backlog...</p>
+            <p className="px-4 py-6 text-sm text-muted-foreground">Loading backlog...</p>
           ) : sortedForProject.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-slate-500">No backlog items yet.</p>
+            <p className="px-4 py-6 text-sm text-muted-foreground">No backlog items yet.</p>
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {sortedForProject.map((item) => {
                 const isEditing = editingId === item.id;
                 const isExpanded = expandedId === item.id || isEditing;
@@ -429,20 +436,22 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                               [{item.priority}]
                             </span>
                           )}
-                          <StatusBadge status="BACKLOG" />
-                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                          <span title="BACKLOG stays queued until Trigger Plan. It is not marked FAILED before that.">
+                            <StatusBadge status="BACKLOG" />
+                          </span>
+                          <h3 className="truncate text-sm font-semibold text-foreground">
                             {isEditing ? (
                               <input
                                 value={editTitle}
                                 onChange={(e) => setEditTitle(e.target.value)}
-                                className="w-full rounded border border-slate-300 px-2 py-1"
+                                className="w-full rounded border border-border px-2 py-1"
                               />
                             ) : (
                               item.title
                             )}
                           </h3>
                         </div>
-                        <p className="mt-1 text-xs text-slate-500">
+                        <p className="mt-1 text-xs text-muted-foreground">
                           {item.project
                             ? `${item.project.repoOwner}/${item.project.repoName}`
                             : "—"}{" "}
@@ -458,7 +467,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                           onClick={() =>
                             setExpandedId(isExpanded && !isEditing ? null : item.id)
                           }
-                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                          className="rounded-lg border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted"
                         >
                           {isExpanded ? "Collapse" : "Expand"}
                         </button>
@@ -467,7 +476,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                             <button
                               type="button"
                               onClick={() => startEdit(item)}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted"
                             >
                               Edit
                             </button>
@@ -483,9 +492,9 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                               type="button"
                               disabled={triggeringId === item.id}
                               onClick={() => void triggerItem(item.id)}
-                              className="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                              className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                             >
-                              {triggeringId === item.id ? "..." : "Trigger Plan ▶"}
+                              {triggeringId === item.id ? "Triggering..." : "Trigger Plan →"}
                             </button>
                           </>
                         ) : (
@@ -501,7 +510,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                             <button
                               type="button"
                               onClick={cancelEdit}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
+                              className="rounded-lg border border-border px-2.5 py-1 text-xs"
                             >
                               Cancel
                             </button>
@@ -510,17 +519,17 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                       </div>
                     </div>
                     {isExpanded && (
-                      <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+                      <div className="mt-3 rounded-lg bg-muted p-3 text-sm text-foreground">
                         {isEditing ? (
                           <>
-                            <label className="block text-xs font-medium text-slate-600">
+                            <label className="block text-xs font-medium text-muted-foreground">
                               Priority
                               <select
                                 value={editPriority}
                                 onChange={(e) =>
                                   setEditPriority(e.target.value as BacklogPriority | "")
                                 }
-                                className="mt-1 w-full max-w-xs rounded border border-slate-300 px-2 py-1 text-sm"
+                                className="mt-1 w-full max-w-xs rounded border border-border px-2 py-1 text-sm"
                               >
                                 <option value="">None</option>
                                 {BACKLOG_PRIORITIES.map((p) => (
@@ -534,7 +543,7 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
                               value={editDescription}
                               onChange={(e) => setEditDescription(e.target.value)}
                               rows={4}
-                              className="mt-2 w-full rounded border border-slate-300 px-2 py-1 text-sm"
+                              className="mt-2 w-full rounded border border-border px-2 py-1 text-sm"
                             />
                           </>
                         ) : (
@@ -548,7 +557,6 @@ export function BacklogClient({ initialProjects, initialItems }: BacklogClientPr
             </ul>
           )}
         </section>
-      </main>
     </div>
   );
 }

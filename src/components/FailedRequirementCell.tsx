@@ -148,7 +148,7 @@ export function FailedRequirementCell({
       )}
       {expanded && diagnostic.fetched && !diagnostic.loading && diagnostic.annotationSnippet && (
         <p
-          className="max-w-xs truncate font-mono text-[11px] text-slate-600"
+          className="max-w-xs truncate font-mono text-[11px] text-muted-foreground"
           title={diagnostic.annotationSnippet}
         >
           {diagnostic.annotationSnippet}

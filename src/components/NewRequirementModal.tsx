@@ -101,14 +101,14 @@ export function NewRequirementModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-      <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">New Requirement</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
+      <div className="w-full max-w-xl rounded-xl border border-border bg-card shadow-2xl">
+        <div className="flex items-center justify-between border-b border-border px-6 py-4">
+          <h2 className="text-lg font-semibold text-foreground">New Requirement</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             Close
           </button>
@@ -122,11 +122,11 @@ export function NewRequirementModal({
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">Target Project</label>
+            <label className="block text-sm font-medium text-foreground">Target Project</label>
             <select
               value={projectId}
               onChange={(e) => setProjectId(Number(e.target.value))}
-              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="mt-1 block w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-ring focus:outline-none"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -137,7 +137,7 @@ export function NewRequirementModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">Title</label>
+            <label className="block text-sm font-medium text-foreground">Title</label>
             <input
               type="text"
               required
@@ -145,16 +145,16 @@ export function NewRequirementModal({
               value={title}
               onChange={(e) => handleTitleChange(e.target.value)}
               placeholder="Add /api/version endpoint"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="mt-1 block w-full rounded-lg border border-border px-3 py-2 text-sm text-foreground focus:border-ring focus:outline-none"
             />
           </div>
 
           <div>
             <div className="flex items-center justify-between">
-              <label className="block text-sm font-medium text-slate-700">
+              <label className="block text-sm font-medium text-foreground">
                 Slug (kebab-case)
               </label>
-              <span className="text-xs text-slate-500">{slug.length}/40</span>
+              <span className="text-xs text-muted-foreground">{slug.length}/40</span>
             </div>
             <input
               type="text"
@@ -164,16 +164,16 @@ export function NewRequirementModal({
               value={slug}
               onChange={(e) => handleSlugChange(e.target.value)}
               placeholder="api-version-endpoint"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="mt-1 block w-full rounded-lg border border-border px-3 py-2 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
             />
           </div>
 
           <div>
             <div className="flex items-center justify-between">
-              <label className="block text-sm font-medium text-slate-700">
+              <label className="block text-sm font-medium text-foreground">
                 Requirement Prompt
               </label>
-              <span className="text-xs text-slate-500">{promptText.length}/20000</span>
+              <span className="text-xs text-muted-foreground">{promptText.length}/20000</span>
             </div>
             <textarea
               required
@@ -182,13 +182,13 @@ export function NewRequirementModal({
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
               placeholder="Describe the requirement, acceptance criteria, and constraints..."
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="mt-1 block w-full rounded-lg border border-border px-3 py-2 text-sm text-foreground focus:border-ring focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">
-              Model Override <span className="font-normal text-slate-400">(optional)</span>
+            <label className="block text-sm font-medium text-foreground">
+              Model Override <span className="font-normal text-muted-foreground">(optional)</span>
             </label>
             <input
               type="text"
@@ -196,22 +196,22 @@ export function NewRequirementModal({
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="Leave blank for default LLM waterfall"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="mt-1 block w-full rounded-lg border border-border px-3 py-2 text-sm text-foreground focus:border-ring focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+          <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {submitting ? "Dispatching..." : "Dispatch Planner"}
             </button>

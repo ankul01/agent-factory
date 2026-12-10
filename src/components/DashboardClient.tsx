@@ -3,6 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ExternalLink,
+  Metric,
+  PageHeading,
+  RunProgress,
+  statusTone,
+} from "./console/presentation";
 import { EmptyProjectsOnboarding } from "./EmptyProjectsOnboarding";
 import { NewRequirementModal, type ProjectOption } from "./NewRequirementModal";
 import { RequirementsTable, type RequirementListItem } from "./RequirementsTable";
@@ -152,26 +159,29 @@ export function DashboardClient({
 
   const hasProjects = projects.length > 0;
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-800 bg-slate-950 text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500 font-mono text-sm font-bold text-slate-950">
-              AF
-            </span>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">Agent Factory</h1>
-              <p className="text-xs text-slate-400">Software Factory Orchestrator</p>
-            </div>
-          </div>
+  const needsAction = requirements.filter((item) =>
+    ["AWAITING_PLAN_APPROVAL", "IN_REVIEW", "FAILED"].includes(item.status),
+  );
+  const activeRuns = requirements.filter((item) =>
+    ["RECEIVED", "PLANNING", "PLAN_APPROVED", "CODING", "DEPLOYING"].includes(item.status),
+  );
+  const recentDeploys = requirements.filter((item) => item.latestDeployment);
+  const activeRunsPreview = activeRuns.slice(0, 5);
+  const recentDeploysPreview = recentDeploys.slice(0, 5);
 
-          <div className="flex flex-wrap items-center gap-3">
+  return (
+    <div className="space-y-6">
+      <PageHeading
+        eyebrow="Control plane"
+        title="Mission Control"
+        description="Active runs, approvals, and deployments from the current project filter."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedProjectId}
               onChange={(e) => handleProjectChange(e.target.value)}
               aria-label="Filter by project"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="h-8 rounded-lg border border-border bg-card px-2 text-sm"
             >
               <option value="all">All Projects</option>
               {projects.map((p) => (
@@ -180,91 +190,145 @@ export function DashboardClient({
                 </option>
               ))}
             </select>
-
-            <Link
-              href="/backlog"
-              className="rounded-lg border border-violet-500/50 bg-violet-500/10 px-3 py-1.5 text-sm font-medium text-violet-200 hover:bg-violet-500/20"
-            >
-              Backlog
-            </Link>
-
-            <Link
-              href="/analytics"
-              className="rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 py-1.5 text-sm font-medium text-sky-200 hover:bg-sky-500/20"
-            >
-              Analytics
-            </Link>
-
             {selectedProjectId !== "all" && (
-              <Link
-                href={`/projects/${selectedProjectId}`}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800"
-              >
+              <Link href={`/projects/${selectedProjectId}`} className="text-sm text-primary">
                 Project settings
               </Link>
             )}
-
             <button
               type="button"
               disabled={refreshing}
               onClick={() => fetchRequirements(selectedProjectId)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              className="h-8 rounded-lg border border-border bg-card px-3 text-sm disabled:opacity-50"
             >
               {refreshing ? "Refreshing..." : "Refresh"}
             </button>
-
             <button
               type="button"
               disabled={!hasProjects}
               onClick={() => setModalOpen(true)}
-              className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-8 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               + New Requirement
             </button>
           </div>
-        </div>
-      </header>
+        }
+      />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        {bannerError && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-            {bannerError}
+      {bannerError && (
+        <div role="alert" className="af-security-banner">
+          {bannerError}
+        </div>
+      )}
+
+      {!hasProjects && <EmptyProjectsOnboarding />}
+
+      <section>
+        <div className="af-eyebrow">Needs your action</div>
+        {needsAction.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing is waiting on you.</p>
+        ) : (
+          <div className="af-action-grid">
+            {needsAction.map((item) => (
+              <Link
+                key={item.id}
+                href={`/requirements/${item.id}`}
+                className="af-action-card flex flex-col gap-2"
+              >
+                <span className="af-status" data-tone={statusTone(item.status)}>
+                  {item.status.replaceAll("_", " ")}
+                </span>
+                <strong>{item.title}</strong>
+                <span>
+                  {item.project ? `${item.project.repoOwner}/${item.project.repoName}` : "No project"}
+                  {item.failureReason ? ` · ${item.failureReason}` : ""}
+                </span>
+              </Link>
+            ))}
           </div>
         )}
+      </section>
 
-        {!hasProjects && <EmptyProjectsOnboarding />}
+      <section className="af-metrics analytics-metrics">
+        <Metric label="Total" value={kpis.total} />
+        <Metric label="In progress" value={kpis.inProgress} />
+        <Metric label="Awaiting plan" value={kpis.awaitingPlan} />
+        <Metric label="Deployed" value={kpis.deployed} />
+        <Metric label="Failed" value={kpis.failed} />
+      </section>
 
-        <section className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">Total</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{kpis.total}</p>
+      <section className="rounded-xl border border-border bg-card p-4">
+        <h2 className="mb-3 flex flex-wrap items-center gap-2 text-sm font-medium">
+          Active autonomous runs
+          {activeRuns.length > 0 && (
+            <span className="af-status" data-tone="neutral">
+              {activeRuns.length}
+            </span>
+          )}
+        </h2>
+        {activeRuns.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No runs are currently in flight.</p>
+        ) : (
+          <div className="af-run-list">
+            {activeRunsPreview.map((item) => (
+              <div
+                key={item.id}
+                className="af-run-row flex flex-wrap items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <Link href={`/requirements/${item.id}`} className="font-medium text-foreground">
+                    {item.title}
+                  </Link>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="af-status" data-tone={statusTone(item.status)}>
+                      {item.status.replaceAll("_", " ")}
+                    </span>
+                    <span>{item.slug}</span>
+                  </div>
+                  <div className="mt-2">
+                    <RunProgress status={item.status} />
+                  </div>
+                </div>
+                {item.planTrackingUrl ? (
+                  <ExternalLink href={item.planTrackingUrl}>Track Plan Agent ↗</ExternalLink>
+                ) : (
+                  <span className="text-xs text-muted-foreground">No plan tracking URL</span>
+                )}
+              </div>
+            ))}
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              In Progress
-            </p>
-            <p className="mt-1 text-2xl font-bold text-sky-700">{kpis.inProgress}</p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Awaiting Plan Approval
-            </p>
-            <p className="mt-1 text-2xl font-bold text-amber-700">{kpis.awaitingPlan}</p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Deployed
-            </p>
-            <p className="mt-1 text-2xl font-bold text-emerald-700">{kpis.deployed}</p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Failed
-            </p>
-            <p className="mt-1 text-2xl font-bold text-rose-700">{kpis.failed}</p>
-          </div>
-        </section>
+        )}
+      </section>
 
+      <section className="rounded-xl border border-border bg-card p-4">
+        <h2 className="mb-3 flex flex-wrap items-center gap-2 text-sm font-medium">
+          Recent deployments
+          {recentDeploys.length > 0 && (
+            <span className="af-status" data-tone="neutral">
+              {recentDeploys.length}
+            </span>
+          )}
+        </h2>
+        {recentDeploys.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No deployment records in this view.</p>
+        ) : (
+          <div className="af-deploy-list">
+            {recentDeploysPreview.map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="min-w-0 truncate">{item.title}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {item.latestDeployment?.deployStatus ?? "unknown"} ·{" "}
+                  {item.latestDeployment?.smokeTestStatus ?? "PENDING"}
+                </span>
+                <ExternalLink href={item.latestDeployment?.stagingUrl}>Staging</ExternalLink>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-border bg-card p-4">
+        <h2 className="mb-3 text-sm font-medium">Pipeline table</h2>
         <RequirementsTable
           requirements={requirements}
           syncingId={syncingId}
@@ -272,7 +336,7 @@ export function DashboardClient({
           onSync={handleSync}
           onRetry={handleRetry}
         />
-      </main>
+      </section>
 
       <NewRequirementModal
         isOpen={modalOpen}

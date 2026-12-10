@@ -154,7 +154,7 @@ export function AppShell({
         requirements={requirements}
       />
       <Sheet open={mobile} onOpenChange={setMobile}>
-        <SheetContent side="left" className="w-[260px] overflow-y-auto p-0">
+        <SheetContent side="left" className="flex w-[260px] flex-col overflow-y-auto p-0">
           <SheetTitle className="sr-only">Agent Factory</SheetTitle>
           <SheetDescription className="sr-only">Workspace navigation</SheetDescription>
           <Sidebar {...sidebarProps} onNavigate={() => setMobile(false)} />

@@ -5,9 +5,9 @@ interface StatusBadgeProps {
 
 const STATUS_STYLES: Record<string, string> = {
   BACKLOG: "bg-violet-50 text-violet-900 ring-violet-200",
-  RECEIVED: "bg-slate-100 text-slate-700 ring-slate-300",
-  QUEUED: "bg-slate-100 text-slate-700 ring-slate-300",
-  PENDING: "bg-slate-100 text-slate-700 ring-slate-300",
+  RECEIVED: "bg-muted text-foreground ring-border",
+  QUEUED: "bg-muted text-foreground ring-border",
+  PENDING: "bg-muted text-foreground ring-border",
   PLANNING: "bg-sky-100 text-sky-800 ring-sky-300",
   RUNNING: "bg-sky-100 text-sky-800 ring-sky-300",
   AWAITING_PLAN_APPROVAL: "bg-amber-100 text-amber-800 ring-amber-300",
@@ -26,7 +26,7 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export function StatusBadge({ status, size = "sm" }: StatusBadgeProps) {
-  const style = STATUS_STYLES[status] ?? "bg-slate-100 text-slate-700 ring-slate-300";
+  const style = STATUS_STYLES[status] ?? "bg-muted text-foreground ring-border";
   const padding = size === "sm" ? "px-2 py-0.5 text-xs" : "px-2.5 py-1 text-xs";
 
   return (

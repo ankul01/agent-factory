@@ -53,40 +53,40 @@ export function EmptyProjectsOnboarding() {
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h2 className="text-lg font-semibold text-slate-900">No projects yet</h2>
-      <p className="mt-2 text-sm text-slate-600">
+    <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
+      <h2 className="text-lg font-semibold text-foreground">No projects yet</h2>
+      <p className="mt-2 text-sm text-muted-foreground">
         This factory does not auto-register a GitHub repository. Add your target repo
         below, then open the project page and use <strong>Bootstrap Repo</strong> to
         seed workflows and config in that repository.
       </p>
       <form className="mt-4 grid gap-3 sm:max-w-md" onSubmit={(e) => void handleSubmit(e)}>
-        <label className="block text-xs font-medium text-slate-600">
+        <label className="block text-xs font-medium text-muted-foreground">
           Display name
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
             required
             maxLength={120}
           />
         </label>
-        <label className="block text-xs font-medium text-slate-600">
+        <label className="block text-xs font-medium text-muted-foreground">
           GitHub owner
           <input
             value={repoOwner}
             onChange={(e) => setRepoOwner(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
             required
             maxLength={100}
           />
         </label>
-        <label className="block text-xs font-medium text-slate-600">
+        <label className="block text-xs font-medium text-muted-foreground">
           Repository name
           <input
             value={repoName}
             onChange={(e) => setRepoName(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
             required
             maxLength={100}
           />
@@ -95,7 +95,7 @@ export function EmptyProjectsOnboarding() {
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50 sm:w-fit"
+          className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-foreground hover:bg-sky-400 disabled:opacity-50 sm:w-fit"
         >
           {submitting ? "Adding..." : "Add / Bootstrap Project"}
         </button>

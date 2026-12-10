@@ -28,8 +28,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const cookieStore = await cookies();
-  // Light until page skins land. This PR merges to main ahead of that pass.
-  const theme: Theme = cookieStore.get("af-theme")?.value === "dark" ? "dark" : "light";
+  const theme: Theme = cookieStore.get("af-theme")?.value === "light" ? "light" : "dark";
 
   return (
     <html

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, CircleHelp, GitBranch, LockKeyhole, LogOut, Workflow } from "lucide-react";
+import { CircleHelp, GitBranch, LockKeyhole, LogOut, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -127,7 +127,9 @@ export function Sidebar({
         <div className="lane">
           <span className="af-dot text-info" />
           Cursor Pro
-          <Check className="ml-auto size-3" />
+          <span className="af-status ml-auto" data-tone="neutral">
+            Supported
+          </span>
         </div>
       </div>
       <div className="af-sidebar-bottom">

@@ -20,20 +20,20 @@ export function CopyLocalTestCommand({ command }: CopyLocalTestCommandProps) {
   }, [command]);
 
   return (
-    <div className="mt-2 rounded-lg border border-teal-200 bg-teal-50/80 p-2">
+    <div className="mt-2 rounded-lg border border-border bg-card p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-800">
+        <span className="rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-success-soft text-success">
           Test locally
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="rounded border border-teal-300 bg-white px-2 py-0.5 text-[11px] font-medium text-teal-900 hover:bg-teal-100"
+          className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
         >
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <code className="mt-1 block overflow-x-auto font-mono text-xs text-teal-950">{command}</code>
+      <code className="mt-2 block overflow-x-auto font-mono text-xs text-foreground">{command}</code>
     </div>
   );
 }
@@ -47,7 +47,7 @@ export function DeployModeBadge({ deployMode }: DeployModeBadgeProps) {
     return null;
   }
   return (
-    <span className="inline-flex items-center rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-900 ring-1 ring-inset ring-teal-300">
+    <span className="inline-flex items-center rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success ring-1 ring-inset ring-border">
       Local
     </span>
   );

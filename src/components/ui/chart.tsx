@@ -3,6 +3,7 @@
 import * as React from "react";
 import * as RechartsPrimitive from "recharts";
 
+import { useTheme } from "@/components/layout/theme-provider";
 import { cn } from "@/components/ui/utils";
 
 export type ChartConfig = {
@@ -15,10 +16,14 @@ export type ChartConfig = {
   );
 };
 
-function chartColorVars(config: ChartConfig): React.CSSProperties {
+function chartColorVars(
+  config: ChartConfig,
+  theme: "light" | "dark",
+): React.CSSProperties {
   const style: Record<string, string> = {};
   for (const [key, item] of Object.entries(config)) {
-    const color = item.color ?? item.theme?.light ?? item.theme?.dark;
+    const themed = theme === "dark" ? item.theme?.dark : item.theme?.light;
+    const color = item.color ?? themed ?? item.theme?.light ?? item.theme?.dark;
     if (color) {
       style[`--color-${key}`] = color;
     }
@@ -51,13 +56,14 @@ const ChartContainer = React.forwardRef<
 >(({ id, className, children, config, style, ...props }, ref) => {
   const uniqueId = React.useId();
   const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`;
+  const { theme } = useTheme();
 
   return (
     <ChartContext.Provider value={{ config }}>
       <div
         data-chart={chartId}
         ref={ref}
-        style={{ ...chartColorVars(config), ...style }}
+        style={{ ...chartColorVars(config, theme), ...style }}
         className={cn(
           "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-none [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none",
           className,

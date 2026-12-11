@@ -12,4 +12,4 @@
 
 ## Workspace Boundary
 
-- This workspace is `agent-factory` only. Do **NOT** read, write, or modify any file inside `../task-manager` except the specific read-only workflow files explicitly permitted by the user in a task prompt.
+- This workspace is `agent-factory` only. Do **NOT** read, write, or modify any file inside a sibling `../<target-repo>` checkout except the specific read-only workflow files explicitly permitted by the user in a task prompt.

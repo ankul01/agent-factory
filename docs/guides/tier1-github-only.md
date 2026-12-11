@@ -4,7 +4,7 @@ Run the full Agent Factory pipeline—plan, revise, code, review, and fix—usin
 
 ## What this mode is
 
-- **In scope:** Reusable workflows in your repository, the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
+- **In scope:** Reusable workflows in your repository (pinned to `@v1`, e.g. `uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1`), the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
 - **Out of scope:** Deploying the Next.js control plane, provisioning `DATABASE_URL`, `FACTORY_WEBHOOK_SECRET`, `RENDER_DEPLOY_HOOK_URL`, or any live `/api/callbacks/workflow` endpoint.
 
 ## Repository secrets and variables
@@ -70,6 +70,15 @@ Local equivalent: `factory-engine fix-pr --pr-number <n> --head-ref <feature-bra
 Default coder order is **`cursor` → `gemini_cli`**. Without `CURSOR_API_KEY`, `cursor` is skipped and **`gemini_cli` uses `GEMINI_API_KEY`**. Planner/reviewer can use `GROQ_API_KEY` alone, but **GROQ alone does not run the default code/fix dispatch**.
 
 See [coder-providers-and-fallback.md](./coder-providers-and-fallback.md) for overrides.
+
+## Self-Hosting a Fork
+
+Reusable workflows checkout `ankul01/agent-factory` by default (`repository: ankul01/agent-factory` plus `factory_ref`, default `main`). If you **fork** this repository:
+
+1. Point caller workflows at **your fork** (`uses: <you>/agent-factory/.github/workflows/reusable-*.yml@<ref>`) **or** keep using `ankul01/agent-factory@v1` and only override `factory_ref` when you need engine code from your fork.
+2. Pass `factory_ref` (a branch, tag, or SHA on the factory repo you checkout) so the sparse checkout of `engine/`, `skills/`, and `.agent-factory/prompts/` matches the workflows you invoke.
+3. Configure **Settings → Actions → General**: enable **Read and write permissions** and **Allow GitHub Actions to create and approve pull requests**. Fork PRs from other users do **not** receive your repository secrets; only runs in your repo (or `workflow_dispatch` on your fork) can use keys you set under **Settings → Secrets and variables → Actions**.
+4. Set at least one LLM secret (`GEMINI_API_KEY` or `GROQ_API_KEY` for plan/review; `GEMINI_API_KEY` or `CURSOR_API_KEY` for code/fix). Leave `FACTORY_CALLBACK_URL`, `ORCHESTRATOR_URL`, and `ORCHESTRATOR_CALLBACK_SECRET` unset unless you also run the control plane.
 
 ## What you do not need to change
 

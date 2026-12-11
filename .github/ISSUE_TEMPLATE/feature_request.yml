@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose a new capability or enhancement for Agent Factory
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What workflow gap or friction does this solve?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: free-tier-impact
+    attributes:
+      label: "$0 free-tier impact"
+      description: How does this affect Agent Factory's $0 permanent free-tier architecture?
+      options:
+        - Works on $0 free tier (Vercel Hobby, Neon Free, GitHub Actions Free, free/local LLMs)
+        - Optional paid/BYOK integration (does not break $0 default path)
+        - Requires paid infrastructure (please justify in Proposed approach)
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: Describe the desired UX, engine stage, config schema, or workflow change.
+    validations:
+      required: true

@@ -1,0 +1,72 @@
+name: Bug Report
+description: Report a bug in Agent Factory (control plane, factory-engine, or reusable workflows)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please include enough detail to reproduce it, and **redact all secrets, tokens, and private URLs** before submitting.
+
+  - type: dropdown
+    id: deployment-tier
+    attributes:
+      label: Deployment Tier
+      description: Which Agent Factory mode are you running?
+      options:
+        - Tier 1 — GitHub-only ($0, no Vercel / Neon)
+        - Tier 2 — Control plane (Vercel + Neon Postgres)
+        - Local CLI / engine development
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Factory Version / Ref
+      description: Release tag or commit SHA (e.g., v1.0.0)
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: stage-providers
+    attributes:
+      label: Active `.agent-factory.yml` stage providers
+      description: Paste your sanitized `stages` configuration (remove any internal URLs or custom command secrets).
+      render: yaml
+      placeholder: |
+        stages:
+          plan:
+            provider: gemini
+          code:
+            provider: gemini_cli
+          review:
+            provider: gemini
+          fix:
+            provider: gemini_cli
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Clear steps to trigger the issue.
+      placeholder: |
+        1. Triggered workflow / endpoint...
+        2. Observed behavior...
+        3. Expected behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Workflow / Engine Logs (redact secrets!)
+      description: >
+        Paste relevant GitHub Actions or `factory-engine` output.
+        **Reminder:** Never paste `GEMINI_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `CURSOR_API_KEY`, `GITHUB_PAT`, `DATABASE_URL`, or webhook secrets.
+      render: text
+    validations:
+      required: false

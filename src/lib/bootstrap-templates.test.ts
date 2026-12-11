@@ -67,11 +67,11 @@ test("workflow YAML includes reusable workflow references", () => {
   assert.ok(templates[".github/workflows/code-fix.yml"]);
   assert.match(
     templates[".github/workflows/planner-revise.yml"],
-    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@main`),
+    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@v1`),
   );
   assert.match(
     templates[".github/workflows/code-fix.yml"],
-    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@main`),
+    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@v1`),
   );
   for (const [path, content] of Object.entries(templates)) {
   if (
@@ -84,7 +84,8 @@ test("workflow YAML includes reusable workflow references", () => {
       assert.match(content, /^on:/m);
       assert.match(content, /^permissions:/m);
       assert.match(content, /^jobs:/m);
-      assert.match(content, new RegExp(`uses: ${REUSABLE}`));
+      assert.match(content, new RegExp(`uses: ${REUSABLE}.+@v1$`, "m"));
+      assert.equal(content.includes("@main"), false, `${path} must pin @v1, not @main`);
       assert.match(content, /secrets: inherit/);
     }
   }

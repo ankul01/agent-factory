@@ -2,6 +2,7 @@
   "name": "agent-factory",
   "version": "0.1.1",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",

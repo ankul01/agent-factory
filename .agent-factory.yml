@@ -4,6 +4,7 @@ health_path: /
 test_command: "npm ci && npx tsc --noEmit && npm run build"
 protected_paths:
   - ".github/workflows/**"
+  - ".github/CODEOWNERS"
   - "src/proxy.ts"
   - "src/db/schema.ts"
 plan_dir: docs/plans

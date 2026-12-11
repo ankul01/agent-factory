@@ -102,6 +102,7 @@ export function AppShell({
       <main className="af-main">
         <TopBar
           title={workspaceTitle(pathname)}
+          isHome={pathname === "/"}
           collapsed={collapsed}
           canCreate={projects.length > 0}
           onToggleNavigation={() => {

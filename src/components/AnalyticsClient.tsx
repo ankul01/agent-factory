@@ -258,9 +258,13 @@ export function AnalyticsClient({
                 {failures.map((failure) => (
                   <li key={`${failure.updatedAt}-${failure.reason}`}>
                     <span className="font-mono text-xs">{failure.reason}</span>
-                    <span className="mt-1 block text-[10px] text-muted-foreground">
+                    <time
+                      className="mt-1 block text-[10px] text-muted-foreground"
+                      dateTime={failure.updatedAt}
+                      suppressHydrationWarning
+                    >
                       {new Date(failure.updatedAt).toLocaleString()}
-                    </span>
+                    </time>
                   </li>
                 ))}
               </ul>

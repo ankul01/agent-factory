@@ -4,7 +4,7 @@ Run the full Agent Factory pipeline—plan, revise, code, review, and fix—usin
 
 ## What this mode is
 
-- **In scope:** Reusable workflows in your repository, the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
+- **In scope:** Reusable workflows in your repository (pinned to `@v1`, e.g. `uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1`), the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
 - **Out of scope:** Deploying the Next.js control plane, provisioning `DATABASE_URL`, `FACTORY_WEBHOOK_SECRET`, `RENDER_DEPLOY_HOOK_URL`, or any live `/api/callbacks/workflow` endpoint.
 
 ## Repository secrets and variables

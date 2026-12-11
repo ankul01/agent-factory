@@ -5,6 +5,7 @@
 export type BootstrapPreset = "python-local" | "generic-local";
 
 const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
+const FACTORY_WORKFLOW_REF = "v1";
 
 const PROTECTED_PATHS_BLOCK = `protected_paths:
   - ".github/workflows/**"
@@ -69,7 +70,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ${FACTORY_REF}/reusable-planner.yml@main
+    uses: ${FACTORY_REF}/reusable-planner.yml@${FACTORY_WORKFLOW_REF}
     with:
       requirement: \${{ inputs.requirement }}
       slug: \${{ inputs.slug }}
@@ -99,7 +100,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-    uses: ${FACTORY_REF}/reusable-planner-revise.yml@main
+    uses: ${FACTORY_REF}/reusable-planner-revise.yml@${FACTORY_WORKFLOW_REF}
     with:
       pr_number: \${{ github.event.issue.number }}
       comment_body: \${{ github.event.comment.body }}
@@ -128,7 +129,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: ${FACTORY_REF}/reusable-code-fix.yml@main
+    uses: ${FACTORY_REF}/reusable-code-fix.yml@${FACTORY_WORKFLOW_REF}
     with:
       pr_number: "\${{ github.event.issue.number }}"
       comment_body: \${{ github.event.comment.body }}
@@ -153,7 +154,7 @@ jobs:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
       contents: read
-    uses: ${FACTORY_REF}/reusable-trigger-coder.yml@main
+    uses: ${FACTORY_REF}/reusable-trigger-coder.yml@${FACTORY_WORKFLOW_REF}
     with:
       head_ref: \${{ github.head_ref }}
       base_ref: \${{ github.base_ref }}
@@ -184,7 +185,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ${FACTORY_REF}/reusable-pr-review.yml@main
+    uses: ${FACTORY_REF}/reusable-pr-review.yml@${FACTORY_WORKFLOW_REF}
     with:
       runtime: ${runtimeValue}
     secrets: inherit

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/ankul01/agent-factory/discussions
+    about: Ask questions, share target repo setups, or discuss ideas before opening an issue.
+  - name: Private Vulnerability Reporting
+    url: https://github.com/ankul01/agent-factory/security/advisories/new
+    about: Report security vulnerabilities privately (do not open public issues for security bugs).

@@ -1,0 +1,10 @@
+# Default owner for all files
+* @ankul01
+
+# Critical control-plane, workflow, and security boundaries
+/.github/ @ankul01
+/.agent-factory.yml @ankul01
+/src/db/schema.ts @ankul01
+/src/proxy.ts @ankul01
+/src/lib/webhook.ts @ankul01
+/engine/factory_engine/security/ @ankul01

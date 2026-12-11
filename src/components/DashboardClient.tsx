@@ -191,8 +191,11 @@ export function DashboardClient({
               ))}
             </select>
             {selectedProjectId !== "all" && (
-              <Link href={`/projects/${selectedProjectId}`} className="text-sm text-primary">
-                Project settings
+              <Link
+                href={`/projects/${selectedProjectId}`}
+                className="h-8 inline-flex items-center rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                Bootstrap & Settings
               </Link>
             )}
             <button
@@ -202,14 +205,6 @@ export function DashboardClient({
               className="h-8 rounded-lg border border-border bg-card px-3 text-sm disabled:opacity-50"
             >
               {refreshing ? "Refreshing..." : "Refresh"}
-            </button>
-            <button
-              type="button"
-              disabled={!hasProjects}
-              onClick={() => setModalOpen(true)}
-              className="h-8 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              + New Requirement
             </button>
           </div>
         }
@@ -233,9 +228,9 @@ export function DashboardClient({
               <Link
                 key={item.id}
                 href={`/requirements/${item.id}`}
-                className="af-action-card flex flex-col gap-2"
+                className="af-action-card flex flex-col items-start gap-2"
               >
-                <span className="af-status" data-tone={statusTone(item.status)}>
+                <span className="af-status self-start" data-tone={statusTone(item.status)}>
                   {item.status.replaceAll("_", " ")}
                 </span>
                 <strong>{item.title}</strong>
@@ -314,7 +309,10 @@ export function DashboardClient({
         ) : (
           <div className="af-deploy-list">
             {recentDeploysPreview.map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div
+                key={item.id}
+                className="af-deployment flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
                 <span className="min-w-0 truncate">{item.title}</span>
                 <span className="font-mono text-xs text-muted-foreground">
                   {item.latestDeployment?.deployStatus ?? "unknown"} ·{" "}

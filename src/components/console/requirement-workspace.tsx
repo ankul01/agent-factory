@@ -124,12 +124,19 @@ function CopyChip({
   );
 }
 
-function formatWhen(value: string | null) {
+function FormatWhen({ value }: { value: string | null }) {
   if (!value) {
-    return "—";
+    return <>—</>;
   }
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  if (Number.isNaN(date.getTime())) {
+    return <>{value}</>;
+  }
+  return (
+    <time dateTime={date.toISOString()} suppressHydrationWarning>
+      {date.toLocaleString()}
+    </time>
+  );
 }
 
 export function RequirementWorkspace(props: RequirementWorkspaceProps) {
@@ -192,7 +199,9 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
             PR #{props.pullRequestNumber ?? ""}
           </ExternalLink>
         )}
-        <span className="text-xs text-muted-foreground">Created {formatWhen(props.createdAt)}</span>
+        <span className="text-xs text-muted-foreground">
+          Created <FormatWhen value={props.createdAt} />
+        </span>
       </div>
 
       <div className="af-stepper" aria-label="Requirement progress">
@@ -271,7 +280,7 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
               </span>,
               plan.modelUsed?.trim() || "waterfall",
               plan.openQuestionsCount,
-              formatWhen(plan.updatedAt),
+              <FormatWhen key="u" value={plan.updatedAt} />,
             ])}
           />
         </TabsContent>
@@ -317,7 +326,7 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
                 <ExternalLink href={run.commentUrl}>Comment</ExternalLink>
                 <ExternalLink href={run.ghRunUrl}>Actions</ExternalLink>
               </span>,
-              formatWhen(run.updatedAt),
+              <FormatWhen key="u" value={run.updatedAt} />,
             ])}
           />
         </TabsContent>
@@ -338,7 +347,9 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <span className="font-medium">{entry.stage}</span>
                       <StatusBadge status={entry.status} />
-                      <span className="text-muted-foreground">{formatWhen(entry.at)}</span>
+                      <span className="text-muted-foreground">
+                        <FormatWhen value={entry.at} />
+                      </span>
                     </div>
                     <p className="mt-1 font-mono text-xs text-muted-foreground">{entry.detail}</p>
                   </div>
@@ -359,7 +370,7 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
                 <ExternalLink href={task.prUrl}>PR #{task.prNumber}</ExternalLink>
                 <ExternalLink href={task.ghRunUrl}>Actions</ExternalLink>
               </span>,
-              formatWhen(task.updatedAt),
+              <FormatWhen key="u" value={task.updatedAt} />,
             ])}
           />
         </TabsContent>
@@ -379,16 +390,20 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
                 : dep.smokeTestStatus,
               dep.commitSha ? dep.commitSha.slice(0, 7) : "—",
               dep.releaseTag ? (
-                <ExternalLink key="rel" href={dep.releaseUrl}>
-                  {dep.releaseTag}
-                </ExternalLink>
+                dep.releaseUrl ? (
+                  <ExternalLink key="rel" href={dep.releaseUrl}>
+                    {dep.releaseTag}
+                  </ExternalLink>
+                ) : (
+                  dep.releaseTag
+                )
               ) : (
                 "—"
               ),
               <ExternalLink key="r" href={dep.runUrl}>
                 Actions
               </ExternalLink>,
-              formatWhen(dep.deployedAt),
+              <FormatWhen key="d" value={dep.deployedAt} />,
             ])}
           />
         </TabsContent>

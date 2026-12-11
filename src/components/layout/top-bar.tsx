@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { PanelLeft, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function TopBar({
   title,
+  isHome,
   collapsed,
   canCreate,
   onToggleNavigation,
@@ -12,6 +14,7 @@ export function TopBar({
   onCreateRequirement,
 }: {
   title: string;
+  isHome: boolean;
   collapsed: boolean;
   canCreate: boolean;
   onToggleNavigation: () => void;
@@ -31,9 +34,22 @@ export function TopBar({
         >
           <PanelLeft />
         </Button>
-        <span className="hidden text-xs text-muted-foreground lg:inline">Workspace</span>
-        <span className="hidden text-border lg:inline">/</span>
-        <span className="truncate text-xs">{title}</span>
+        {isHome ? (
+          <span className="truncate text-xs">{title}</span>
+        ) : (
+          <>
+            <Link
+              href="/"
+              className="hidden text-xs text-muted-foreground transition-colors hover:text-foreground lg:inline"
+            >
+              Mission Control
+            </Link>
+            <span className="hidden text-muted-foreground/60 lg:inline" aria-hidden>
+              /
+            </span>
+            <span className="truncate text-xs">{title}</span>
+          </>
+        )}
       </div>
       <div className="flex items-center gap-3">
         <Button

@@ -59,6 +59,7 @@ export function Sidebar({
         <span className="text-success">Open Source</span>
       </div>
       <div className="af-repo-switch af-nav-text">
+        <p className="mb-1.5 text-[10px] text-muted-foreground">Repo settings & bootstrap</p>
         <Select
           value={selectedProject}
           onValueChange={(value) => {
@@ -116,6 +117,35 @@ export function Sidebar({
             </Button>
           );
         })}
+      </nav>
+      <div className="af-sidebar-label af-nav-text">Repos & Bootstrap</div>
+      <nav className="af-nav" aria-label="Repositories">
+        {projects.length === 0 ? (
+          <p className="px-5 text-[10px] text-muted-foreground">Connect a repo from Mission Control.</p>
+        ) : (
+          projects.map((project) => {
+            const active =
+              pathname === `/projects/${project.id}` ||
+              pathname.startsWith(`/projects/${project.id}/`);
+            return (
+              <Button
+                key={project.id}
+                variant="ghost"
+                asChild
+                className="af-nav-item"
+                data-active={active}
+                title={`${project.repoOwner}/${project.repoName}`}
+              >
+                <Link href={`/projects/${project.id}`} onClick={onNavigate}>
+                  <GitBranch className="size-4 shrink-0" />
+                  <span className="af-nav-text truncate">
+                    {project.repoOwner}/{project.repoName}
+                  </span>
+                </Link>
+              </Button>
+            );
+          })
+        )}
       </nav>
       <div className="af-sidebar-label af-nav-text">Execution lanes</div>
       <div className="af-nav-text space-y-4 px-5">

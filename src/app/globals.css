@@ -183,7 +183,7 @@
 .af-brand {
   display: flex;
   align-items: center;
-  height: 72px;
+  height: 56px;
   gap: 10px;
   padding: 0 22px;
   font-size: 18px;
@@ -203,7 +203,7 @@
   align-items: center;
   gap: 9px;
   font-size: 9px;
-  margin: -4px 0 16px 62px;
+  margin: -4px 0 12px 62px;
 }
 .af-version span:last-child {
   border: 1px solid var(--border);
@@ -214,7 +214,7 @@
   margin: 0 14px;
 }
 .af-sidebar-label {
-  margin: 18px 22px 8px;
+  margin: 14px 22px 6px;
   font-size: 10px;
   color: var(--muted-foreground);
 }
@@ -222,7 +222,7 @@
   padding: 0 12px;
 }
 .af-nav-item {
-  height: 39px;
+  height: 34px;
   width: 100%;
   justify-content: flex-start;
   margin: 2px 0;
@@ -453,6 +453,7 @@
   border-radius: 4px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  width: fit-content;
 }
 .af-status[data-tone="info"] {
   background: var(--info-soft);

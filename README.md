@@ -34,11 +34,36 @@ flowchart LR
 
 ## Tier 1 quickstart (GitHub-only)
 
-Run plan → revise → code → review → fix with **GitHub Actions** and a single **`GEMINI_API_KEY`**. No Vercel, Neon, `DATABASE_URL`, or dashboard variables.
+In Tier 1, Agent Factory runs entirely inside GitHub. You describe a feature, and it writes a plan, writes the code, reviews that code, and fixes problems it finds.
 
-1. **Actions permissions** — In your **target** repository, open **Settings → Actions → General**. Under **Workflow permissions**, choose **Read and write permissions** and enable **Allow GitHub Actions to create and approve pull requests**.
-2. **Repository secret** — Under **Settings → Secrets and variables → Actions**, add **`GEMINI_API_KEY`** (from [Google AI Studio](https://aistudio.google.com/apikey)).
-3. **Caller workflow** — Add `.github/workflows/planner.yml` (pin reusable workflows to `@v1`):
+**Two words you'll see:**
+
+- **GitHub Actions** is GitHub's built-in automation. It runs small jobs for you on GitHub's own computers, so you don't install anything on your laptop.
+- **GitHub secrets** are saved passwords or API keys. Your workflows can use them, but nobody can read them back, and they never appear in logs.
+
+All you need is a GitHub repository and one free AI key.
+
+### Step 1 — Let the automation open pull requests
+
+A pull request is a proposed change that you review before it is merged.
+
+1. In your **target** repository (the project you want Agent Factory to work on), open **Settings → Actions → General**.
+2. Under **Workflow permissions**, choose **Read and write permissions**.
+3. Tick **Allow GitHub Actions to create and approve pull requests**.
+
+Without this, the jobs can't open the plan and code pull requests.
+
+### Step 2 — Save your AI key as a secret
+
+1. Get a free key from [Google AI Studio](https://aistudio.google.com/apikey). This is your `GEMINI_API_KEY`.
+2. In your target repository, open **Settings → Secrets and variables → Actions**.
+3. Add a new secret named **`GEMINI_API_KEY`** and paste the key as its value.
+
+This one key is enough for planning, coding, review, and fixes.
+
+### Step 3 — Add the starter workflow file
+
+A workflow file tells GitHub Actions what to run and when. Create the file `.github/workflows/planner.yml` in your target repository and paste this in exactly as written. The `@v1` at the end means it uses the stable `v1` release of Agent Factory.
 
 ```yaml
 # Secrets are forwarded via secrets: inherit. Which API keys you need depends on
@@ -80,17 +105,94 @@ jobs:
     secrets: inherit
 ```
 
-Copy-paste templates for the other four caller workflows (`planner-revise.yml`, `trigger-coder.yml`, `pr-review.yml`, `code-fix.yml`), plus `.agent-factory.yml` and bootstrap files, are in **[Tier 1 — GitHub-only](docs/guides/tier1-github-only.md)**.
+This file starts the planning step. The other four workflow files (`planner-revise.yml`, `trigger-coder.yml`, `pr-review.yml`, `code-fix.yml`) handle revising the plan, coding, reviewing, and fixing. Copy-paste versions of those four, plus `.agent-factory.yml` (the small settings file for your project), are in **[Tier 1 — GitHub-only](docs/guides/tier1-github-only.md)**. Add them too, so the whole loop can run.
+
+When everything is in place, go to **[Verify your first run](#verify-your-first-run)**.
+
+## How quality is ensured
+
+Agent Factory doesn't hand your request to one AI and hope for the best. Each phase has its own written instructions. Nothing gets coded until you approve a plan. Every code change is reviewed, and automatic checks can block approval when something looks unsafe.
+
+### The instructions behind each phase
+
+These prompt files live in this repository, under `.agent-factory/prompts/`:
+
+| Prompt file | Phase | What it does |
+| --- | --- | --- |
+| [`.agent-factory/prompts/planner.md`](.agent-factory/prompts/planner.md) | Plan | Turns your requirement into a step-by-step plan with open questions (each with a suggested default), scope and non-goals, testable acceptance criteria, files to change, and verification/rollback steps. |
+| [`.agent-factory/prompts/planner-revise.md`](.agent-factory/prompts/planner-revise.md) | Revise | Rewrites the draft plan to match your `/revise` feedback while keeping its structure and moving answered questions into assumptions. |
+| [`.agent-factory/prompts/coder.md`](.agent-factory/prompts/coder.md) | Code and Fix | Tells the coding agent to follow the approved plan without touching protected files or weakening tests, run full checks before opening a PR, and record the plan and test results in the PR. |
+| [`.agent-factory/prompts/reviewer.md`](.agent-factory/prompts/reviewer.md) | Review | Checks a pull request against the approved plan plus security and reliability rules, tagging issues `[P0]`/`[P1]` or `[P2]`/`[NIT]` and returning `CHANGES_REQUESTED` if any `[P0]` or `[P1]` exists. |
+
+There is no separate fix prompt file: the fix stage reuses `coder.md`, and the plan-document review stage reuses `reviewer.md`. Each phase also receives a stack guide from `skills/` based on `archetype` in `.agent-factory.yml` (`skills/fullstack-next.md`, `skills/frontend-ui.md`, or `skills/backend-java.md`).
+
+- **Planner rules:** Reference only real names, columns, and packages in the repo; ask only about real product decisions (with a default); document invariants and failure cases for state machines, webhooks, or APIs; map every requirement to an implementation step and a test.
+- **Coder rules:** Avoid unrelated refactors and extra scope; validate inputs; add timeouts on network and AI calls; never expose secrets or stack traces.
+- **Reviewer checks:** Auth/authorization bugs, injection and path traversal, unbounded queries, missing timeouts, secrets in logs, and missing or weakened tests.
+
+### How the phases connect
+
+```mermaid
+flowchart LR
+  Req[Your requirement] --> Plan[Plan PR on plan/ branch]
+  Plan -- "/revise (owner)" --> Plan
+  Plan -- "You merge = approve" --> Code[Coding opens feature PR]
+  Code --> Review[Automated AI review]
+  Review -- "/fix (owner)" --> Fix[Fix pushed to the same PR]
+  Fix --> Review
+  Review --> Merge[You decide to merge]
+```
+
+1. **Plan.** You submit a requirement. The planner opens a pull request on a `plan/` branch marked **Human Review Required**.
+2. **Revise (optional).** Comment `/revise …` on the plan PR (repository owner only, never bots) to rewrite the plan.
+3. **Approve.** Merging the plan PR is your approval and starts the coding step.
+4. **Code.** The coder implements the approved plan on a new branch and opens a feature PR linked back to the plan.
+5. **Review.** Automated review compares the PR to the approved plan and posts `APPROVED` or `CHANGES_REQUESTED`.
+6. **Fix (optional).** Comment `/fix …` on the feature PR (repository owner only) to push a fix to the same branch and re-run review.
+7. **Merge.** You make the final decision to merge.
+
+### Guardrails that don't depend on the AI
+
+Some checks are plain code, so they never rely on an AI grading itself:
+
+- **Secret scan.** Before AI review runs, added diff lines are scanned for leaked credentials (GitHub tokens, OpenAI/Anthropic/Google/Groq/NVIDIA/Cursor keys, private key headers, Postgres URLs with passwords). Any hit posts a finding and marks the PR `CHANGES_REQUESTED` without calling the AI.
+- **Protected paths.** Sensitive paths like `.github/workflows/**` are protected using fixed defaults plus the trusted base branch's `.agent-factory.yml` (never the PR's own copy). Touching one forces `CHANGES_REQUESTED`, adds a "Human Approval Required" label, and disables auto-fix.
+- **No approval on truncated diffs.** If a diff exceeds 100,000 characters and is truncated, an `APPROVED` verdict is downgraded to `PENDING` for human review.
+- **Owner-only commands.** `/revise` and `/fix` only run for the repository owner, never for bot accounts.
+
+### Repository primitives: your project's own rules for the agents
+
+A **primitive** is a short description of one area of your codebase and the rules it must preserve, stored in an optional `.agent-factory/primitives.yaml` file in your target repo ([full guide](docs/guides/repo-primitives.md)).
+
+- **What it contains:** Covered file paths, optional **invariants** agents must respect, and links to `active` Architecture Decision Records (ADRs) under `docs/decisions/`.
+- **How it's enforced:** The engine injects the same "Repository Primitives and ADR Constraints" block (capped at 4,000 characters, `active` ADRs only) into the planner, revise, coder, and review prompts.
+- **Fail closed:** An invalid primitives file or duplicate ADR number halts the run before any AI call. If the file isn't present, the run simply skips it.
+- **Local check:** Run `factory-engine check-primitives --target-dir /path/to/target-repo` to validate without calling an AI.
+
+This repository dogfoods primitives on itself—its `.agent-factory/primitives.yaml` defines seven areas (including webhook security, the requirement state machine, and PR review) enforcing rules like timing-safe webhook verification before parsing or writing to the database, state transitions only through the shared state machine, and never treating a truncated diff or skipped secret scan as approved.
 
 ## Tier 2 quickstart (control plane)
 
-Deploy the Next.js dashboard on Vercel, connect Neon Postgres, then wire your target product repository.
+Tier 2 adds a **dashboard**, which is a private web page where you can submit requirements and watch each one move through planning, coding, review, and fixing. It uses the same GitHub Actions engine as Tier 1.
 
-### Step 1 — Prepare Neon, GitHub PAT, and hex secrets
+**Words you'll see:**
 
-1. **Neon** — Create a free database. Copy the **pooled** connection string (hostname contains `-pooler`) and the **direct** (non-pooled) string. You will paste them into Vercel as `DATABASE_URL` and `DIRECT_DATABASE_URL` (see [.env.example](.env.example); do not commit real URLs).
-2. **`GITHUB_PAT`** — Create a **Fine-Grained** personal access token limited to this factory repo and your target repos, with scopes matching [.env.example](.env.example) (Actions read/write, Contents read, Pull requests read, Metadata read).
-3. **Random secrets** — Generate four values (each 64 hex characters):
+- **Vercel** is a hosting service. It runs the dashboard website for you.
+- **Neon** is a hosted Postgres database. It stores your requirements, runs, and deployments.
+- **Environment variables** are named settings that the dashboard reads when it starts, such as database addresses and passwords. You type them into Vercel.
+- **GitHub PAT** (personal access token) is a key that lets the dashboard talk to GitHub on your behalf.
+
+Please follow the steps in order. Gather your Neon details and secrets first, because Vercel will ask for them as soon as you click Deploy.
+
+### Step 1 — Prepare Neon, your GitHub token, and your secrets
+
+1. **Create a Neon database.** Sign up at [Neon](https://neon.tech) (the free tier is enough) and create a database. Neon gives you two connection strings, which are the addresses the dashboard uses to reach the database:
+   - the **pooled** string (its hostname contains `-pooler`). Paste this later as `DATABASE_URL`.
+   - the **direct** string (not pooled). Paste this later as `DIRECT_DATABASE_URL`.
+
+   See [.env.example](.env.example) for details. Never commit real connection strings to Git.
+2. **Create `GITHUB_PAT`.** In GitHub, create a **Fine-Grained** personal access token. Limit it to this factory repo and your target repos. Give it the permissions listed in [.env.example](.env.example): Actions read/write, Contents read, Pull requests read, Metadata read.
+3. **Create four random secrets.** Each command prints a random 64-character value. Save each value with the name shown in its comment:
 
 ```bash
 openssl rand -hex 32   # SESSION_SECRET
@@ -99,17 +201,17 @@ openssl rand -hex 32   # ORCHESTRATOR_CALLBACK_SECRET
 openssl rand -hex 32   # FACTORY_WEBHOOK_SECRET
 ```
 
-Also choose `ADMIN_USERNAME` and `ADMIN_PASSWORD` for the single-admin login.
+4. **Choose your dashboard login.** Pick an `ADMIN_USERNAME` and an `ADMIN_PASSWORD`.
 
-### Step 2 — Deploy with Vercel
+### Step 2 — Deploy the dashboard on Vercel
 
-Click **Deploy with Vercel** and fill in the nine required server-side variables (no `NEXT_PUBLIC_` prefix):
+Click **Deploy with Vercel**. Vercel makes your own copy of the repo and asks for nine settings. Fill in each one with the value you prepared in Step 1: `DATABASE_URL`, `DIRECT_DATABASE_URL`, `GITHUB_PAT`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `GITHUB_WEBHOOK_SECRET`, `ORCHESTRATOR_CALLBACK_SECRET`, `FACTORY_WEBHOOK_SECRET`.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fankul01%2Fagent-factory&env=DATABASE_URL%2CDIRECT_DATABASE_URL%2CGITHUB_PAT%2CADMIN_USERNAME%2CADMIN_PASSWORD%2CSESSION_SECRET%2CGITHUB_WEBHOOK_SECRET%2CORCHESTRATOR_CALLBACK_SECRET%2CFACTORY_WEBHOOK_SECRET&envDescription=Server-side%20secrets%20for%20Agent%20Factory%20(Tier%202)&envLink=https%3A%2F%2Fgithub.com%2Fankul01%2Fagent-factory%2Fblob%2Fmain%2F.env.example)
 
-### Step 3 — Push the database schema
+### Step 3 — Set up the database tables
 
-From a machine with Node 22+:
+The database exists now, but it is still empty. This step creates the tables the dashboard needs. Run it once from a computer with Node.js 22 or newer:
 
 ```bash
 git clone <your-vercel-cloned-repo-url> && cd agent-factory
@@ -117,27 +219,32 @@ npm install
 DIRECT_DATABASE_URL="postgresql://..." npm run db:push
 ```
 
-Use the **direct** Neon URI (not the pooler URL) for `DIRECT_DATABASE_URL`.
+Use the **direct** Neon string here, not the pooled one.
 
-### Step 4 — First login and bootstrap the target repo
+### Step 4 — Sign in and set up your target repo
 
 1. Open your deployed Vercel URL and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
-2. Click **Add / Bootstrap Project**, then on the project page click **Bootstrap Repo** for your target GitHub repository.
+2. Click **Add / Bootstrap Project**. On the project page, click **Bootstrap Repo** for your target GitHub repository.
 
-**Bootstrap Repo** opens a pull request in the target repo that adds `.agent-factory.yml`, the five factory caller workflows (`planner`, `planner-revise`, `trigger-coder`, `pr-review`, `code-fix`), `SECURITY.md`, and a pull request template (and for the Python preset: `pyproject.toml`, `tests/`, and CI workflows)—matching the templates in `src/lib/bootstrap-templates.ts`.
+**Bootstrap Repo** opens a pull request in your target repo. That pull request adds `.agent-factory.yml`, the five factory workflow files (`planner`, `planner-revise`, `trigger-coder`, `pr-review`, `code-fix`), `SECURITY.md`, and a pull request template. With the Python preset, it also adds `pyproject.toml`, `tests/`, and CI workflows. These files match the templates in `src/lib/bootstrap-templates.ts`. Review and merge that pull request.
 
-### Step 5 — Target repo Actions permissions and secrets
+### Step 5 — Give your target repo its permissions and secrets
 
-In the **target product repository** (not the factory repo):
+Do this in the **target product repository**, not the factory repo.
 
-1. **Settings → Actions → General** — **Read and write permissions** and **Allow GitHub Actions to create and approve pull requests** (same as Tier 1).
-2. **Settings → Secrets and variables → Actions** — Under **Secrets**, add **`GEMINI_API_KEY`** (or **`CURSOR_API_KEY`** if your `.agent-factory.yml` uses Cursor for code/fix) and **`ORCHESTRATOR_CALLBACK_SECRET`** (must match Vercel). Under **Variables**, set **`ORCHESTRATOR_URL`** and **`FACTORY_CALLBACK_URL`** to your deployed factory base URL (e.g. `https://your-app.vercel.app`).
+1. **Allow pull requests.** Open **Settings → Actions → General**. Choose **Read and write permissions** and tick **Allow GitHub Actions to create and approve pull requests**, the same as in Tier 1.
+2. **Add secrets.** Open **Settings → Secrets and variables → Actions**. Under **Secrets**, add:
+   - **`GEMINI_API_KEY`** (or **`CURSOR_API_KEY`** if your `.agent-factory.yml` uses Cursor for coding and fixing)
+   - **`ORCHESTRATOR_CALLBACK_SECRET`**, with exactly the same value you entered in Vercel
+3. **Add variables.** On the same page, under **Variables**, set **`ORCHESTRATOR_URL`** and **`FACTORY_CALLBACK_URL`** to your deployed dashboard address (for example `https://your-app.vercel.app`). These let the GitHub jobs report their progress back to the dashboard.
 
-Pin caller workflows to **`@v1`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1` with `secrets: inherit`.
+Make sure the workflow files point to **`@v1`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1`, with `secrets: inherit`.
 
-### Step 6 — GitHub webhook on the target repo
+### Step 6 — Let GitHub notify the dashboard (webhook)
 
-In the target repo, add a webhook:
+A webhook is a message GitHub sends to another service when something happens, such as a pull request being opened or merged. The dashboard uses these messages to keep its status up to date.
+
+In the target repo, open **Settings → Webhooks → Add webhook** and fill in:
 
 | Field | Value |
 | --- | --- |
@@ -146,9 +253,11 @@ In the target repo, add a webhook:
 | Secret | same value as Vercel `GITHUB_WEBHOOK_SECRET` |
 | Events | `pull_request`, `workflow_run`, `issue_comment`, `release` |
 
-(Full field reference is also under [Operator appendix — GitHub webhooks](#github-webhooks-per-target-repo).)
+(The full field reference is also under [Operator appendix — GitHub webhooks](#github-webhooks-per-target-repo).)
 
 ### Where things live
+
+This table shows where each setting goes.
 
 | Concern | Factory repo (Vercel) | Target product repo | Neon Postgres |
 | --- | --- | --- | --- |

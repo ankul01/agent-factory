@@ -16,6 +16,8 @@ flowchart LR
 | **Tier 1 — GitHub-only, $0** | Dispatch plan/review/fix from GitHub only; no Vercel app and no `DATABASE_URL`. Needs GitHub Actions plus one of `GEMINI_API_KEY` or `GROQ_API_KEY` for plan/review and `GEMINI_API_KEY` or `CURSOR_API_KEY` for code/fix (see [Tier 1 guide](docs/guides/tier1-github-only.md)). | ~5 minutes. |
 | **Tier 2 — Control plane, $0** | Vercel Hobby dashboard, Neon free tier, same GitHub Actions engine. Secrets match [.env.example](.env.example). | ~10 minutes. |
 
+**Prerequisites:** Node.js 22+, Python 3.12+, and [uv](https://docs.astral.sh/uv/) for the `engine/` package. GitHub Actions runners already provide these for workflow jobs.
+
 ## Tier 2 quickstart (control plane)
 
 1. **Deploy to Vercel** — use the button below (clone URL points at this repository).
@@ -101,6 +103,13 @@ See [Coder providers and fallback](docs/guides/coder-providers-and-fallback.md) 
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
+## Current scope and limitations
+
+- The dashboard is a **single-admin** app (`ADMIN_USERNAME` / `ADMIN_PASSWORD`); there is no multi-user org model.
+- Factory control boundaries (`.github/workflows/**`, `src/proxy.ts`, `src/db/schema.ts`, root `.agent-factory.yml`) are **protected paths** — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- This repository **dogfoods reusable workflows at `@main`**. Adopters should pin target-repo callers to `@v1` (see the Vercel quickstart above). Tagging `v1` / `v1.0.0` is a release step, not part of everyday commits.
 
 ## Operator appendix
 

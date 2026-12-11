@@ -51,7 +51,7 @@ cd engine && uv run ruff check . && uv run pytest -v
 - Database schema changes must stay **additive** (nullable or defaulted columns, new tables/indexes only).
 - Public webhook routes must continue to verify HMAC signatures on the **raw** request body before parsing JSON or writing to the database.
 
-For security reporting and broader engineering rules, see [SECURITY.md](SECURITY.md) and [AGENTS.md](AGENTS.md).
+For security reporting, community standards, and engineering rules, see [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [AGENTS.md](AGENTS.md).
 
 ## Protected paths
 

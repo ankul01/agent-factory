@@ -71,6 +71,15 @@ Default coder order is **`cursor` → `gemini_cli`**. Without `CURSOR_API_KEY`, 
 
 See [coder-providers-and-fallback.md](./coder-providers-and-fallback.md) for overrides.
 
+## Self-Hosting a Fork
+
+Reusable workflows checkout `ankul01/agent-factory` by default (`repository: ankul01/agent-factory` plus `factory_ref`, default `main`). If you **fork** this repository:
+
+1. Point caller workflows at **your fork** (`uses: <you>/agent-factory/.github/workflows/reusable-*.yml@<ref>`) **or** keep using `ankul01/agent-factory@v1` and only override `factory_ref` when you need engine code from your fork.
+2. Pass `factory_ref` (a branch, tag, or SHA on the factory repo you checkout) so the sparse checkout of `engine/`, `skills/`, and `.agent-factory/prompts/` matches the workflows you invoke.
+3. Configure **Settings → Actions → General**: enable **Read and write permissions** and **Allow GitHub Actions to create and approve pull requests**. Fork PRs from other users do **not** receive your repository secrets; only runs in your repo (or `workflow_dispatch` on your fork) can use keys you set under **Settings → Secrets and variables → Actions**.
+4. Set at least one LLM secret (`GEMINI_API_KEY` or `GROQ_API_KEY` for plan/review; `GEMINI_API_KEY` or `CURSOR_API_KEY` for code/fix). Leave `FACTORY_CALLBACK_URL`, `ORCHESTRATOR_URL`, and `ORCHESTRATOR_CALLBACK_SECRET` unset unless you also run the control plane.
+
 ## What you do not need to change
 
 - Do not patch `.github/workflows/**` for Tier-1 beyond wiring the existing reusable workflows in your repo.

@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "factory-engine"
 version = "0.1.0"
 description = "Shared execution engine for Agent Factory workflows"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27.0",

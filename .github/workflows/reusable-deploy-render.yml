@@ -23,10 +23,10 @@ on:
         required: true
         type: string
       factory_webhook_url:
-        description: "Agent Factory deploy webhook URL"
+        description: "Agent Factory deploy webhook URL (e.g. https://your-factory.vercel.app/api/webhooks/deploy). Leave empty to skip Factory callbacks."
         required: false
         type: string
-        default: "https://agent-factory-weld.vercel.app/api/webhooks/deploy"
+        default: ""
       smoke_timeout_sec:
         description: "Smoke test polling timeout in seconds"
         required: false
@@ -81,7 +81,7 @@ jobs:
           fi
 
       - name: Notify Factory (deploying)
-        if: inputs.staging_url != ''
+        if: ${{ inputs.factory_webhook_url != '' && inputs.staging_url != '' }}
         env:
           WEBHOOK_URL: ${{ inputs.factory_webhook_url }}
           WEBHOOK_SECRET: ${{ secrets.FACTORY_WEBHOOK_SECRET }}
@@ -208,7 +208,7 @@ jobs:
           echo "::notice::deploy_mode=local — Render deploy and live staging smoke test jobs were skipped."
 
       - name: Notify Factory (live or failed)
-        if: inputs.deploy_mode != 'local' && (inputs.staging_url != '' || needs.deploy-render.outputs.job_status != 'success')
+        if: ${{ inputs.factory_webhook_url != '' && inputs.deploy_mode != 'local' && (inputs.staging_url != '' || needs.deploy-render.outputs.job_status != 'success') }}
         env:
           WEBHOOK_URL: ${{ inputs.factory_webhook_url }}
           WEBHOOK_SECRET: ${{ secrets.FACTORY_WEBHOOK_SECRET }}

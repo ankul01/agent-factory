@@ -22,7 +22,7 @@ flowchart LR
 
 | Tier | What you need |
 | --- | --- |
-| **Tier 1** | A GitHub repository with Actions enabled and a free [Google AI Studio](https://aistudio.google.com/apikey) `GEMINI_API_KEY`. No GitHub PAT, Neon, or Vercel account required. |
+| **Tier 1** | A GitHub repository with Actions enabled and a free [Google AI Studio](https://aistudio.google.com/apikey) `GEMINI_API_KEY`. Optional `GROQ_API_KEY` helps plan/review fallbacks only—see [Coder key caveat](docs/guides/tier1-github-only.md#coder-key-caveat). No GitHub PAT, Neon, or Vercel account required. |
 | **Tier 2** | Everything in Tier 1, plus [Neon](https://neon.tech) (free Postgres), [Vercel](https://vercel.com) (Hobby), and a repo-scoped **Fine-Grained GitHub PAT** with the scopes listed in [.env.example](.env.example). |
 
 ### Local tools
@@ -236,7 +236,7 @@ Do this in the **target product repository**, not the factory repo.
 2. **Add secrets.** Open **Settings → Secrets and variables → Actions**. Under **Secrets**, add:
    - **`GEMINI_API_KEY`** (or **`CURSOR_API_KEY`** if your `.agent-factory.yml` uses Cursor for coding and fixing)
    - **`ORCHESTRATOR_CALLBACK_SECRET`**, with exactly the same value you entered in Vercel
-3. **Add variables.** On the same page, under **Variables**, set **`ORCHESTRATOR_URL`** and **`FACTORY_CALLBACK_URL`** to your deployed dashboard address (for example `https://your-app.vercel.app`). These let the GitHub jobs report their progress back to the dashboard.
+3. **Add variables.** On the same page, under **Variables**, set **`ORCHESTRATOR_URL`** to your deployed dashboard origin (for example `https://your-app.vercel.app`). Workflow jobs post progress to `{ORCHESTRATOR_URL}/api/callbacks/workflow`. Leave **`FACTORY_CALLBACK_URL`** unset unless you need a different endpoint; if you set it, use the **full** callback URL (including `/api/callbacks/workflow`)—the engine does not append the path when `FACTORY_CALLBACK_URL` is set.
 
 Make sure the workflow files point to **`@v1`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1`, with `secrets: inherit`.
 
@@ -265,7 +265,7 @@ This table shows where each setting goes.
 | Database | `DATABASE_URL`, `DIRECT_DATABASE_URL` | — | holds requirements, runs, deployments |
 | GitHub API (dashboard) | `GITHUB_PAT` | — | — |
 | Inbound webhooks | `GITHUB_WEBHOOK_SECRET`, `FACTORY_WEBHOOK_SECRET` | webhook pointing at Vercel | — |
-| Workflow callbacks | `ORCHESTRATOR_CALLBACK_SECRET` | same secret + `ORCHESTRATOR_URL` / `FACTORY_CALLBACK_URL` | — |
+| Workflow callbacks | `ORCHESTRATOR_CALLBACK_SECRET` | same secret + `ORCHESTRATOR_URL` (dashboard origin; `/api/callbacks/workflow` is appended automatically). Optional `FACTORY_CALLBACK_URL` only when overriding with the full callback URL | — |
 | LLM / coder keys | optional (dashboard enhance) | `GEMINI_API_KEY`, `CURSOR_API_KEY`, etc. | — |
 | Caller workflows | reusable `reusable-*.yml` only | `planner.yml`, …, `code-fix.yml` | — |
 

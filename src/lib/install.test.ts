@@ -7,6 +7,7 @@ import {
   generateInstallScript,
   validateInstallProviderFlag,
 } from "@/lib/generate-install-script";
+import { resolveInstallScriptOrigin } from "@/lib/install-origin";
 import { listProviderSlugs } from "@/lib/providers";
 import { NextRequest } from "next/server";
 
@@ -20,6 +21,81 @@ function runInstallSh(args: string[], input?: string): string {
     env: { ...process.env, CI: "true", DEBIAN_FRONTEND: "noninteractive" },
   });
 }
+
+test("resolveInstallScriptOrigin ignores spoofed host and uses canonical fallback", () => {
+  const origin = resolveInstallScriptOrigin({
+    env: {},
+    forwardedHost: "evil.example.com",
+    host: "evil.example.com",
+    forwardedProto: "https",
+  });
+  assert.equal(origin, "https://agent-factory-weld.vercel.app");
+});
+
+test("resolveInstallScriptOrigin allowlists localhost and production host", () => {
+  assert.equal(
+    resolveInstallScriptOrigin({
+      env: {},
+      host: "localhost:3000",
+      forwardedProto: "http",
+    }),
+    "http://localhost:3000",
+  );
+  assert.equal(
+    resolveInstallScriptOrigin({
+      env: { VERCEL_PROJECT_PRODUCTION_URL: "my-app.vercel.app" },
+      host: "my-app.vercel.app",
+      forwardedProto: "https",
+    }),
+    "https://my-app.vercel.app",
+  );
+  assert.equal(
+    resolveInstallScriptOrigin({
+      env: {},
+      host: "agent-factory-weld.vercel.app",
+      forwardedProto: "https",
+    }),
+    "https://agent-factory-weld.vercel.app",
+  );
+});
+
+test("GET /install embeds trusted ORIGIN and rejects spoofed x-forwarded-host", async () => {
+  const prevProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const prevUrl = process.env.VERCEL_URL;
+  const prevOverride = process.env.INSTALL_SCRIPT_ORIGIN;
+  delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  delete process.env.VERCEL_URL;
+  delete process.env.INSTALL_SCRIPT_ORIGIN;
+  try {
+    const request = new NextRequest("http://127.0.0.1:3000/install", {
+      headers: {
+        "x-forwarded-host": "evil.example.com",
+        host: "evil.example.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    const response = await GET(request);
+    const body = await response.text();
+    assert.match(body, /ORIGIN='https:\/\/agent-factory-weld\.vercel\.app'/);
+    assert.doesNotMatch(body, /evil\.example\.com/);
+  } finally {
+    if (prevProd === undefined) {
+      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    } else {
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProd;
+    }
+    if (prevUrl === undefined) {
+      delete process.env.VERCEL_URL;
+    } else {
+      process.env.VERCEL_URL = prevUrl;
+    }
+    if (prevOverride === undefined) {
+      delete process.env.INSTALL_SCRIPT_ORIGIN;
+    } else {
+      process.env.INSTALL_SCRIPT_ORIGIN = prevOverride;
+    }
+  }
+});
 
 test("GET /install returns shell script with correct headers and shebang", async () => {
   const request = new NextRequest("http://localhost:3000/install");

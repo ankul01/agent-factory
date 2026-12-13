@@ -8,18 +8,22 @@ import {
   resolveModelForProvider,
   type ProviderSlug,
 } from "@/lib/providers";
+import { resolveInstallScriptOrigin } from "@/lib/install-origin";
 import { NextRequest, NextResponse } from "next/server";
 
 const SHELL_CONTENT_TYPE = "text/x-shellscript; charset=utf-8";
 
 function resolveOrigin(request: NextRequest): string {
-  const forwardedHost = request.headers.get("x-forwarded-host");
-  const host = forwardedHost ?? request.headers.get("host");
-  if (host) {
-    const proto = request.headers.get("x-forwarded-proto") ?? "https";
-    return `${proto}://${host}`.replace(/\/+$/, "");
-  }
-  return request.nextUrl.origin.replace(/\/+$/, "");
+  return resolveInstallScriptOrigin({
+    env: {
+      INSTALL_SCRIPT_ORIGIN: process.env.INSTALL_SCRIPT_ORIGIN,
+      VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      VERCEL_URL: process.env.VERCEL_URL,
+    },
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    host: request.headers.get("host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+  });
 }
 
 type TemplateQuery =

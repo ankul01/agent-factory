@@ -13,7 +13,7 @@ flowchart LR
 
 | Tier | What you get | Time & cost |
 | --- | --- | --- |
-| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, and fix loop from GitHub Actions only; no Vercel app and no database. Needs GitHub Actions plus `GEMINI_API_KEY` (see [Tier 1 guide](docs/guides/tier1-github-only.md)). | ~5 minutes. |
+| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, and fix loop from GitHub Actions only; no Vercel app and no database. One-command install via `curl …/install.sh` ([Tier 1 guide](docs/guides/tier1-github-only.md), [ADR-0004](docs/decisions/0004-no-fail-install-without-api-key.md)). | ~5 minutes. |
 | **Tier 2 — Control plane, $0** | Vercel Hobby dashboard, Neon free tier, same GitHub Actions engine. Secrets match [.env.example](.env.example). | ~10 minutes. |
 
 ## Prerequisites

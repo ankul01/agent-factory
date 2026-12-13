@@ -2,6 +2,53 @@
 
 Run the full Agent Factory pipeline—plan, revise, code, review, and fix—using **GitHub Actions** and **one free LLM API key**. You do not need Vercel, Neon Postgres, or the Agent Factory dashboard.
 
+## Quickstart (one-command install)
+
+**Architecture:** [ADR-0004 — No-fail install without API key](../decisions/0004-no-fail-install-without-api-key.md)
+
+### 1. Prerequisites
+
+- `git` and [GitHub CLI](https://cli.github.com/) (`gh auth login` with `repo` and `workflow` scopes)
+
+### 2. Install into your repository
+
+Replace the host with your Agent Factory deployment (default public control plane shown).
+
+```bash
+# Interactive (default provider: gemini)
+curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO
+
+# Non-interactive + API key from your shell (never pass the key as a CLI flag)
+export GEMINI_API_KEY="…"
+curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO --yes --key-env GEMINI_API_KEY
+
+# Zero-friction: no key at install time (placeholder secret slot + same Stage 8 reminder)
+curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO --yes --placeholder-secret
+```
+
+> **Optional:** Password managers (`pass`, 1Password CLI, etc.) can pipe into `sh -s -- --key-stdin`; this is advanced and not required for Tier 1.
+
+**Provider registry** (`providers.json` at the factory repo root) defines valid `--provider` slugs:
+
+| Slug | Default model | GitHub secret |
+|------|----------------|---------------|
+| `gemini` | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| `openai` | `gpt-6-luna` | `OPENAI_API_KEY` |
+| `groq` | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| `nvidia` | `z-ai/glm-5.3-flash` | `NVIDIA_API_KEY` |
+| `xai` | `grok-3-mini` | `XAI_API_KEY` |
+| `openrouter` | `openai/gpt-4o` | `OPENROUTER_API_KEY` |
+
+Override the model for all plan/review stages: `--model PROVIDER/MODEL` or repository variables such as `PLAN_MODEL` / `CURSOR_MODEL`.
+
+### 3. Set the secret and run `planner.yml`
+
+If you skipped a real key at install time, open **Repo Settings → Secrets and variables → Actions**, add or replace the provider secret (for example `GEMINI_API_KEY`), then dispatch:
+
+```bash
+gh workflow run planner.yml -f requirement="Add a health endpoint"
+```
+
 ## What this mode is
 
 - **In scope:** Reusable workflows in your repository (pinned to `@v1`, e.g. `uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1`), the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.

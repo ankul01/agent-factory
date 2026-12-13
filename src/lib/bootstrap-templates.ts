@@ -2,7 +2,91 @@
  * Deterministic bootstrap file templates for greenfield target repositories.
  */
 
+import {
+  assertProviderSlug,
+  resolveModelForProvider,
+  type ProviderSlug,
+} from "@/lib/providers";
+
 export type BootstrapPreset = "python-local" | "generic-local";
+
+export type Tier1Runtime = "python312" | "none";
+
+export interface Tier1TemplateOptions {
+  ref?: string;
+  provider?: string;
+  model?: string;
+  runtime?: Tier1Runtime;
+}
+
+const TIER1_TEMPLATE_PATHS = [
+  ".agent-factory.yml",
+  ".github/workflows/planner.yml",
+  ".github/workflows/planner-revise.yml",
+  ".github/workflows/trigger-coder.yml",
+  ".github/workflows/pr-review.yml",
+  ".github/workflows/code-fix.yml",
+] as const;
+
+function pinWorkflowRef(content: string, ref: string): string {
+  if (ref === "v1") {
+    return content;
+  }
+  return content.replace(
+    /(uses: ankul01\/agent-factory\/\.github\/workflows\/[\w-]+\.yml@)v1/g,
+    `$1${ref}`,
+  );
+}
+
+function prReviewYmlForRef(runtime: Tier1Runtime, workflowRef: string): string {
+  return pinWorkflowRef(prReviewYml(runtime), workflowRef);
+}
+
+/** Minimal Tier-1 `.agent-factory.yml` for a single HTTP provider (V1 install). */
+export function tier1AgentFactoryYaml(provider: ProviderSlug, model: string): string {
+  const lines = [
+    "archetype: general",
+    "deploy_mode: local",
+    "protected_paths:",
+    '  - ".github/workflows/**"',
+    '  - ".agent-factory.yml"',
+    "plan_dir: docs/plans",
+    "stages:",
+    "  plan:",
+    `    provider: ${provider}`,
+    `    model: ${model}`,
+    "  review:",
+    `    provider: ${provider}`,
+    `    model: ${model}`,
+  ];
+  if (provider === "gemini") {
+    lines.push("  code:", "    provider: gemini_cli", "  fix:", "    provider: gemini_cli");
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Five caller workflows plus minimal `.agent-factory.yml` (Tier 1 GitHub-only). */
+export function getTier1Templates(options: Tier1TemplateOptions = {}): Record<string, string> {
+  const workflowRef = (options.ref ?? "v1").trim() || "v1";
+  const provider = assertProviderSlug((options.provider ?? "gemini").trim() || "gemini");
+  const model = resolveModelForProvider(provider, options.model);
+  const runtime: Tier1Runtime = options.runtime ?? "none";
+
+  const shared: Record<string, string> = {
+    ".agent-factory.yml": tier1AgentFactoryYaml(provider, model),
+    ".github/workflows/planner.yml": pinWorkflowRef(PLANNER_YML, workflowRef),
+    ".github/workflows/planner-revise.yml": pinWorkflowRef(PLANNER_REVISE_YML, workflowRef),
+    ".github/workflows/trigger-coder.yml": pinWorkflowRef(TRIGGER_CODER_YML, workflowRef),
+    ".github/workflows/pr-review.yml": prReviewYmlForRef(runtime, workflowRef),
+    ".github/workflows/code-fix.yml": pinWorkflowRef(CODE_FIX_YML, workflowRef),
+  };
+
+  return Object.fromEntries(Object.entries(shared).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+export function listTier1TemplatePaths(): readonly string[] {
+  return TIER1_TEMPLATE_PATHS;
+}
 
 const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
 const FACTORY_WORKFLOW_REF = "v1";

@@ -44,6 +44,8 @@ on:
     secrets:
       CURSOR_API_KEY:
         required: false
+      GEMINI_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
@@ -61,6 +63,18 @@ jobs:
         with:
           path: target
           ref: ${{ inputs.merge_commit_sha }}
+
+      - name: Preflight coder API secrets
+        shell: bash
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          valid_api_key() { [ -n "${1:-}" ] && [ "${1#REPLACE_ME_}" = "$1" ]; }
+          if valid_api_key "$CURSOR_API_KEY" || valid_api_key "$GEMINI_API_KEY"; then exit 0; fi
+          echo "::error::No valid CURSOR_API_KEY or GEMINI_API_KEY configured. Set a real key (not REPLACE_ME_*) under Repo Settings → Secrets and variables → Actions — https://github.com/${GITHUB_REPOSITORY}/settings/secrets/actions"
+          exit 1
 
       - name: Checkout agent-factory engine
         uses: actions/checkout@v4
@@ -84,6 +98,7 @@ jobs:
         working-directory: target
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

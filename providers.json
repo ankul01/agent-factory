@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "defaultProvider": "gemini",
+  "providers": [
+    {
+      "slug": "gemini",
+      "label": "Google Gemini",
+      "defaultModel": "gemini-3.8-flash",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "adapter": "gemini",
+      "secretEnv": "GEMINI_API_KEY"
+    },
+    {
+      "slug": "openai",
+      "label": "OpenAI",
+      "defaultModel": "gpt-6-luna",
+      "baseUrl": "https://api.openai.com/v1",
+      "adapter": "openai_responses",
+      "secretEnv": "OPENAI_API_KEY"
+    },
+    {
+      "slug": "groq",
+      "label": "Groq",
+      "defaultModel": "openai/gpt-oss-120b",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "adapter": "openai_compat",
+      "secretEnv": "GROQ_API_KEY"
+    },
+    {
+      "slug": "nvidia",
+      "label": "NVIDIA NIM",
+      "defaultModel": "z-ai/glm-5.3-flash",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "adapter": "openai_compat",
+      "secretEnv": "NVIDIA_API_KEY"
+    },
+    {
+      "slug": "xai",
+      "label": "xAI",
+      "defaultModel": "grok-3-mini",
+      "baseUrl": "https://api.x.ai/v1",
+      "adapter": "openai_compat",
+      "secretEnv": "XAI_API_KEY"
+    },
+    {
+      "slug": "openrouter",
+      "label": "OpenRouter",
+      "defaultModel": "openai/gpt-4o",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "adapter": "openai_compat",
+      "secretEnv": "OPENROUTER_API_KEY"
+    }
+  ]
+}

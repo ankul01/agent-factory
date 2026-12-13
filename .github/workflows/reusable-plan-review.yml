@@ -33,6 +33,10 @@ on:
         required: false
       CURSOR_API_KEY:
         required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
 
 jobs:
   plan-review:
@@ -86,6 +90,24 @@ jobs:
           path: target
           ref: ${{ steps.pr_info.outputs.head_ref }}
           fetch-depth: 0
+
+      - name: Preflight LLM API secrets
+        if: steps.pr_info.outputs.head_ref != ''
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          valid_api_key() { [ -n "${1:-}" ] && [ "${1#REPLACE_ME_}" = "$1" ]; }
+          if valid_api_key "$GEMINI_API_KEY" || valid_api_key "$GROQ_API_KEY" || valid_api_key "$NVIDIA_API_KEY" || valid_api_key "$OPENAI_API_KEY" || valid_api_key "$CURSOR_API_KEY" || valid_api_key "$OPENROUTER_API_KEY" || valid_api_key "$XAI_API_KEY"; then exit 0; fi
+          echo "::error::No valid LLM API key configured. Set a real key (not REPLACE_ME_*) under Repo Settings → Secrets and variables → Actions — https://github.com/${GITHUB_REPOSITORY}/settings/secrets/actions"
+          exit 1
 
       - name: Checkout agent-factory engine
         if: steps.pr_info.outputs.head_ref != ''

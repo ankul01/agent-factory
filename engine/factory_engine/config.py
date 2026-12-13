@@ -22,6 +22,7 @@ StageProviderLLM = Literal[
     "openai",
     "openrouter",
     "openai_compat",
+    "xai",
     "cursor",
     "ollama",
 ]

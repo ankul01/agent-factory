@@ -3,6 +3,8 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
 
 const PUBLIC_EXACT_PATHS = new Set([
   "/login",
+  "/install",
+  "/install.sh",
   "/api/auth/login",
   "/api/auth/logout",
   "/api/health",
@@ -12,7 +14,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/favicon.ico",
 ]);
 
-function isPublicPath(pathname: string): boolean {
+export function isPublicPath(pathname: string): boolean {
   if (PUBLIC_EXACT_PATHS.has(pathname)) {
     return true;
   }

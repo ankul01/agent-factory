@@ -983,3 +983,10 @@ def test_coder_router_omits_model_when_none(monkeypatch: pytest.MonkeyPatch) -> 
     )
     sent = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
     assert "model" not in sent
+
+
+def test_llm_provider_to_route_xai_uses_xai_api_key() -> None:
+    route = llm_provider_to_route("xai", "grok-3-mini", profile_label="planner")
+    assert route is not None
+    assert route.api_key_env == "XAI_API_KEY"
+    assert route.base_url == "https://api.x.ai/v1"

@@ -78,6 +78,26 @@ test("strict-mode dry-run without --yes in non-tty exits 0 with Stage 8 only", (
   assert.doesNotMatch(out, /placeholder/i);
 });
 
+test("GET /install rejects ref injection in path= template fetch", async () => {
+  const request = new NextRequest(
+    "http://localhost:3000/install?path=.github/workflows/planner.yml&ref=v2%0arun:+evil&provider=gemini",
+  );
+  const response = await GET(request);
+  assert.equal(response.status, 400);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /Invalid ref/i);
+});
+
+test("GET /install rejects model injection in path= agent-factory.yml", async () => {
+  const request = new NextRequest(
+    "http://localhost:3000/install?path=.agent-factory.yml&provider=gemini&model=foo%0ainject:+true",
+  );
+  const response = await GET(request);
+  assert.equal(response.status, 400);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /Invalid model/i);
+});
+
 test("GET /install?format=json&provider=invalid returns HTTP 400", async () => {
   const request = new NextRequest("http://localhost:3000/install?format=json&provider=invalid");
   const response = await GET(request);

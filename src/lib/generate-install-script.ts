@@ -98,8 +98,20 @@ validate_provider_or_exit() {
 
 fetch_template() {
   rel_path="\$1"
-  encoded_path=\$(printf '%s' "\$rel_path" | sed 's|/|%2F|g')
-  curl -fsSL "\$ORIGIN/install?path=\${encoded_path}&ref=\$REF&provider=\$PROVIDER&model=\$MODEL&runtime=\$RUNTIME"
+  if [ -n "\$MODEL" ]; then
+    curl -fsSL -G "\$ORIGIN/install" \
+      --data-urlencode "path=\$rel_path" \
+      --data-urlencode "ref=\$REF" \
+      --data-urlencode "provider=\$PROVIDER" \
+      --data-urlencode "model=\$MODEL" \
+      --data-urlencode "runtime=\$RUNTIME"
+  else
+    curl -fsSL -G "\$ORIGIN/install" \
+      --data-urlencode "path=\$rel_path" \
+      --data-urlencode "ref=\$REF" \
+      --data-urlencode "provider=\$PROVIDER" \
+      --data-urlencode "runtime=\$RUNTIME"
+  fi
 }
 
 have_tty() {
@@ -115,6 +127,12 @@ have_tty() {
   return 0
 }
 
+stage8_coder_secret_hint() {
+  if [ "\$PROVIDER" != "gemini" ]; then
+    log "Note: code/fix workflows also need GEMINI_API_KEY or CURSOR_API_KEY for trigger-coder and code-fix."
+  fi
+}
+
 stage8_secret_notice() {
   log ""
   log "================================================================="
@@ -123,6 +141,7 @@ stage8_secret_notice() {
   log "Add or replace your provider API key in GitHub:"
   log "  Repo Settings → Secrets and variables → Actions → \${SECRET_NAME}"
   log "  https://github.com/\${REPO_FULL}/settings/secrets/actions"
+  stage8_coder_secret_hint
   log ""
   log "Then dispatch planning, for example:"
   log "  gh workflow run planner.yml -f requirement=\\"Add hello world endpoint\\""
@@ -141,10 +160,48 @@ write_placeholder_secret() {
   if [ "\$DRY_RUN" = true ]; then
     log "[dry-run] gh secret set \$SECRET_NAME (placeholder)"
   else
-    printf '%s' "\$placeholder" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL"
+    if ! printf '%s' "\$placeholder" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL" 2>/dev/null; then
+      log "Warning: could not write placeholder secret \$SECRET_NAME (continuing to Stage 8)."
+    fi
   fi
   placeholder=""
   REAL_KEY_SET=false
+}
+
+validate_ref_or_exit() {
+  if [ \${#REF} -gt 100 ]; then
+    die "Invalid --ref: exceeds 100 characters"
+  fi
+  case "\$REF" in
+    *..*) die "Invalid --ref: .. is not allowed" ;;
+  esac
+  if printf '%s' "\$REF" | grep -q '[[:space:]]'; then
+    die "Invalid --ref: whitespace is not allowed"
+  fi
+  if printf '%s' "\$REF" | grep -q '[[:cntrl:]]'; then
+    die "Invalid --ref: control characters are not allowed"
+  fi
+  if ! printf '%s' "\$REF" | grep -qE '^[A-Za-z0-9._/-]+\$'; then
+    die "Invalid --ref: use only letters, digits, and . _ / -"
+  fi
+}
+
+validate_model_or_exit() {
+  if [ -z "\$MODEL" ]; then
+    return 0
+  fi
+  if [ \${#MODEL} -gt 128 ]; then
+    die "Invalid --model: exceeds 128 characters"
+  fi
+  if printf '%s' "\$MODEL" | grep -q '[[:space:]]'; then
+    die "Invalid --model: whitespace is not allowed"
+  fi
+  if printf '%s' "\$MODEL" | grep -q '[[:cntrl:]]'; then
+    die "Invalid --model: control characters are not allowed"
+  fi
+  if ! printf '%s' "\$MODEL" | grep -qE '^[A-Za-z0-9._:/-]+\$'; then
+    die "Invalid --model: use only letters, digits, and . _ : / -"
+  fi
 }
 
 REPO_FULL=""
@@ -186,6 +243,8 @@ while [ \$# -gt 0 ]; do
 done
 
 validate_provider_or_exit
+validate_ref_or_exit
+validate_model_or_exit
 
 case "\$REF" in
   v*) ;;
@@ -315,18 +374,9 @@ main() {
     fi
   fi
 
-  log "Stage 6/8 — Configure GitHub Actions workflow permissions"
-  OWNER=\$(printf '%s' "\$REPO_FULL" | cut -d/ -f1)
-  REPO_NAME=\$(printf '%s' "\$REPO_FULL" | cut -d/ -f2)
-  if [ "\$DRY_RUN" = true ]; then
-    log "[dry-run] gh api repos/\$REPO_FULL/actions/permissions/workflow"
-  else
-    if ! gh api -X PUT "repos/\$OWNER/\$REPO_NAME/actions/permissions/workflow" \
-      -f default_workflow_permissions=write \
-      -f can_approve_pull_request_reviews=true 2>/dev/null; then
-      log "Warning: could not update workflow permissions (org policy may block this)."
-    fi
-  fi
+  log "Stage 6/8 — GitHub Actions permissions (least-privilege)"
+  log "Caller workflows declare scoped permissions: blocks; no repo-wide workflow permission changes are applied."
+  log "Enable Settings → Actions → General → Read and write permissions if plan PRs fail to open."
 
   log "Stage 7/8 — Set Actions secret (never blocks install)"
   api_key=""
@@ -375,6 +425,7 @@ main() {
   else
     log "Secret \$SECRET_NAME is set. Run:"
     log "  gh workflow run planner.yml --repo \$REPO_FULL -f requirement=\\"Your first requirement\\""
+    stage8_coder_secret_hint
   fi
 }
 

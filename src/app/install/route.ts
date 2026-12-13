@@ -2,6 +2,8 @@ import { getTier1Templates, listTier1TemplatePaths } from "@/lib/bootstrap-templ
 import { generateInstallScript } from "@/lib/generate-install-script";
 import {
   getProvider,
+  installModelError,
+  installRefError,
   providerSlugError,
   resolveModelForProvider,
   type ProviderSlug,
@@ -26,17 +28,42 @@ type TemplateQuery =
 
 function parseTemplateQuery(request: NextRequest): TemplateQuery {
   const { searchParams } = request.nextUrl;
-  const ref = (searchParams.get("ref") ?? "v1").trim() || "v1";
+  const refRaw = (searchParams.get("ref") ?? "v1").trim() || "v1";
+  const refError = installRefError(refRaw);
+  if (refError) {
+    return { ok: false, error: refError };
+  }
+
   const providerRaw = (searchParams.get("provider") ?? "gemini").trim() || "gemini";
   const providerError = providerSlugError(providerRaw);
   if (providerError) {
     return { ok: false, error: providerError };
   }
   const provider = getProvider(providerRaw)!.slug;
-  const model = resolveModelForProvider(provider, searchParams.get("model") ?? undefined);
+
+  const modelParam = searchParams.get("model");
+  if (modelParam !== null && modelParam.trim() !== "") {
+    const modelError = installModelError(modelParam);
+    if (modelError) {
+      return { ok: false, error: modelError };
+    }
+  }
+
+  let model: string;
+  try {
+    model = resolveModelForProvider(provider, modelParam ?? undefined);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Invalid model";
+    return { ok: false, error: message };
+  }
+  const resolvedModelError = installModelError(model);
+  if (resolvedModelError) {
+    return { ok: false, error: resolvedModelError };
+  }
+
   const runtimeRaw = (searchParams.get("runtime") ?? "none").trim();
   const runtime = runtimeRaw === "python312" ? "python312" : "none";
-  return { ref, provider, model, runtime, ok: true };
+  return { ref: refRaw, provider, model, runtime, ok: true };
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {

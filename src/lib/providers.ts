@@ -52,6 +52,48 @@ export function assertProviderSlug(slug: string): ProviderSlug {
   return slug as ProviderSlug;
 }
 
+const INSTALL_REF_RE = /^[A-Za-z0-9._/-]+$/;
+const INSTALL_MODEL_RE = /^[A-Za-z0-9._:/-]+$/;
+const INSTALL_REF_MAX_LEN = 100;
+const INSTALL_MODEL_MAX_LEN = 128;
+
+export function installRefError(ref: string): string | null {
+  const trimmed = ref.trim();
+  if (!trimmed) {
+    return "Invalid ref: empty";
+  }
+  if (trimmed.length > INSTALL_REF_MAX_LEN) {
+    return `Invalid ref: exceeds ${INSTALL_REF_MAX_LEN} characters`;
+  }
+  if (trimmed.includes("..")) {
+    return "Invalid ref: path traversal (..) is not allowed";
+  }
+  if (/[\s\r\n\0]/.test(trimmed) || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return "Invalid ref: whitespace or control characters are not allowed";
+  }
+  if (!INSTALL_REF_RE.test(trimmed)) {
+    return "Invalid ref: use only letters, digits, and . _ / -";
+  }
+  return null;
+}
+
+export function installModelError(model: string): string | null {
+  const trimmed = model.trim();
+  if (!trimmed) {
+    return "Invalid model: empty";
+  }
+  if (trimmed.length > INSTALL_MODEL_MAX_LEN) {
+    return `Invalid model: exceeds ${INSTALL_MODEL_MAX_LEN} characters`;
+  }
+  if (/[\s\r\n\0]/.test(trimmed) || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return "Invalid model: whitespace or control characters are not allowed";
+  }
+  if (!INSTALL_MODEL_RE.test(trimmed)) {
+    return "Invalid model: use only letters, digits, and . _ : / -";
+  }
+  return null;
+}
+
 export function resolveModelForProvider(slug: string, modelOverride?: string): string {
   const provider = getProvider(slug);
   if (!provider) {
@@ -59,9 +101,17 @@ export function resolveModelForProvider(slug: string, modelOverride?: string): s
   }
   const trimmed = modelOverride?.trim();
   if (trimmed) {
+    const modelError = installModelError(trimmed);
+    if (modelError) {
+      throw new Error(modelError);
+    }
     if (trimmed.includes("/")) {
       const [prefix, rest] = trimmed.split("/", 2);
       if (prefix === slug && rest) {
+        const restError = installModelError(rest);
+        if (restError) {
+          throw new Error(restError);
+        }
         return rest;
       }
     }

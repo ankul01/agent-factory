@@ -39,6 +39,10 @@ curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OW
 | `xai` | `grok-3-mini` | `XAI_API_KEY` |
 | `openrouter` | `openai/gpt-4o` | `OPENROUTER_API_KEY` |
 
+**Single-key full loop:** `--provider gemini` (default) with `GEMINI_API_KEY` covers plan, review, code (`gemini_cli`), and fix.
+
+**Non-gemini providers** (`groq`, `openai`, `nvidia`, `xai`, `openrouter`) set the plan/review secret in the table above, but **code and fix** still need `GEMINI_API_KEY` or `CURSOR_API_KEY` for `trigger-coder.yml` and `code-fix.yml`.
+
 Override the model for all plan/review stages: `--model PROVIDER/MODEL` or repository variables such as `PLAN_MODEL` / `CURSOR_MODEL`.
 
 ### 3. Set the secret and run `planner.yml`

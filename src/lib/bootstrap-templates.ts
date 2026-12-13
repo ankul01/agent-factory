@@ -114,7 +114,7 @@ plan_dir: docs/plans
 const PLANNER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which API keys you need depends on
 # stages.plan / stages.review in .agent-factory.yml (for example GEMINI_API_KEY,
 # GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
-# OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
+# XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
 `;
 
 const CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on

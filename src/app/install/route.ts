@@ -4,12 +4,14 @@ import {
   getProvider,
   installModelError,
   installRefError,
+  listProviderSlugs,
   providerSlugError,
   resolveModelForProvider,
   type ProviderSlug,
 } from "@/lib/providers";
 import { resolveInstallScriptOrigin } from "@/lib/install-origin";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 
 const SHELL_CONTENT_TYPE = "text/x-shellscript; charset=utf-8";
 
@@ -30,23 +32,65 @@ type TemplateQuery =
   | { ok: true; ref: string; provider: ProviderSlug; model: string; runtime: "python312" | "none" }
   | { ok: false; error: string };
 
+const RUNTIME_VALUES = ["none", "python312"] as const;
+
+function blankToUndefined(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+const templateQuerySchema = z.object({
+  ref: z.preprocess(blankToUndefined, z.string().default("v1")),
+  provider: z.preprocess(blankToUndefined, z.string().default("gemini")),
+  model: z.preprocess(blankToUndefined, z.string().optional()),
+  runtime: z.preprocess(blankToUndefined, z.enum(RUNTIME_VALUES).default("none")),
+});
+
 function parseTemplateQuery(request: NextRequest): TemplateQuery {
   const { searchParams } = request.nextUrl;
-  const refRaw = (searchParams.get("ref") ?? "v1").trim() || "v1";
+  const parsed = templateQuerySchema.safeParse({
+    ref: searchParams.get("ref") ?? undefined,
+    provider: searchParams.get("provider") ?? undefined,
+    model: searchParams.get("model") ?? undefined,
+    runtime: searchParams.get("runtime") ?? undefined,
+  });
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    if (issue?.path[0] === "runtime") {
+      const received = (searchParams.get("runtime") ?? "").trim();
+      return {
+        ok: false,
+        error: `Invalid runtime "${received}". Valid values: none, python312`,
+      };
+    }
+    if (issue?.path[0] === "provider") {
+      return {
+        ok: false,
+        error: providerSlugError((searchParams.get("provider") ?? "").trim())
+          ?? `Unknown provider. Valid providers: ${listProviderSlugs().join(", ")}`,
+      };
+    }
+    return { ok: false, error: issue?.message ?? "Invalid query" };
+  }
+
+  const refRaw = parsed.data.ref;
   const refError = installRefError(refRaw);
   if (refError) {
     return { ok: false, error: refError };
   }
 
-  const providerRaw = (searchParams.get("provider") ?? "gemini").trim() || "gemini";
+  const providerRaw = parsed.data.provider;
   const providerError = providerSlugError(providerRaw);
   if (providerError) {
     return { ok: false, error: providerError };
   }
   const provider = getProvider(providerRaw)!.slug;
 
-  const modelParam = searchParams.get("model");
-  if (modelParam !== null && modelParam.trim() !== "") {
+  const modelParam = parsed.data.model;
+  if (modelParam) {
     const modelError = installModelError(modelParam);
     if (modelError) {
       return { ok: false, error: modelError };
@@ -55,7 +99,7 @@ function parseTemplateQuery(request: NextRequest): TemplateQuery {
 
   let model: string;
   try {
-    model = resolveModelForProvider(provider, modelParam ?? undefined);
+    model = resolveModelForProvider(provider, modelParam);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid model";
     return { ok: false, error: message };
@@ -65,9 +109,7 @@ function parseTemplateQuery(request: NextRequest): TemplateQuery {
     return { ok: false, error: resolvedModelError };
   }
 
-  const runtimeRaw = (searchParams.get("runtime") ?? "none").trim();
-  const runtime = runtimeRaw === "python312" ? "python312" : "none";
-  return { ref: refRaw, provider, model, runtime, ok: true };
+  return { ref: refRaw, provider, model, runtime: parsed.data.runtime, ok: true };
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -93,7 +135,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   if (path) {
-    const relPath = decodeURIComponent(path).replace(/^\/+/, "");
+    const relPath = path.replace(/^\/+/, "");
     const allowed = listTier1TemplatePaths();
     if (!allowed.includes(relPath as (typeof allowed)[number])) {
       return NextResponse.json({ error: "Unknown template path" }, { status: 404 });
@@ -124,7 +166,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return new NextResponse(body, {
     headers: {
       "Content-Type": SHELL_CONTENT_TYPE,
-      "Cache-Control": "public, s-maxage=300",
+      "Cache-Control": "private, no-store",
     },
   });
 }

@@ -99,14 +99,14 @@ validate_provider_or_exit() {
 fetch_template() {
   rel_path="\$1"
   if [ -n "\$MODEL" ]; then
-    curl -fsSL -G "\$ORIGIN/install" \
+    curl -fsSL --connect-timeout 15 --max-time 60 -G "\$ORIGIN/install" \
       --data-urlencode "path=\$rel_path" \
       --data-urlencode "ref=\$REF" \
       --data-urlencode "provider=\$PROVIDER" \
       --data-urlencode "model=\$MODEL" \
       --data-urlencode "runtime=\$RUNTIME"
   else
-    curl -fsSL -G "\$ORIGIN/install" \
+    curl -fsSL --connect-timeout 15 --max-time 60 -G "\$ORIGIN/install" \
       --data-urlencode "path=\$rel_path" \
       --data-urlencode "ref=\$REF" \
       --data-urlencode "provider=\$PROVIDER" \
@@ -204,6 +204,18 @@ validate_model_or_exit() {
   fi
 }
 
+validate_key_env_or_exit() {
+  if [ "\$KEY_ENV_EXPLICIT" != true ]; then
+    return 0
+  fi
+  if [ -z "\$KEY_ENV" ]; then
+    die "Invalid --key-env: empty"
+  fi
+  if ! printf '%s' "\$KEY_ENV" | grep -qE '^[A-Z][A-Z0-9_]*\$'; then
+    die "Invalid --key-env: use only uppercase letters, digits, and underscore (e.g. GEMINI_API_KEY)"
+  fi
+}
+
 REPO_FULL=""
 REF="v1"
 PROVIDER="\$DEFAULT_PROVIDER"
@@ -245,6 +257,7 @@ done
 validate_provider_or_exit
 validate_ref_or_exit
 validate_model_or_exit
+validate_key_env_or_exit
 
 case "\$REF" in
   v*) ;;
@@ -431,6 +444,23 @@ main() {
 
 main
 `;
+}
+
+export const INSTALL_KEY_ENV_RE = /^[A-Z][A-Z0-9_]*$/;
+
+export function validateInstallKeyEnvFlag(argv: string[]): string | null {
+  const idx = argv.indexOf("--key-env");
+  if (idx === -1) {
+    return null;
+  }
+  const value = argv[idx + 1];
+  if (!value || value.startsWith("-")) {
+    return "Invalid --key-env: empty";
+  }
+  if (!INSTALL_KEY_ENV_RE.test(value)) {
+    return "Invalid --key-env: use only uppercase letters, digits, and underscore (e.g. GEMINI_API_KEY)";
+  }
+  return null;
 }
 
 export function validateInstallProviderFlag(argv: string[]): string | null {

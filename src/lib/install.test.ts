@@ -5,10 +5,11 @@ import { GET } from "@/app/install/route";
 import { getBootstrapTemplates, getTier1Templates } from "@/lib/bootstrap-templates";
 import {
   generateInstallScript,
+  validateInstallKeyEnvFlag,
   validateInstallProviderFlag,
 } from "@/lib/generate-install-script";
 import { resolveInstallScriptOrigin } from "@/lib/install-origin";
-import { listProviderSlugs } from "@/lib/providers";
+import { listProviderSlugs, resolveModelForProvider } from "@/lib/providers";
 import { NextRequest } from "next/server";
 
 const ORIGIN = "https://example.test";
@@ -102,13 +103,109 @@ test("GET /install returns shell script with correct headers and shebang", async
   const response = await GET(request);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Content-Type"), "text/x-shellscript; charset=utf-8");
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
   const body = await response.text();
   assert.ok(body.startsWith("#!/bin/sh"));
+});
+
+test("GET /install?format=json and path= keep public cache headers", async () => {
+  const jsonRequest = new NextRequest("http://localhost:3000/install?format=json");
+  const jsonResponse = await GET(jsonRequest);
+  assert.equal(jsonResponse.status, 200);
+  assert.equal(jsonResponse.headers.get("Cache-Control"), "public, s-maxage=300");
+
+  const pathRequest = new NextRequest(
+    "http://localhost:3000/install?path=.github/workflows/planner.yml",
+  );
+  const pathResponse = await GET(pathRequest);
+  assert.equal(pathResponse.status, 200);
+  assert.equal(pathResponse.headers.get("Cache-Control"), "public, s-maxage=300");
+});
+
+test("GET /install?path=% does not throw URIError and returns 404", async () => {
+  const request = new NextRequest("http://localhost:3000/install?path=%");
+  const response = await GET(request);
+  assert.equal(response.status, 404);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /Unknown template path/i);
+});
+
+test("GET /install rejects unknown runtime with HTTP 400", async () => {
+  const request = new NextRequest(
+    "http://localhost:3000/install?format=json&runtime=node22",
+  );
+  const response = await GET(request);
+  assert.equal(response.status, 400);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /Invalid runtime/i);
+  assert.match(body.error, /python312/);
+});
+
+test("GET /install accepts runtime=python312", async () => {
+  const request = new NextRequest(
+    "http://localhost:3000/install?format=json&runtime=python312",
+  );
+  const response = await GET(request);
+  assert.equal(response.status, 200);
+});
+
+test("resolveModelForProvider keeps multi-slash model ids after provider prefix", () => {
+  assert.equal(
+    resolveModelForProvider("openrouter", "openrouter/openai/gpt-4o"),
+    "openai/gpt-4o",
+  );
+  assert.equal(
+    resolveModelForProvider("groq", "groq/openai/gpt-oss-120b"),
+    "openai/gpt-oss-120b",
+  );
+  assert.equal(resolveModelForProvider("gemini", "gemini-2.0-flash"), "gemini-2.0-flash");
+});
+
+test("GET /install?format=json preserves multi-slash OpenRouter model in YAML", async () => {
+  const request = new NextRequest(
+    "http://localhost:3000/install?format=json&provider=openrouter&model=openrouter/openai/gpt-4o",
+  );
+  const response = await GET(request);
+  assert.equal(response.status, 200);
+  const templates = (await response.json()) as Record<string, string>;
+  assert.match(templates[".agent-factory.yml"], /model: openai\/gpt-4o/);
+  assert.doesNotMatch(templates[".agent-factory.yml"], /model: openai$/m);
 });
 
 test("generated install.sh passes sh -n syntax check", () => {
   const script = generateInstallScript({ origin: ORIGIN });
   execFileSync("sh", ["-n", "-"], { input: script });
+});
+
+test("fetch_template curl includes connect and max time bounds", () => {
+  const script = generateInstallScript({ origin: ORIGIN });
+  assert.match(script, /curl -fsSL --connect-timeout 15 --max-time 60 -G/);
+  const fetchCurls = script.split("\n").filter((line) => line.includes("curl -fsSL") && line.includes(" -G "));
+  assert.equal(fetchCurls.length, 2);
+  for (const line of fetchCurls) {
+    assert.match(line, /--connect-timeout 15/);
+    assert.match(line, /--max-time 60/);
+  }
+});
+
+test("validateInstallKeyEnvFlag accepts POSIX env identifiers only", () => {
+  assert.equal(validateInstallKeyEnvFlag(["--yes"]), null);
+  assert.equal(validateInstallKeyEnvFlag(["--key-env", "GEMINI_API_KEY"]), null);
+  assert.equal(validateInstallKeyEnvFlag(["--key-env", "XAI_API_KEY"]), null);
+  assert.match(validateInstallKeyEnvFlag(["--key-env", "gemini-key"]) ?? "", /Invalid --key-env/);
+  assert.match(validateInstallKeyEnvFlag(["--key-env", "1ABC"]) ?? "", /Invalid --key-env/);
+  assert.match(validateInstallKeyEnvFlag(["--key-env"]) ?? "", /empty/);
+});
+
+test("--key-env rejects unsafe names in generated install.sh", () => {
+  try {
+    runInstallSh(["--dry-run", "--yes", "--repo", "octo/demo", "--key-env", "not-safe"]);
+    assert.fail("expected install.sh to exit non-zero");
+  } catch (err) {
+    const stderr =
+      err && typeof err === "object" && "stderr" in err ? String((err as { stderr: string }).stderr) : "";
+    assert.match(stderr, /Invalid --key-env/);
+  }
 });
 
 test("--help prints real origin and not literal $ORIGIN", () => {

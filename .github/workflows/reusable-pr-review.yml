@@ -70,6 +70,7 @@ jobs:
             engine
             skills
             .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
 
       - name: Set up Java 21
         if: inputs.runtime == 'java21'
@@ -133,7 +134,11 @@ jobs:
 
       - name: Preflight LLM API secrets
         if: github.event.pull_request.head.repo.fork != true
-        shell: bash
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: review
+          target-dir: target
+          factory-dir: factory
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -142,12 +147,6 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          valid_api_key() { [ -n "${1:-}" ] && [ "${1#REPLACE_ME_}" = "$1" ]; }
-          if valid_api_key "$GEMINI_API_KEY" || valid_api_key "$GROQ_API_KEY" || valid_api_key "$NVIDIA_API_KEY" || valid_api_key "$OPENAI_API_KEY" || valid_api_key "$CURSOR_API_KEY" || valid_api_key "$OPENROUTER_API_KEY" || valid_api_key "$XAI_API_KEY"; then exit 0; fi
-          echo "::error::No valid LLM API key configured. Set a real key (not REPLACE_ME_*) under Repo Settings → Secrets and variables → Actions — https://github.com/${GITHUB_REPOSITORY}/settings/secrets/actions"
-          exit 1
 
       - name: Install Cursor CLI for headless PR review
         if: github.event.pull_request.head.repo.fork != true

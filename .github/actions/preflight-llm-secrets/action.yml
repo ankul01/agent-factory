@@ -1,0 +1,31 @@
+name: Preflight LLM API secrets
+description: >
+  Fail if the configured .agent-factory.yml stage provider secret is missing
+  or is an ADR-0004 REPLACE_ME_ placeholder. Does not OR unrelated provider keys.
+
+inputs:
+  stage:
+    description: "SDLC stage whose configured provider secret to check (plan | review | code | fix)"
+    required: true
+  target-dir:
+    description: "Path to the target repository checkout (relative to github.workspace)"
+    required: true
+  factory-dir:
+    description: "Path to the agent-factory sparse checkout (relative to github.workspace)"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Preflight configured provider secret
+      shell: bash
+      env:
+        PREFLIGHT_STAGE: ${{ inputs.stage }}
+        PREFLIGHT_TARGET_DIR: ${{ inputs.target-dir }}
+        PREFLIGHT_FACTORY_DIR: ${{ inputs.factory-dir }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        uv run --project "$PREFLIGHT_FACTORY_DIR/engine" factory-engine preflight-secrets \
+          --stage "$PREFLIGHT_STAGE" \
+          --target-dir "$PREFLIGHT_TARGET_DIR" \
+          --factory-dir "$PREFLIGHT_FACTORY_DIR"

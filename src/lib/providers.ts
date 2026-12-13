@@ -105,8 +105,10 @@ export function resolveModelForProvider(slug: string, modelOverride?: string): s
     if (modelError) {
       throw new Error(modelError);
     }
-    if (trimmed.includes("/")) {
-      const [prefix, rest] = trimmed.split("/", 2);
+    const slashIdx = trimmed.indexOf("/");
+    if (slashIdx !== -1) {
+      const prefix = trimmed.slice(0, slashIdx);
+      const rest = trimmed.slice(slashIdx + 1);
       if (prefix === slug && rest) {
         const restError = installModelError(rest);
         if (restError) {

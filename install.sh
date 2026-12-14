@@ -174,6 +174,15 @@ fill_templates() {
   else
     resolved_model=$(normalize_model_for_provider "$MODEL")
   fi
+  provider_prefix="${PROVIDER}/"
+  case "$resolved_model" in
+    "$provider_prefix"*)
+      rest="${resolved_model#"$provider_prefix"}"
+      if [ -n "$rest" ]; then
+        resolved_model="$rest"
+      fi
+      ;;
+  esac
   if [ "$PROVIDER" = "gemini" ]; then
     AF_CODE_FIX_STAGES='  code:
     provider: gemini_cli

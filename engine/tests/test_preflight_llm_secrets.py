@@ -130,6 +130,24 @@ def test_custom_cli_with_gemini_cli_fallback_passes_without_keys() -> None:
     assert evaluate_preflight(config, "fix", {}).ok is True
 
 
+def test_groq_primary_with_ollama_fallback_requires_groq_key() -> None:
+    config = FactoryConfig(
+        stages=StagesConfig(plan=StageRouteConfig(provider="groq", fallback=["ollama"]))
+    )
+    assert required_secret_names(config, "plan") == ("GROQ_API_KEY",)
+    assert evaluate_preflight(config, "plan", {}).ok is False
+    assert evaluate_preflight(config, "plan", {"GROQ_API_KEY": "gsk_live"}).ok is True
+
+
+def test_cursor_primary_with_custom_cli_fallback_requires_cursor_key() -> None:
+    config = FactoryConfig(
+        stages=StagesConfig(code=StageRouteConfig(provider="cursor", fallback=["custom_cli"]))
+    )
+    assert required_secret_names(config, "code") == ("CURSOR_API_KEY",)
+    assert evaluate_preflight(config, "code", {}).ok is False
+    assert evaluate_preflight(config, "code", {"CURSOR_API_KEY": "cur"}).ok is True
+
+
 def test_code_preflight_default_order_accepts_cursor_or_gemini() -> None:
     config = FactoryConfig()
     names = required_secret_names(config, "code")

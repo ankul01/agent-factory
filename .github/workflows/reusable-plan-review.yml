@@ -37,6 +37,8 @@ on:
         required: false
       XAI_API_KEY:
         required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
 
 jobs:
   plan-review:
@@ -127,6 +129,7 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
 
       - name: Install Cursor CLI for headless PR review
         if: steps.pr_info.outputs.head_ref != ''
@@ -174,6 +177,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
         shell: bash
         run: |
           uv run --project ../factory/engine factory-engine review-plan \

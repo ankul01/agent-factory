@@ -42,6 +42,8 @@ on:
         required: false
       XAI_API_KEY:
         required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
     outputs:
@@ -106,6 +108,7 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
 
       - name: Generate draft plan and open PR via factory-engine
         id: generate
@@ -126,6 +129,7 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'auto' }}
           PLAN_MODEL: ${{ vars.PLAN_MODEL || '' }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}

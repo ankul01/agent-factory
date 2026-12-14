@@ -85,14 +85,19 @@ def required_secret_names(config: FactoryConfig, stage: str) -> tuple[str, ...]:
             if stage == "plan":
                 names.append("CURSOR_API_KEY")
             return _unique_api_key_envs(names)
-        for route in routes:
-            if route.provider == "ollama":
-                return ()
-            mapped = llm_provider_to_route(route.provider, None)
-            if mapped is not None and mapped.api_key_optional:
-                return ()
+        primary = routes[0]
+        mapped_primary = llm_provider_to_route(primary.provider, None)
+        if primary.provider == "ollama" or (
+            mapped_primary is not None and mapped_primary.api_key_optional
+        ):
+            return ()
         names: list[str] = []
         for route in routes:
+            mapped = llm_provider_to_route(route.provider, None)
+            if route.provider == "ollama" or (
+                mapped is not None and mapped.api_key_optional
+            ):
+                continue
             env_name = llm_secret_env_for_provider(route.provider)
             if env_name:
                 names.append(env_name)
@@ -101,10 +106,12 @@ def required_secret_names(config: FactoryConfig, stage: str) -> tuple[str, ...]:
     if stage in ("code", "fix"):
         coder_stage: Literal["code", "fix"] = "code" if stage == "code" else "fix"
         routes = resolve_coder_routes(config, coder_stage)
-        if any(route.provider == "custom_cli" for route in routes):
+        if routes and routes[0].provider == "custom_cli":
             return ()
         names = []
         for route in routes:
+            if route.provider == "custom_cli":
+                continue
             env_name = coder_secret_env_for_provider(route.provider)
             if env_name:
                 names.append(env_name)
@@ -139,15 +146,13 @@ def evaluate_preflight(
         )
 
     joined = " or ".join(secret_names)
-    settings = (
-        f"https://github.com/{repository}/settings/secrets/actions"
-        if repository
-        else "Repo Settings → Secrets and variables → Actions"
+    suffix = (
+        f" — https://github.com/{repository}/settings/secrets/actions" if repository else ""
     )
     message = (
         f"No valid {joined} configured for stages.{stage}. "
         "Set a real key (not REPLACE_ME_*) under "
-        f"Repo Settings → Secrets and variables → Actions — {settings}"
+        f"Repo Settings → Secrets and variables → Actions{suffix}"
     )
     return PreflightDecision(ok=False, stage=stage, secret_names=secret_names, message=message)
 

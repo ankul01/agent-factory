@@ -9,24 +9,10 @@ import {
   resolveModelForProvider,
   type ProviderSlug,
 } from "@/lib/providers";
-import { resolveInstallScriptOrigin } from "@/lib/install-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 const SHELL_CONTENT_TYPE = "text/x-shellscript; charset=utf-8";
-
-function resolveOrigin(request: NextRequest): string {
-  return resolveInstallScriptOrigin({
-    env: {
-      INSTALL_SCRIPT_ORIGIN: process.env.INSTALL_SCRIPT_ORIGIN,
-      VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
-      VERCEL_URL: process.env.VERCEL_URL,
-    },
-    forwardedHost: request.headers.get("x-forwarded-host"),
-    host: request.headers.get("host"),
-    forwardedProto: request.headers.get("x-forwarded-proto"),
-  });
-}
 
 type TemplateQuery =
   | { ok: true; ref: string; provider: ProviderSlug; model: string; runtime: "python312" | "none" }
@@ -113,7 +99,6 @@ function parseTemplateQuery(request: NextRequest): TemplateQuery {
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const origin = resolveOrigin(request);
   const { searchParams } = request.nextUrl;
   const format = searchParams.get("format");
   const path = searchParams.get("path");
@@ -162,7 +147,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
   }
 
-  const body = generateInstallScript({ origin });
+  const body = generateInstallScript();
   return new NextResponse(body, {
     headers: {
       "Content-Type": SHELL_CONTENT_TYPE,

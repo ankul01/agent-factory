@@ -1,0 +1,44 @@
+{
+  "plan_id": "20261214-083456-replace-vercel-app-hardcoded-install-url",
+  "slug": "replace-vercel-app-hardcoded-install-url",
+  "requirement": "Dashboard backlog item replace-vercel-app-hardcoded-install-url. ankul01/agent-factory implements this item itself. Replace the Tier 1 install URL with a GitHub Release of install.sh at tag v1.0.1, plus six Tier 1 templates and SHA256SUMS. Upload the config template as agent-factory.yml with no leading dot; the script writes that asset to the target config path after SHA256 verification and fills only @v1.0.1. Other --ref values and --allow-unpinned stay, warn once, and are ignored; the install still writes only @v1.0.1. Legacy curl forms against the /install.sh alias must keep working. Keep GET /install and /install.sh as a byte-identical alias. Pause Vercel production promotion before merge, create the non-draft release with gh release create v1.0.1 --target <merge-sha>, and promote only after gh release view v1.0.1 succeeds. The end-to-end scratch-repo delete requires the delete_repo scope. Cite the dashboard WHAT TO DO, SUCCESS, and TEST letters; do not renumber them. Do not add engine-factory.app DNS, do not edit protected paths, and do not create the release from the implementation pull request.",
+  "tasks": [
+    {
+      "id": "task-release-install-sh",
+      "title": "Release-hosted Tier 1 install.sh",
+      "type": "general",
+      "description": "Replace src/lib/install-origin.ts host allowlisting with RELEASE_TAG v1.0.1 and GitHub release URL helpers that contain no vercel substring. githubReleaseAssetUrl rejects slash, dot-dot, and a leading dot. Add getTier1ReleaseTemplates with __AF_PROVIDER__, __AF_MODEL__, __AF_WORKFLOW_REF__, __AF_RUNTIME__, and __AF_CODE_FIX_STAGES__ tokens, with flat asset keys and the config key agent-factory.yml, without changing getTier1Templates defaults or the @v1 pinWorkflowRef short-circuit. Change generateInstallScript so the shell downloads flat assets from https://github.com/ankul01/agent-factory/releases/download/v1.0.1/ (config asset agent-factory.yml), verifies the six templates against SHA256SUMS with sha256sum or shasum, maps agent-factory.yml onto the target config path only after verify, fills tokens with awk, defaults the filled ref to v1.0.1, keeps --ref and --allow-unpinned as deprecated ignored flags that warn once, and documents curl of https://github.com/ankul01/agent-factory/releases/latest/download/install.sh. The file name stays install.sh. GET /install with no path returns that script with the existing shell headers and no Host interpolation; ?path= and ?format=json stay, including default ref v1. Commit install.sh (mode 100755) and release/tier1 templates plus SHA256SUMS via scripts/render-tier1-release.ts, including release/tier1/agent-factory.yml. Update guide lines 19, 23, and 26, rewrite guide line 15, and update README line 16 only. Extend src/lib/install.test.ts for byte equality, tampered checksums, exact @v1.0.1 substitution, non-exact ref rejection, and spoofed-host invariance. Add src/lib/install-legacy.test.ts for the older command forms and the deprecated pin flags. Use the commit subjects in the plan, each citing dashboard letters (WHAT TO DO a–d, SUCCESS a–e, TEST a–e) and not the withdrawn remapping. Do not create the GitHub release in the pull request. The operator pauses Vercel production promotion, then runs gh release create v1.0.1 --target <merge-sha>. Scratch-repo deletion requires the delete_repo scope.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/install-origin.ts",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/generate-install-script.ts",
+        "src/lib/install.test.ts",
+        "src/lib/install-legacy.test.ts",
+        "src/app/install/route.ts",
+        "scripts/render-tier1-release.ts",
+        "install.sh",
+        "release/tier1/agent-factory.yml",
+        "release/tier1/planner.yml",
+        "release/tier1/planner-revise.yml",
+        "release/tier1/trigger-coder.yml",
+        "release/tier1/pr-review.yml",
+        "release/tier1/code-fix.yml",
+        "release/tier1/SHA256SUMS",
+        "docs/guides/tier1-github-only.md",
+        "README.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "WHAT TO DO (a) and (d): repo-root install.sh is byte-identical to generateInstallScript(), mode 100755, and the file name stays install.sh",
+        "WHAT TO DO (b): release/tier1 holds the six templates (config asset agent-factory.yml) and SHA256SUMS; the operator creates a non-draft v1.0.1 with gh release create --target set to the merge SHA only while Vercel production promotion is paused",
+        "WHAT TO DO (c): src/lib/install-origin.ts uses the GitHub Releases URL pattern and has no vercel substring; fetch_template checks SHA256SUMS; caller workflows pin @v1.0.1 only",
+        "SUCCESS (a) and (b); TEST (a) and (b): the install command and src/lib/install-origin.ts contain no vercel, and the command is https://github.com/ankul01/agent-factory/releases/latest/download/install.sh",
+        "SUCCESS (c) and (e): the downloaded release install.sh installs a scratch repo (scaffold on the default branch, five workflows, provider secret slot, workflow-permission step). delete_repo is required for gh repo delete; if gh auth status does not list it, delete the scratch repo in the GitHub UI before the gate is done",
+        "SUCCESS (d) and TEST (e): npm test exits 0 with zero failures and zero new skips; tier1-docs-parity.test.ts is not edited; engine/tests/test_tier1_github_only.py is not edited and is run with uv run pytest",
+        "TEST (c) and (d): curl of releases/download/v1.0.1/install.sh and, after MERGE_SHA is promoted, of the production /install.sh alias, each return HTTP 200 and a #! body, and cmp matches the committed install.sh",
+        "Criterion 10 (#84 Constraints; TEST c, TEST e; SUCCESS b): each legacy curl of the /install.sh alias with --repo, --yes --key-env, --yes --placeholder-secret, --provider/--model/--runtime, --create, --force, or --ref v1.0.1 exits 0, writes @v1.0.1, and the script body and the script stdout and stderr show no vercel.app. src/lib/install-legacy.test.ts runs under npm test with no network: those forms warn nothing; --ref other than v1.0.1 and --allow-unpinned each warn once and still install v1.0.1; --help marks both deprecated; unsafe refs and unknown options still fail"
+      ]
+    }
+  ]
+}

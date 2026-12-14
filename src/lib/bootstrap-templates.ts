@@ -232,12 +232,14 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   launch-cursor-coder:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
       contents: read
+      pull-requests: write
     uses: ${FACTORY_REF}/reusable-trigger-coder.yml@${FACTORY_WORKFLOW_REF}
     with:
       head_ref: \${{ github.head_ref }}

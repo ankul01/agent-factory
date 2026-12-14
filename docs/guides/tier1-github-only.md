@@ -171,12 +171,14 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   launch-cursor-coder:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
       contents: read
+      pull-requests: write
     uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@v1
     with:
       head_ref: ${{ github.head_ref }}

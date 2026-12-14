@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { GET } from "@/app/install/route";
-import { getBootstrapTemplates, getTier1Templates } from "@/lib/bootstrap-templates";
+import {
+  getBootstrapTemplates,
+  getTier1ReleaseTemplates,
+  getTier1Templates,
+} from "@/lib/bootstrap-templates";
 import {
   generateInstallScript,
   validateInstallKeyEnvFlag,
@@ -268,6 +272,30 @@ fill_templates "${assets}" "${out}"`;
     assert.doesNotMatch(content, /@v1([^0-9.]|$)/);
   }
 
+  const geminiOut = mkdtempSync(join(tmpdir(), "af-out-gemini-"));
+  const fillGemini = `. "${COMMITTED_INSTALL}"
+PROVIDER=gemini
+MODEL=
+RUNTIME=none
+fill_templates "${assets}" "${geminiOut}"`;
+  execFileSync("sh", ["-c", fillGemini], { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" } });
+  const geminiConfig = readFileSync(join(geminiOut, ".agent-factory.yml"), "utf8");
+  assert.match(geminiConfig, /provider: gemini/);
+  assert.match(geminiConfig, /provider: gemini_cli/);
+
+  const openRouterOut = mkdtempSync(join(tmpdir(), "af-out-or-"));
+  const fillOpenRouter = `. "${COMMITTED_INSTALL}"
+PROVIDER=openrouter
+MODEL=openrouter/openai/gpt-4o
+RUNTIME=none
+fill_templates "${assets}" "${openRouterOut}"`;
+  execFileSync("sh", ["-c", fillOpenRouter], {
+    env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" },
+  });
+  const orConfig = readFileSync(join(openRouterOut, ".agent-factory.yml"), "utf8");
+  assert.match(orConfig, /model: openai\/gpt-4o/);
+  assert.doesNotMatch(orConfig, /model: openrouter\//);
+
   try {
     execFileSync(
       "sh",
@@ -411,11 +439,27 @@ test("getTier1Templates pins workflow ref and does not change bootstrap presets"
   assert.match(python[".github/workflows/planner.yml"], /@v1/);
 });
 
-test("re-render tier1 release is a no-op", () => {
-  execFileSync("npx", ["tsx", "scripts/render-tier1-release.ts"], { cwd: REPO_ROOT, stdio: "pipe" });
-  const diff = execFileSync("git", ["diff", "--exit-code", "--", "install.sh", "release/tier1"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-  });
-  assert.equal(diff, "");
+test("release/tier1 assets match getTier1ReleaseTemplates and SHA256SUMS on disk", () => {
+  const templates = getTier1ReleaseTemplates();
+  for (const [name, expected] of Object.entries(templates)) {
+    const onDisk = readFileSync(join(REPO_ROOT, "release/tier1", name), "utf8");
+    assert.equal(onDisk, expected, `release/tier1/${name} drifted from generator`);
+  }
+  const sumsPath = join(REPO_ROOT, "release/tier1/SHA256SUMS");
+  const sums = readFileSync(sumsPath, "utf8");
+  const sumNames = [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "install.sh",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+  ] as const;
+  for (const name of sumNames) {
+    const path =
+      name === "install.sh" ? COMMITTED_INSTALL : join(REPO_ROOT, "release/tier1", name);
+    const digest = createHash("sha256").update(readFileSync(path, "utf8")).digest("hex");
+    assert.match(sums, new RegExp(`^${digest}  ${name.replace(".", "\\.")}$`, "m"));
+  }
 });

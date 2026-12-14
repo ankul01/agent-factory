@@ -184,6 +184,15 @@ fill_templates() {
   if [ -z "\$resolved_model" ]; then
     resolved_model=\$(provider_default_model)
   fi
+  provider_prefix="\${PROVIDER}/"
+  case "\$resolved_model" in
+    "\$provider_prefix"*)
+      rest="\${resolved_model#"\$provider_prefix"}"
+      if [ -n "\$rest" ]; then
+        resolved_model="\$rest"
+      fi
+      ;;
+  esac
   if [ "\$PROVIDER" = "gemini" ]; then
     AF_CODE_FIX_STAGES='  code:
     provider: gemini_cli
@@ -290,7 +299,7 @@ validate_key_env_or_exit() {
 
 print_deprecated_pin_warnings() {
   if [ "\$REF_CLI" != "\$PINNED_REF" ]; then
-    printf 'Warning: --ref '\''%s'\'' is deprecated and ignored; this installer always installs %s.\\n' "\$REF_CLI" "\$PINNED_REF" >&2
+    printf 'Warning: --ref '\\''%s'\\'' is deprecated and ignored; this installer always installs %s.\\n' "\$REF_CLI" "\$PINNED_REF" >&2
   fi
   if [ "\$ALLOW_UNPINNED" = true ]; then
     printf 'Warning: --allow-unpinned is deprecated and ignored; this installer always installs %s.\\n' "\$PINNED_REF" >&2
@@ -465,6 +474,7 @@ main() {
       printf '' > "\$TMPROOT/\$rel"
     done
   else
+    have_sha256_tool || die "sha256sum or shasum is required"
     download_release_asset "SHA256SUMS" "\$ASSET_DIR/SHA256SUMS"
     for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
       download_release_asset "\$asset" "\$ASSET_DIR/\$asset"

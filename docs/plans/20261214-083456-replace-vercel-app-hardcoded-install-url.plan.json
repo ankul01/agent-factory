@@ -1,0 +1,41 @@
+{
+  "plan_id": "20261214-083456-replace-vercel-app-hardcoded-install-url",
+  "slug": "replace-vercel-app-hardcoded-install-url",
+  "requirement": "Replace the Tier 1 vercel.app install URL with a GitHub Release of install.sh plus six checksummed templates. The script downloads those assets from releases/download/v1.0.1, verifies SHA256SUMS, fills provider, model, ref, and runtime locally, and writes @v1.0.1 into caller workflows. Keep GET /install and /install.sh working as a byte-identical alias. Do not edit .github/workflows/**, src/proxy.ts, src/db/schema.ts, or root .agent-factory.yml, and do not create the release from the PR.",
+  "tasks": [
+    {
+      "id": "task-release-install-sh",
+      "title": "Release-hosted Tier 1 install.sh",
+      "type": "general",
+      "description": "Replace src/lib/install-origin.ts host allowlisting with RELEASE_TAG v1.0.1 and GitHub release URL helpers that contain no vercel substring. Add getTier1ReleaseTemplates with __AF_PROVIDER__, __AF_MODEL__, __AF_WORKFLOW_REF__, __AF_RUNTIME__, and __AF_CODE_FIX_STAGES__ tokens without changing getTier1Templates defaults or the @v1 pinWorkflowRef short-circuit. Change generateInstallScript so the shell downloads flat assets from https://github.com/ankul01/agent-factory/releases/download/v1.0.1/, verifies the six templates against SHA256SUMS with sha256sum or shasum, fills tokens with awk after verification, defaults REF to v1.0.1, and documents curl of https://github.com/ankul01/agent-factory/releases/latest/download/install.sh. GET /install with no path returns that script with the existing shell headers and no Host interpolation; ?path= and ?format=json stay, including default ref v1. Commit install.sh (mode 100755) and release/tier1 templates plus SHA256SUMS via scripts/render-tier1-release.ts. Update the three tier1-github-only.md curl lines and the README Tier 1 table cell only. Extend src/lib/install.test.ts for byte equality, tampered checksums, exact @v1.0.1 substitution, and spoofed-host invariance.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/install-origin.ts",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/generate-install-script.ts",
+        "src/lib/install.test.ts",
+        "src/app/install/route.ts",
+        "scripts/render-tier1-release.ts",
+        "install.sh",
+        "release/tier1/.agent-factory.yml",
+        "release/tier1/planner.yml",
+        "release/tier1/planner-revise.yml",
+        "release/tier1/trigger-coder.yml",
+        "release/tier1/pr-review.yml",
+        "release/tier1/code-fix.yml",
+        "release/tier1/SHA256SUMS",
+        "docs/guides/tier1-github-only.md",
+        "README.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "The Tier 1 install command is curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh and neither that command nor src/lib/install-origin.ts contains vercel.app or the substring vercel",
+        "Committed install.sh is byte-identical to generateInstallScript(), mode 100755, contains the pinned v1.0.1 asset URL, and does not curl $ORIGIN/install?path=",
+        "verify_assets accepts matching SHA256SUMS and exits non-zero on a one-byte tamper or a missing template line, before any git or gh mutation",
+        "Default fill writes @v1.0.1 into the five caller workflows; --provider groq writes model openai/gpt-oss-120b and omits the gemini_cli block; --runtime outside none|python312 exits non-zero",
+        "GET /install returns the same script bytes even with a spoofed Host, and ?path= plus ?format=json keep status 200/400/404 and Cache-Control public, s-maxage=300",
+        "npx tsx scripts/render-tier1-release.ts is a no-op on a clean tree; npm run lint, npx tsc --noEmit, npm run build, and npm test pass with zero failures and zero new skips"
+      ]
+    }
+  ]
+}

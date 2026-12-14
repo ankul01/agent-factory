@@ -1,7 +1,120 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { getBootstrapTemplates } from "./bootstrap-templates";
+import { getBootstrapTemplates, getTier1Templates } from "./bootstrap-templates";
 import { classifyWorkflowStage, isDeployWorkflow } from "./status";
+
+const require = createRequire(import.meta.url);
+const yaml = require("js-yaml") as {
+  load: (content: string) => unknown;
+};
+
+type PermissionMap = Record<string, string>;
+
+const PERM_RANK: Record<string, number> = { read: 1, write: 2 };
+
+function normalizePermissions(raw: unknown): PermissionMap {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  if (typeof raw === "string") {
+    if (raw === "read-all" || raw === "write-all") {
+      return { contents: "read", "pull-requests": "write", issues: "write", packages: "write" };
+    }
+    return {};
+  }
+  assert.equal(typeof raw, "object");
+  const map: PermissionMap = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    assert.equal(typeof value, "string", `permission ${key} must be string`);
+    map[key] = value;
+  }
+  return map;
+}
+
+function permissionSatisfies(caller: string, required: string): boolean {
+  const c = PERM_RANK[caller] ?? 0;
+  const r = PERM_RANK[required] ?? 0;
+  return c >= r;
+}
+
+function assertPermissionsCover(
+  caller: PermissionMap,
+  required: PermissionMap,
+  label: string,
+): void {
+  for (const [key, need] of Object.entries(required)) {
+    const got = caller[key];
+    assert.ok(got, `${label} must grant ${key} (reusable requires ${need})`);
+    assert.ok(
+      permissionSatisfies(got, need),
+      `${label} grants ${key}: ${got} but reusable requires ${need}`,
+    );
+  }
+}
+
+function unionJobPermissions(
+  jobs: Record<string, { permissions?: unknown }> | undefined,
+): PermissionMap {
+  const union: PermissionMap = {};
+  for (const job of Object.values(jobs ?? {})) {
+    if (!job || job.permissions === undefined) {
+      continue;
+    }
+    const perms = normalizePermissions(job.permissions);
+    for (const [key, value] of Object.entries(perms)) {
+      if (!union[key] || (PERM_RANK[value] ?? 0) > (PERM_RANK[union[key]] ?? 0)) {
+        union[key] = value;
+      }
+    }
+  }
+  return union;
+}
+
+function parseWorkflowYaml(content: string): {
+  permissions: PermissionMap;
+  jobs: Record<string, { permissions?: unknown; uses?: string }>;
+} {
+  const doc = yaml.load(content) as {
+    permissions?: unknown;
+    jobs?: Record<string, { permissions?: unknown; uses?: string }>;
+  };
+  return {
+    permissions: normalizePermissions(doc.permissions),
+    jobs: doc.jobs ?? {},
+  };
+}
+
+const REUSABLE_CALLER_CASES = [
+  {
+    callerPath: ".github/workflows/planner.yml",
+    reusableFile: "reusable-planner.yml",
+    callerJobId: "plan",
+  },
+  {
+    callerPath: ".github/workflows/planner-revise.yml",
+    reusableFile: "reusable-planner-revise.yml",
+    callerJobId: "revise",
+  },
+  {
+    callerPath: ".github/workflows/code-fix.yml",
+    reusableFile: "reusable-code-fix.yml",
+    callerJobId: "code-fix",
+  },
+  {
+    callerPath: ".github/workflows/trigger-coder.yml",
+    reusableFile: "reusable-trigger-coder.yml",
+    callerJobId: "launch-cursor-coder",
+  },
+  {
+    callerPath: ".github/workflows/pr-review.yml",
+    reusableFile: "reusable-pr-review.yml",
+    callerJobId: "pr-review",
+  },
+] as const;
 
 const REUSABLE = "ankul01/agent-factory/.github/workflows/reusable-";
 
@@ -189,4 +302,56 @@ test("pr-review.yml triggers and python ci.yml is pull_request-only", () => {
   const ci = getBootstrapTemplates("python-local")[".github/workflows/ci.yml"];
   assert.equal(ci.includes("push:"), false);
   assert.ok(ci.includes("pull_request:"));
+});
+
+test("tier1 caller workflows grant reusable workflow job permissions at workflow and job level", () => {
+  const templates = getTier1Templates({ runtime: "python312" });
+  const workflowsDir = join(process.cwd(), ".github/workflows");
+
+  for (const { callerPath, reusableFile, callerJobId } of REUSABLE_CALLER_CASES) {
+    const callerYaml = templates[callerPath];
+    assert.ok(callerYaml, callerPath);
+
+    const reusableMain = parseWorkflowYaml(
+      readFileSync(join(workflowsDir, reusableFile), "utf8"),
+    );
+    const reusableV1 = parseWorkflowYaml(
+      execSync(`git show v1:.github/workflows/${reusableFile}`, {
+        cwd: process.cwd(),
+        encoding: "utf8",
+      }),
+    );
+    const requiredMain = unionJobPermissions(reusableMain.jobs);
+    const requiredV1 = unionJobPermissions(reusableV1.jobs);
+    assert.deepEqual(
+      requiredMain,
+      requiredV1,
+      `${reusableFile} job permissions differ between main and git tag v1`,
+    );
+
+    const caller = parseWorkflowYaml(callerYaml);
+    const callerJob = caller.jobs[callerJobId];
+    assert.ok(callerJob, `${callerPath} missing job ${callerJobId}`);
+
+    assertPermissionsCover(
+      caller.permissions,
+      requiredMain,
+      `${callerPath} workflow-level`,
+    );
+    assertPermissionsCover(
+      normalizePermissions(callerJob.permissions),
+      requiredMain,
+      `${callerPath} job ${callerJobId}`,
+    );
+  }
+});
+
+test("trigger-coder template includes pull-requests write at workflow and job level", () => {
+  const content = getTier1Templates()[".github/workflows/trigger-coder.yml"];
+  const doc = parseWorkflowYaml(content);
+  assert.equal(doc.permissions.contents, "read");
+  assert.equal(doc.permissions["pull-requests"], "write");
+  const jobPerms = normalizePermissions(doc.jobs["launch-cursor-coder"]?.permissions);
+  assert.equal(jobPerms.contents, "read");
+  assert.equal(jobPerms["pull-requests"], "write");
 });

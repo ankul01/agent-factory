@@ -179,8 +179,33 @@ def _list_base_tree_files(
         raise ValueError(f"Unsafe base_ref: {base_ref!r}")
     if lister is not None:
         return list(lister(clean_ref))
+
+    candidates: list[str] = [clean_ref]
+    if not clean_ref.startswith("origin/"):
+        candidates.append(f"origin/{clean_ref}")
+    candidates.append(f"refs/remotes/origin/{clean_ref}")
+
+    resolved_ref: str | None = None
+    for candidate in candidates:
+        verify = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{candidate}^{{tree}}"],
+            cwd=target_path,
+            capture_output=True,
+        )
+        if verify.returncode == 0:
+            resolved_ref = candidate
+            break
+
+    if resolved_ref is None:
+        tried = ", ".join(candidates)
+        raise ValueError(
+            f"Base ref {clean_ref!r} not found locally or as origin/{clean_ref} "
+            f"in {target_path}. Candidates tried: {tried}. "
+            f"Fetch it (git fetch origin {clean_ref}) or pass --base-ref."
+        )
+
     proc = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", clean_ref],
+        ["git", "ls-tree", "-r", "--name-only", resolved_ref],
         cwd=target_path,
         check=True,
         text=True,

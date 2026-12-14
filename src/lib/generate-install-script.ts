@@ -1,3 +1,4 @@
+import { GITHUB_RELEASES_LATEST_DOWNLOAD, RELEASE_TAG } from "@/lib/install-origin";
 import {
   getProvider,
   getProviderRegistry,
@@ -6,8 +7,8 @@ import {
 } from "@/lib/providers";
 
 export interface InstallScriptOptions {
-  /** Canonical origin without trailing slash (e.g. https://agent-factory-weld.vercel.app). */
-  origin: string;
+  /** Override baked release tag (tests only). */
+  releaseTag?: string;
 }
 
 function shellEscapeSingleQuoted(value: string): string {
@@ -15,8 +16,10 @@ function shellEscapeSingleQuoted(value: string): string {
 }
 
 /** POSIX `sh` installer served as GET /install (and rewritten from /install.sh). */
-export function generateInstallScript(options: InstallScriptOptions): string {
-  const origin = options.origin.replace(/\/+$/, "");
+export function generateInstallScript(options: InstallScriptOptions = {}): string {
+  const releaseTag = options.releaseTag ?? RELEASE_TAG;
+  const releaseDownloadBase = `https://github.com/ankul01/agent-factory/releases/download/${releaseTag}`;
+  const latestInstallUrl = `${GITHUB_RELEASES_LATEST_DOWNLOAD}/install.sh`;
   const registry = getProviderRegistry();
   const slugs = listProviderSlugs();
   const defaultProvider = registry.defaultProvider;
@@ -30,7 +33,9 @@ export function generateInstallScript(options: InstallScriptOptions): string {
 # Agent Factory Tier 1 installer — generated from providers.json (do not edit in production).
 set -eu
 
-ORIGIN=${shellEscapeSingleQuoted(origin)}
+PINNED_REF=${shellEscapeSingleQuoted(releaseTag)}
+RELEASE_DOWNLOAD_BASE=${shellEscapeSingleQuoted(releaseDownloadBase)}
+LATEST_INSTALL_URL=${shellEscapeSingleQuoted(latestInstallUrl)}
 VALID_PROVIDERS=${shellEscapeSingleQuoted(validSlugsList)}
 DEFAULT_PROVIDER=${shellEscapeSingleQuoted(defaultProvider)}
 DEFAULT_SECRET_ENV=${shellEscapeSingleQuoted(defaultSecret)}
@@ -40,13 +45,13 @@ usage() {
 Agent Factory Tier 1 (GitHub-only) installer
 
 Usage:
-  curl -fsSL "${origin}/install.sh" | sh -s -- [options]
+  curl -fsSL "${latestInstallUrl}" | sh -s -- [options]
 
 Options:
   --repo OWNER/REPO       Target repository (default: git remote origin, else prompt)
   --create                Create a new private repository with --repo name
-  --ref TAG               Pin caller workflows to factory tag (default: v1)
-  --allow-unpinned        Allow non-v* refs with --ref
+  --ref TAG               Deprecated: ignored; installer always pins ${releaseTag}
+  --allow-unpinned        Deprecated: ignored; installer always pins ${releaseTag}
   --provider SLUG         LLM provider for plan/review (default: gemini)
   --model PROVIDER/MODEL  Optional model override
   --runtime none|python312  pr-review runtime input (default: none)
@@ -66,7 +71,7 @@ GitHub → Repo Settings → Secrets and variables → Actions before running pl
 
 --key-stdin reads the shell stdin (not /dev/tty). Piping curl straight into sh
 leaves stdin as the install script, so to pipe a key use:
-  curl -fsSL "${origin}/install.sh" -o install.sh
+  curl -fsSL "${latestInstallUrl}" -o install.sh
   printf '%s' '<your-api-key>' | sh install.sh --repo OWNER/REPO --key-stdin
 An empty stdin with --key-stdin is OK; install continues without a real API key.
 EOF
@@ -96,21 +101,199 @@ validate_provider_or_exit() {
   fi
 }
 
-fetch_template() {
-  rel_path="\$1"
-  if [ -n "\$MODEL" ]; then
-    curl -fsSL --connect-timeout 15 --max-time 60 -G "\$ORIGIN/install" \
-      --data-urlencode "path=\$rel_path" \
-      --data-urlencode "ref=\$REF" \
-      --data-urlencode "provider=\$PROVIDER" \
-      --data-urlencode "model=\$MODEL" \
-      --data-urlencode "runtime=\$RUNTIME"
+have_sha256_tool() {
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1
+}
+
+digest_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "\$1" | awk '{print \$1}'
   else
-    curl -fsSL --connect-timeout 15 --max-time 60 -G "\$ORIGIN/install" \
-      --data-urlencode "path=\$rel_path" \
-      --data-urlencode "ref=\$REF" \
-      --data-urlencode "provider=\$PROVIDER" \
-      --data-urlencode "runtime=\$RUNTIME"
+    shasum -a 256 "\$1" | awk '{print \$1}'
+  fi
+}
+
+download_release_asset() {
+  asset="\$1"
+  dest="\$2"
+  curl -fsSL --connect-timeout 15 --max-time 60 \\
+    "\${RELEASE_DOWNLOAD_BASE}/\${asset}" -o "\$dest"
+}
+
+verify_assets() {
+  assets_dir="\$1"
+  sums_path="\$2"
+  if ! have_sha256_tool; then
+    die "sha256sum or shasum is required"
+  fi
+  [ -f "\$sums_path" ] || die "Missing SHA256SUMS file"
+  for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+    expected=""
+    while IFS= read -r line || [ -n "\$line" ]; do
+      hex=\$(printf '%s' "\$line" | awk '{print \$1}')
+      name=\$(printf '%s' "\$line" | awk '{print \$2}')
+      if [ "\$name" = "\$asset" ]; then
+        expected="\$hex"
+        break
+      fi
+    done < "\$sums_path"
+    if [ -z "\$expected" ]; then
+      die "SHA256SUMS missing entry for \$asset"
+    fi
+    if ! printf '%s' "\$expected" | grep -qE '^[0-9a-f]{64}\$'; then
+      die "SHA256SUMS invalid digest for \$asset"
+    fi
+    file="\${assets_dir}/\${asset}"
+    [ -f "\$file" ] || die "Missing template asset \$asset"
+    actual=\$(digest_file "\$file")
+    if [ "\$actual" != "\$expected" ]; then
+      die "Checksum mismatch for \$asset"
+    fi
+  done
+}
+
+fill_one_file() {
+  src="\$1"
+  dest="\$2"
+  mkdir -p "\$(dirname "\$dest")"
+  awk '
+    /^[[:space:]]*__AF_CODE_FIX_STAGES__[[:space:]]*\$/ {
+      if (ENVIRON["AF_CODE_FIX_STAGES"] != "") {
+        printf "%s", ENVIRON["AF_CODE_FIX_STAGES"]
+        if (substr(ENVIRON["AF_CODE_FIX_STAGES"], length(ENVIRON["AF_CODE_FIX_STAGES"])) != "\\n") {
+          printf "\\n"
+        }
+      }
+      next
+    }
+    {
+      line = \$0
+      gsub(/__AF_PROVIDER__/, ENVIRON["AF_PROVIDER"], line)
+      gsub(/__AF_MODEL__/, ENVIRON["AF_MODEL"], line)
+      gsub(/__AF_WORKFLOW_REF__/, ENVIRON["AF_WORKFLOW_REF"], line)
+      gsub(/__AF_RUNTIME__/, ENVIRON["AF_RUNTIME"], line)
+      print line
+    }
+  ' "\$src" > "\$dest"
+}
+
+fill_templates() {
+  assets_dir="\$1"
+  out_root="\$2"
+  resolved_model="\$MODEL"
+  if [ -z "\$resolved_model" ]; then
+    resolved_model=\$(provider_default_model)
+  fi
+  if [ "\$PROVIDER" = "gemini" ]; then
+    AF_CODE_FIX_STAGES='  code:
+    provider: gemini_cli
+  fix:
+    provider: gemini_cli'
+  else
+    AF_CODE_FIX_STAGES=""
+  fi
+  export AF_PROVIDER="\$PROVIDER"
+  export AF_MODEL="\$resolved_model"
+  export AF_WORKFLOW_REF="\$PINNED_REF"
+  export AF_RUNTIME="\$RUNTIME"
+  export AF_CODE_FIX_STAGES
+
+  fill_one_file "\${assets_dir}/agent-factory.yml" "\${out_root}/.agent-factory.yml"
+  fill_one_file "\${assets_dir}/planner.yml" "\${out_root}/.github/workflows/planner.yml"
+  fill_one_file "\${assets_dir}/planner-revise.yml" "\${out_root}/.github/workflows/planner-revise.yml"
+  fill_one_file "\${assets_dir}/trigger-coder.yml" "\${out_root}/.github/workflows/trigger-coder.yml"
+  fill_one_file "\${assets_dir}/pr-review.yml" "\${out_root}/.github/workflows/pr-review.yml"
+  fill_one_file "\${assets_dir}/code-fix.yml" "\${out_root}/.github/workflows/code-fix.yml"
+}
+
+provider_secret_env() {
+  case "\$PROVIDER" in
+${registry.providers.map((p) => `    ${p.slug}) printf '%s' '${p.secretEnv}' ;;`).join("\n")}
+    *) printf '%s' "\$DEFAULT_SECRET_ENV" ;;
+  esac
+}
+
+provider_default_model() {
+  case "\$PROVIDER" in
+${registry.providers.map((p) => `    ${p.slug}) printf '%s' '${p.defaultModel.replace(/'/g, `'\"'\"'`)}' ;;`).join("\n")}
+    *) die "Unknown provider for default model" ;;
+  esac
+}
+
+write_placeholder_secret() {
+  placeholder="REPLACE_ME_\$(openssl rand -hex 8 2>/dev/null || date +%s)"
+  if [ "\$DRY_RUN" = true ]; then
+    log "[dry-run] gh secret set \$SECRET_NAME (placeholder)"
+  else
+    if ! printf '%s' "\$placeholder" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL" 2>/dev/null; then
+      log "Warning: could not write placeholder secret \$SECRET_NAME (continuing to Stage 8)."
+    fi
+  fi
+  placeholder=""
+  REAL_KEY_SET=false
+}
+
+validate_ref_or_exit() {
+  if [ \${#REF_CLI} -gt 100 ]; then
+    die "Invalid --ref: exceeds 100 characters"
+  fi
+  case "\$REF_CLI" in
+    *..*) die "Invalid --ref: .. is not allowed" ;;
+  esac
+  if printf '%s' "\$REF_CLI" | grep -q '[[:space:]]'; then
+    die "Invalid --ref: whitespace is not allowed"
+  fi
+  if printf '%s' "\$REF_CLI" | grep -q '[[:cntrl:]]'; then
+    die "Invalid --ref: control characters are not allowed"
+  fi
+  if ! printf '%s' "\$REF_CLI" | grep -qE '^[A-Za-z0-9._/-]+\$'; then
+    die "Invalid --ref: use only letters, digits, and . _ / -"
+  fi
+}
+
+validate_model_or_exit() {
+  if [ -z "\$MODEL" ]; then
+    return 0
+  fi
+  if [ \${#MODEL} -gt 128 ]; then
+    die "Invalid --model: exceeds 128 characters"
+  fi
+  if printf '%s' "\$MODEL" | grep -q '[[:space:]]'; then
+    die "Invalid --model: whitespace is not allowed"
+  fi
+  if printf '%s' "\$MODEL" | grep -q '[[:cntrl:]]'; then
+    die "Invalid --model: control characters are not allowed"
+  fi
+  if ! printf '%s' "\$MODEL" | grep -qE '^[A-Za-z0-9._:/-]+\$'; then
+    die "Invalid --model: use only letters, digits, and . _ : / -"
+  fi
+}
+
+validate_runtime_or_exit() {
+  case "\$RUNTIME" in
+    none|python312) ;;
+    *) die "Invalid --runtime '\$RUNTIME'. Valid values: none, python312" ;;
+  esac
+}
+
+validate_key_env_or_exit() {
+  if [ "\$KEY_ENV_EXPLICIT" != true ]; then
+    return 0
+  fi
+  if [ -z "\$KEY_ENV" ]; then
+    die "Invalid --key-env: empty"
+  fi
+  if ! printf '%s' "\$KEY_ENV" | grep -qE '^[A-Z][A-Z0-9_]*\$'; then
+    die "Invalid --key-env: use only uppercase letters, digits, and underscore (e.g. GEMINI_API_KEY)"
+  fi
+}
+
+print_deprecated_pin_warnings() {
+  if [ "\$REF_CLI" != "\$PINNED_REF" ]; then
+    printf 'Warning: --ref '\''%s'\'' is deprecated and ignored; this installer always installs %s.\\n' "\$REF_CLI" "\$PINNED_REF" >&2
+  fi
+  if [ "\$ALLOW_UNPINNED" = true ]; then
+    printf 'Warning: --allow-unpinned is deprecated and ignored; this installer always installs %s.\\n' "\$PINNED_REF" >&2
   fi
 }
 
@@ -148,76 +331,8 @@ stage8_secret_notice() {
   log "================================================================="
 }
 
-provider_secret_env() {
-  case "\$PROVIDER" in
-${registry.providers.map((p) => `    ${p.slug}) printf '%s' '${p.secretEnv}' ;;`).join("\n")}
-    *) printf '%s' "\$DEFAULT_SECRET_ENV" ;;
-  esac
-}
-
-write_placeholder_secret() {
-  placeholder="REPLACE_ME_\$(openssl rand -hex 8 2>/dev/null || date +%s)"
-  if [ "\$DRY_RUN" = true ]; then
-    log "[dry-run] gh secret set \$SECRET_NAME (placeholder)"
-  else
-    if ! printf '%s' "\$placeholder" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL" 2>/dev/null; then
-      log "Warning: could not write placeholder secret \$SECRET_NAME (continuing to Stage 8)."
-    fi
-  fi
-  placeholder=""
-  REAL_KEY_SET=false
-}
-
-validate_ref_or_exit() {
-  if [ \${#REF} -gt 100 ]; then
-    die "Invalid --ref: exceeds 100 characters"
-  fi
-  case "\$REF" in
-    *..*) die "Invalid --ref: .. is not allowed" ;;
-  esac
-  if printf '%s' "\$REF" | grep -q '[[:space:]]'; then
-    die "Invalid --ref: whitespace is not allowed"
-  fi
-  if printf '%s' "\$REF" | grep -q '[[:cntrl:]]'; then
-    die "Invalid --ref: control characters are not allowed"
-  fi
-  if ! printf '%s' "\$REF" | grep -qE '^[A-Za-z0-9._/-]+\$'; then
-    die "Invalid --ref: use only letters, digits, and . _ / -"
-  fi
-}
-
-validate_model_or_exit() {
-  if [ -z "\$MODEL" ]; then
-    return 0
-  fi
-  if [ \${#MODEL} -gt 128 ]; then
-    die "Invalid --model: exceeds 128 characters"
-  fi
-  if printf '%s' "\$MODEL" | grep -q '[[:space:]]'; then
-    die "Invalid --model: whitespace is not allowed"
-  fi
-  if printf '%s' "\$MODEL" | grep -q '[[:cntrl:]]'; then
-    die "Invalid --model: control characters are not allowed"
-  fi
-  if ! printf '%s' "\$MODEL" | grep -qE '^[A-Za-z0-9._:/-]+\$'; then
-    die "Invalid --model: use only letters, digits, and . _ : / -"
-  fi
-}
-
-validate_key_env_or_exit() {
-  if [ "\$KEY_ENV_EXPLICIT" != true ]; then
-    return 0
-  fi
-  if [ -z "\$KEY_ENV" ]; then
-    die "Invalid --key-env: empty"
-  fi
-  if ! printf '%s' "\$KEY_ENV" | grep -qE '^[A-Z][A-Z0-9_]*\$'; then
-    die "Invalid --key-env: use only uppercase letters, digits, and underscore (e.g. GEMINI_API_KEY)"
-  fi
-}
-
 REPO_FULL=""
-REF="v1"
+REF_CLI="\$PINNED_REF"
 PROVIDER="\$DEFAULT_PROVIDER"
 MODEL=""
 RUNTIME="none"
@@ -234,6 +349,7 @@ ALLOW_UNPINNED=false
 SECRET_NAME=""
 REAL_KEY_SET=false
 
+if [ "\${AF_INSTALL_SOURCE_ONLY:-}" != "1" ]; then
 while [ \$# -gt 0 ]; do
   case "\$1" in
     --repo)
@@ -244,7 +360,7 @@ while [ \$# -gt 0 ]; do
     --create) CREATE=true; shift ;;
     --ref)
       [ \$# -ge 2 ] || die "Missing value for \$1"
-      REF=\$2
+      REF_CLI=\$2
       shift 2
       ;;
     --allow-unpinned) ALLOW_UNPINNED=true; shift ;;
@@ -283,15 +399,10 @@ validate_provider_or_exit
 validate_ref_or_exit
 validate_model_or_exit
 validate_key_env_or_exit
+validate_runtime_or_exit
+print_deprecated_pin_warnings
 
-case "\$REF" in
-  v*) ;;
-  *)
-    if [ "\$ALLOW_UNPINNED" != true ]; then
-      die "Ref '\$REF' is not a v* tag. Pass --allow-unpinned to proceed."
-    fi
-    ;;
-esac
+fi
 
 main() {
   log "Stage 1/8 — Preflight"
@@ -339,18 +450,28 @@ main() {
 
   SECRET_NAME=\$(provider_secret_env)
 
-  log "Stage 3/8 — Fetch templates (ref=\$REF provider=\$PROVIDER)"
+  log "Stage 3/8 — Download and verify templates (tag=\$PINNED_REF provider=\$PROVIDER)"
   TMPROOT=\$(mktemp -d 2>/dev/null || mktemp -d -t af-tier1)
   trap 'rm -rf "\$TMPROOT"' EXIT INT HUP
-  mkdir -p "\$TMPROOT/.github/workflows"
-  for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
-    if [ "\$DRY_RUN" = true ]; then
-      log "[dry-run] fetch \$rel from \$ORIGIN/install"
+  ASSET_DIR="\$TMPROOT/assets"
+  mkdir -p "\$ASSET_DIR" "\$TMPROOT/.github/workflows"
+
+  if [ "\$DRY_RUN" = true ]; then
+    log "[dry-run] download \${RELEASE_DOWNLOAD_BASE}/SHA256SUMS"
+    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+      log "[dry-run] download \${RELEASE_DOWNLOAD_BASE}/\${asset}"
+    done
+    for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
       printf '' > "\$TMPROOT/\$rel"
-    else
-      fetch_template "\$rel" > "\$TMPROOT/\$rel"
-    fi
-  done
+    done
+  else
+    download_release_asset "SHA256SUMS" "\$ASSET_DIR/SHA256SUMS"
+    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+      download_release_asset "\$asset" "\$ASSET_DIR/\$asset"
+    done
+    verify_assets "\$ASSET_DIR" "\$ASSET_DIR/SHA256SUMS"
+    fill_templates "\$ASSET_DIR" "\$TMPROOT"
+  fi
 
   log "Stage 4/8 — Clone and detect empty vs existing repository"
   WORKDIR=\$(mktemp -d 2>/dev/null || mktemp -d -t af-clone)
@@ -486,7 +607,9 @@ main() {
   fi
 }
 
-main
+if [ "\${AF_INSTALL_SOURCE_ONLY:-}" != "1" ]; then
+  main
+fi
 `;
 }
 

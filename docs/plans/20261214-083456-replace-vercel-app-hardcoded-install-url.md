@@ -97,7 +97,7 @@ groq default model is openai/gpt-oss-120b
   - No DNS or TLS for `engine-factory.app`.
   - No new GitHub Actions release workflow and no `gh release create` inside the implementation pull request. The production hold is a Vercel project Git setting, not a committed config file.
   - No moving or re-tagging `v1` or `v1.0.0`.
-  - No change to Tier 2 README webhook examples, `src/lib/webhook.ts` `.vercel.app` host checks, or `*.test.ts` fixtures outside `src/lib/install.test.ts`.
+  - No change to Tier 2 README webhook examples, `src/lib/webhook.ts` `.vercel.app` host checks, or existing `*.test.ts` files other than `src/lib/install.test.ts`. The new file is `src/lib/install-legacy.test.ts`.
   - No engine changes and no new public route.
   - No change to the hand-pasted `@v1` YAML samples.
   - No removal of `--ref` or `--allow-unpinned`. That deletion is a later release.

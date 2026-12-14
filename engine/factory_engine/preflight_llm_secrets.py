@@ -15,14 +15,13 @@ from factory_engine.config import (
     resolve_coder_routes,
     resolve_llm_stage,
 )
+from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG
 from factory_engine.stage_routing import llm_provider_to_route
 
 _CODER_SECRET_ENV: dict[str, str] = {
     "cursor": "CURSOR_API_KEY",
     "gemini_cli": "GEMINI_API_KEY",
 }
-
-_DEFAULT_LLM_SECRET = "GEMINI_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -60,33 +59,56 @@ def coder_secret_env_for_provider(provider: str) -> str | None:
     return _CODER_SECRET_ENV.get(provider)
 
 
+def _unique_api_key_envs(env_names: list[str]) -> tuple[str, ...]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for env_name in env_names:
+        stripped = env_name.strip()
+        if stripped and stripped not in seen:
+            seen.add(stripped)
+            names.append(stripped)
+    return tuple(names)
+
+
 def required_secret_names(config: FactoryConfig, stage: str) -> tuple[str, ...]:
     """Secret env names for the configured primary+fallback chain of ``stage`` only."""
     if stage in ("plan", "review"):
         llm_stage: Literal["plan", "review"] = "plan" if stage == "plan" else "review"
         routes = resolve_llm_stage(config, llm_stage)
         if not routes:
-            return (_DEFAULT_LLM_SECRET,)
+            profile_label = "planner" if stage == "plan" else "reviewer"
+            names = [
+                route.api_key_env
+                for route in DEFAULT_PROFILES_CONFIG.profiles[profile_label].routes
+                if route.api_key_env
+            ]
+            if stage == "plan":
+                names.append("CURSOR_API_KEY")
+            return _unique_api_key_envs(names)
+        for route in routes:
+            if route.provider == "ollama":
+                return ()
+            mapped = llm_provider_to_route(route.provider, None)
+            if mapped is not None and mapped.api_key_optional:
+                return ()
         names: list[str] = []
-        seen: set[str] = set()
         for route in routes:
             env_name = llm_secret_env_for_provider(route.provider)
-            if env_name and env_name not in seen:
-                seen.add(env_name)
+            if env_name:
                 names.append(env_name)
-        return tuple(names)
+        return _unique_api_key_envs(names)
 
     if stage in ("code", "fix"):
         coder_stage: Literal["code", "fix"] = "code" if stage == "code" else "fix"
         routes = resolve_coder_routes(config, coder_stage)
+        if any(route.provider == "custom_cli" for route in routes):
+            return ()
         names = []
-        seen: set[str] = set()
         for route in routes:
             env_name = coder_secret_env_for_provider(route.provider)
-            if env_name and env_name not in seen:
-                seen.add(env_name)
+            if env_name:
                 names.append(env_name)
-        return tuple(names)
+        return _unique_api_key_envs(names)
 
     raise ValueError(f"Unsupported preflight stage '{stage}'")
 

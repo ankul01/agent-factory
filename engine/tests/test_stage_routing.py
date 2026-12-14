@@ -6,6 +6,7 @@ import errno
 import json
 import subprocess
 from pathlib import Path
+from typing import get_args
 from unittest.mock import MagicMock
 
 import httpx
@@ -16,6 +17,7 @@ from factory_engine.coders.base import CoderResult
 from factory_engine.coders.router import CoderRouter
 from factory_engine.config import (
     FactoryConfig,
+    StageProviderLLM,
     StageRouteConfig,
     load_config,
     resolve_coder_routes,
@@ -990,3 +992,25 @@ def test_llm_provider_to_route_xai_uses_xai_api_key() -> None:
     assert route is not None
     assert route.api_key_env == "XAI_API_KEY"
     assert route.base_url == "https://api.x.ai/v1"
+
+
+def test_providers_json_parity_with_stage_provider_llm() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    payload = json.loads((repo_root / "providers.json").read_text(encoding="utf-8"))
+    allowed = set(get_args(StageProviderLLM))
+    for entry in payload["providers"]:
+        slug = entry["slug"]
+        assert slug in allowed, f"{slug} missing from StageProviderLLM"
+        route = llm_provider_to_route(slug, None)
+        assert route is not None, f"llm_provider_to_route({slug!r}, None) returned None"
+        assert route.base_url == entry["baseUrl"]
+        assert route.adapter == entry["adapter"]
+        assert route.api_key_env == entry["secretEnv"]
+        registry_route = llm_provider_to_route(slug, entry["defaultModel"])
+        assert registry_route is not None
+        assert registry_route.model == entry["defaultModel"]
+        assert registry_route.base_url == entry["baseUrl"]
+        assert registry_route.adapter == entry["adapter"]
+        assert registry_route.api_key_env == entry["secretEnv"]
+        if slug != "gemini":
+            assert route.model == entry["defaultModel"]

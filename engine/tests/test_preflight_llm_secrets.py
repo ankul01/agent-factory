@@ -68,13 +68,66 @@ def test_review_preflight_uses_xai_not_unrelated_keys() -> None:
     assert ok.ok is True
 
 
-def test_unset_stages_defaults_to_gemini_secret() -> None:
+_UNSET_PLAN_SECRETS = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "NVIDIA_API_KEY",
+    "OPENAI_API_KEY",
+    "CURSOR_API_KEY",
+)
+_UNSET_REVIEW_SECRETS = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "NVIDIA_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+def test_unset_stages_accepts_any_default_profile_secret() -> None:
     config = FactoryConfig()
-    assert required_secret_names(config, "plan") == ("GEMINI_API_KEY",)
-    fail = evaluate_preflight(config, "plan", {"GROQ_API_KEY": "gsk_live"})
-    assert fail.ok is False
-    ok = evaluate_preflight(config, "plan", {"GEMINI_API_KEY": "gem-live"})
-    assert ok.ok is True
+    assert required_secret_names(config, "plan") == _UNSET_PLAN_SECRETS
+    assert required_secret_names(config, "review") == _UNSET_REVIEW_SECRETS
+    for name in _UNSET_PLAN_SECRETS:
+        assert evaluate_preflight(config, "plan", {name: "live-key"}).ok is True
+    for name in _UNSET_REVIEW_SECRETS:
+        assert evaluate_preflight(config, "review", {name: "live-key"}).ok is True
+    assert evaluate_preflight(config, "plan", {}).ok is False
+    assert evaluate_preflight(config, "plan", {"GEMINI_API_KEY": "REPLACE_ME_abcd"}).ok is False
+    assert evaluate_preflight(config, "review", {"CURSOR_API_KEY": "cursor-real"}).ok is False
+    assert (
+        evaluate_preflight(
+            config,
+            "plan",
+            {"GEMINI_API_KEY": "REPLACE_ME_abcd", "GROQ_API_KEY": "gsk_live"},
+        ).ok
+        is True
+    )
+
+
+def test_ollama_with_gemini_fallback_passes_without_keys() -> None:
+    config = FactoryConfig(
+        stages=StagesConfig(
+            plan=StageRouteConfig(provider="ollama", fallback=["gemini"]),
+            review=StageRouteConfig(provider="ollama", fallback=["gemini"]),
+        )
+    )
+    assert required_secret_names(config, "plan") == ()
+    assert required_secret_names(config, "review") == ()
+    assert evaluate_preflight(config, "plan", {}).ok is True
+    assert evaluate_preflight(config, "review", {}).ok is True
+
+
+def test_custom_cli_with_gemini_cli_fallback_passes_without_keys() -> None:
+    config = FactoryConfig(
+        stages=StagesConfig(
+            code=StageRouteConfig(provider="custom_cli", fallback=["gemini_cli"]),
+            fix=StageRouteConfig(provider="custom_cli", fallback=["gemini_cli"]),
+        )
+    )
+    assert required_secret_names(config, "code") == ()
+    assert required_secret_names(config, "fix") == ()
+    assert evaluate_preflight(config, "code", {}).ok is True
+    assert evaluate_preflight(config, "fix", {}).ok is True
 
 
 def test_code_preflight_default_order_accepts_cursor_or_gemini() -> None:

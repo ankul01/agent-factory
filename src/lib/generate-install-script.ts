@@ -236,14 +236,39 @@ REAL_KEY_SET=false
 
 while [ \$# -gt 0 ]; do
   case "\$1" in
-    --repo) REPO_FULL=\${2:-}; shift 2 ;;
+    --repo)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      REPO_FULL=\$2
+      shift 2
+      ;;
     --create) CREATE=true; shift ;;
-    --ref) REF=\${2:-}; shift 2 ;;
+    --ref)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      REF=\$2
+      shift 2
+      ;;
     --allow-unpinned) ALLOW_UNPINNED=true; shift ;;
-    --provider) PROVIDER=\${2:-}; shift 2 ;;
-    --model) MODEL=\${2:-}; shift 2 ;;
-    --runtime) RUNTIME=\${2:-}; shift 2 ;;
-    --key-env) KEY_ENV=\${2:-}; KEY_ENV_EXPLICIT=true; shift 2 ;;
+    --provider)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      PROVIDER=\$2
+      shift 2
+      ;;
+    --model)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      MODEL=\$2
+      shift 2
+      ;;
+    --runtime)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      RUNTIME=\$2
+      shift 2
+      ;;
+    --key-env)
+      [ \$# -ge 2 ] || die "Missing value for \$1"
+      KEY_ENV=\$2
+      KEY_ENV_EXPLICIT=true
+      shift 2
+      ;;
     --key-stdin) KEY_STDIN=true; shift ;;
     --placeholder-secret) PLACEHOLDER_SECRET=true; shift ;;
     --force) FORCE=true; shift ;;
@@ -276,12 +301,11 @@ main() {
   command -v gh >/dev/null 2>&1 || die "GitHub CLI (gh) is required"
 
   if [ "\$DRY_RUN" != true ]; then
-  if ! gh auth status -h github.com >/dev/null 2>&1; then
-    die "Run 'gh auth login' and retry."
-  fi
-  if ! gh auth status -h github.com 2>&1 | grep -q 'repo,'; then
-    log "Tip: gh auth refresh -h github.com -s repo,workflow"
-  fi
+    _gh_auth=\$(gh auth status -h github.com 2>&1) || die "Run 'gh auth login' and retry."
+    if ! printf '%s\\n' "\$_gh_auth" | grep -Eq '(^|[^[:alnum:]_])repo([^[:alnum:]_]|$)' \\
+      || ! printf '%s\\n' "\$_gh_auth" | grep -Eq '(^|[^[:alnum:]_])workflow([^[:alnum:]_]|$)'; then
+      log "Tip: gh auth refresh -h github.com -s repo,workflow"
+    fi
   fi
 
   log "Stage 2/8 — Resolve target repository"
@@ -290,7 +314,7 @@ main() {
       origin_url=\$(git remote get-url origin 2>/dev/null || true)
       case "\$origin_url" in
         *github.com*)
-          REPO_FULL=\$(printf '%s' "\$origin_url" | sed -E 's#.*github.com[:/]([^/]+/[^/.]+)(\\.git)?#\\1#')
+          REPO_FULL=\$(printf '%s' "\$origin_url" | sed -E 's#.*github\\.com[:/]([^/]+/[^/]+)\$#\\1#; s#\\.git\$##')
           ;;
       esac
     fi
@@ -372,7 +396,7 @@ main() {
     if [ "\$DRY_RUN" = true ]; then
       log "[dry-run] create branch \$BRANCH and open PR"
     else
-      (cd "\$TARGET" && git checkout -b "\$BRANCH")
+      (cd "\$TARGET" && git checkout -B "\$BRANCH")
       for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
         dest="\$TARGET/\$rel"
         if [ -f "\$dest" ] && [ "\$FORCE" != true ]; then
@@ -382,14 +406,24 @@ main() {
         mkdir -p "\$(dirname "\$dest")"
         cp "\$TMPROOT/\$rel" "\$dest"
       done
-      (cd "\$TARGET" && git add .agent-factory.yml .github/workflows && git commit -m "feat: add Agent Factory Tier 1 workflows" && git push -u origin "\$BRANCH")
-      gh pr create --repo "\$REPO_FULL" --head "\$BRANCH" --fill
+      (cd "\$TARGET" && git add .agent-factory.yml .github/workflows)
+      if git -C "\$TARGET" diff --cached --quiet; then
+        log "All scaffold files already present; skipping commit/PR."
+      else
+        (cd "\$TARGET" && git commit -m "feat: add Agent Factory Tier 1 workflows" && git push -u origin "\$BRANCH")
+        if ! gh pr create --repo "\$REPO_FULL" --head "\$BRANCH" --fill; then
+          log "Note: could not create PR for \$BRANCH (a pull request may already exist)."
+        fi
+      fi
     fi
   fi
 
   log "Stage 6/8 — GitHub Actions permissions (least-privilege)"
-  log "Caller workflows declare scoped permissions: blocks; no repo-wide workflow permission changes are applied."
-  log "Enable Settings → Actions → General → Read and write permissions if plan PRs fail to open."
+  if [ "\$DRY_RUN" = true ]; then
+    log "[dry-run] skip gh api PUT repos/\$REPO_FULL/actions/permissions/workflow"
+  elif ! gh api -X PUT "repos/\$REPO_FULL/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true >/dev/null 2>&1; then
+    log "Warning: could not set workflow permissions (often HTTP 403). Enable Settings → Actions → General → \\"Allow GitHub Actions to create and approve pull requests\\"."
+  fi
 
   log "Stage 7/8 — Set Actions secret (never blocks install)"
   api_key=""
@@ -421,18 +455,28 @@ main() {
   if [ -n "\$api_key" ]; then
     if [ "\$DRY_RUN" = true ]; then
       log "[dry-run] gh secret set \$SECRET_NAME"
+      REAL_KEY_SET=true
+    elif ! printf '%s' "\$api_key" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL" 2>/dev/null; then
+      log "Warning: could not set \$SECRET_NAME (continuing to Stage 8)."
+      REAL_KEY_SET=false
     else
-      printf '%s' "\$api_key" | gh secret set "\$SECRET_NAME" --repo "\$REPO_FULL"
+      REAL_KEY_SET=true
     fi
-    api_key=""
-    REAL_KEY_SET=true
-  elif [ "\$PLACEHOLDER_SECRET" = true ] || [ "\$KEY_PROMPTED" = true ]; then
+    unset api_key
+  elif [ "\$PLACEHOLDER_SECRET" = true ]; then
     write_placeholder_secret
   else
     REAL_KEY_SET=false
   fi
 
   log "Stage 8/8 — Verify"
+  if [ "\$DRY_RUN" != true ]; then
+    _wf_list=\$(gh workflow list --repo "\$REPO_FULL" 2>/dev/null || true)
+    case "\$_wf_list" in
+      *planner.yml*) log "Verified: planner.yml appears in gh workflow list." ;;
+      *) log "Note: planner.yml is not yet listed by gh workflow list --repo \$REPO_FULL." ;;
+    esac
+  fi
   if [ "\$REAL_KEY_SET" != true ]; then
     stage8_secret_notice
   else

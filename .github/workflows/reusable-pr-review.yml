@@ -127,13 +127,13 @@ jobs:
           fi
 
       - name: Notice — skip AI review on fork PR
-        if: github.event.pull_request.head.repo.fork == true
+        if: github.event.pull_request.head.repo.full_name != github.repository
         shell: bash
         run: |
           echo "::notice::Fork pull request: skipping LLM preflight and AI code review (repository secrets are not available). Target test suite still runs."
 
       - name: Preflight LLM API secrets
-        if: github.event.pull_request.head.repo.fork != true
+        if: github.event.pull_request.head.repo.full_name == github.repository
         uses: ./factory/.github/actions/preflight-llm-secrets
         with:
           stage: review
@@ -149,7 +149,7 @@ jobs:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
 
       - name: Install Cursor CLI for headless PR review
-        if: github.event.pull_request.head.repo.fork != true
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
         shell: bash
@@ -178,7 +178,7 @@ jobs:
           fi
 
       - name: Run AI PR review via factory-engine
-        if: github.event.pull_request.head.repo.fork != true
+        if: github.event.pull_request.head.repo.full_name == github.repository
         id: review
         continue-on-error: true
         working-directory: target

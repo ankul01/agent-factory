@@ -251,6 +251,27 @@ test("strict-mode dry-run without --yes in non-tty exits 0 with Stage 8 only", (
   assert.doesNotMatch(out, /placeholder/i);
 });
 
+test("missing --repo value exits non-zero with Missing value for --repo", () => {
+  try {
+    runInstallSh(["--dry-run", "--yes", "--repo"]);
+    assert.fail("expected install.sh to exit non-zero");
+  } catch (err) {
+    const stderr =
+      err && typeof err === "object" && "stderr" in err ? String((err as { stderr: string }).stderr) : "";
+    assert.match(stderr, /Missing value for --repo/);
+  }
+});
+
+test("generated script does not write a placeholder on KEY_PROMPTED without --placeholder-secret", () => {
+  const script = generateInstallScript({ origin: ORIGIN });
+  assert.match(script, /elif \[ "\$PLACEHOLDER_SECRET" = true \]; then/);
+  assert.doesNotMatch(
+    script,
+    /PLACEHOLDER_SECRET" = true \] \|\| \[ "\$KEY_PROMPTED" = true \]/,
+  );
+  assert.match(script, /KEY_PROMPTED=true/);
+});
+
 test("GET /install rejects ref injection in path= template fetch", async () => {
   const request = new NextRequest(
     "http://localhost:3000/install?path=.github/workflows/planner.yml&ref=v2%0arun:+evil&provider=gemini",

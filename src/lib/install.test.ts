@@ -53,7 +53,7 @@ test("committed install.sh matches generateInstallScript byte-for-byte", () => {
   assert.doesNotMatch(onDisk, /vercel\.app/i);
   assert.doesNotMatch(onDisk, /\$ORIGIN/);
   assert.match(onDisk, /releases\/download\/v1\.0\.1/);
-  assert.match(onDisk, new RegExp(GITHUB_RELEASES_LATEST_DOWNLOAD.replace(/\//g, "\\/")));
+  assert.ok(onDisk.includes(GITHUB_RELEASES_LATEST_DOWNLOAD));
 });
 
 test("GET /install returns static script regardless of hostile Host", async () => {

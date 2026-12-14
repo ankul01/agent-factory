@@ -450,6 +450,18 @@ def test_scrubbed_failure_reason_redacts_known_values_and_patterns(
     assert len(out) <= 500
 
 
+def test_scrubbed_failure_reason_redacts_xai_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_engine.stages.planner import _scrubbed_failure_reason
+
+    monkeypatch.setenv("XAI_API_KEY", "xai-env-secret-value")
+    message = "provider failed with xai-env-secret-value in body"
+    out = _scrubbed_failure_reason(message)
+    assert "[REDACTED]" in out
+    _assert_no_raw_secret(out, "xai-env-secret-value")
+
+
 def test_failure_callbacks_use_scrubber() -> None:
     import re
 

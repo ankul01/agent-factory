@@ -116,3 +116,13 @@ def test_run_git_sets_git_config_without_logging_token(caplog: pytest.LogCapture
     assert "AUTHORIZATION" in env["GIT_CONFIG_VALUE_0"]
     for record in caplog.records:
         assert token not in record.getMessage()
+
+
+def test_scrub_cli_secrets_redacts_xai_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "xai-cli-secret-value")
+    out = git_ops.scrub_cli_secrets(
+        "stderr mentioned xai-cli-secret-value",
+        task_context={},
+    )
+    assert "xai-cli-secret-value" not in out
+    assert "[redacted]" in out

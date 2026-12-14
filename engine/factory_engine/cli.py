@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from factory_engine.llm.telemetry import StageTelemetry, emit_telemetry, write_step_summary
+from factory_engine.preflight_llm_secrets import run_preflight
 from factory_engine.stages.code_fix import CodeFixResult, run_code_fix
 from factory_engine.stages.plan_review import PLAN_STUB_MARKER, PlanReviewResult, run_plan_review
 from factory_engine.stages.planner import PlanResult, run_plan
@@ -92,10 +93,19 @@ def build_parser() -> argparse.ArgumentParser:
         ("review-plan", "Run automated AI review on a plan pull request."),
         ("fix-pr", "Dispatch Cursor Cloud Agent to fix an open pull request."),
         ("check-primitives", "Validate optional primitives.yaml and ADR numbering."),
+        ("preflight-secrets", "Check the configured stage provider API key before LLM work."),
     ):
         sub = subparsers.add_parser(name, help=help_text)
         _add_common_args(sub)
         if name == "check-primitives":
+            continue
+        if name == "preflight-secrets":
+            sub.add_argument(
+                "--stage",
+                required=True,
+                choices=("plan", "review", "code", "fix"),
+                help="SDLC stage whose configured provider secret to validate.",
+            )
             continue
         if name == "plan":
             sub.add_argument(
@@ -350,6 +360,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print("[factory-engine] check-primitives ok")
         return 0
+
+    if args.command == "preflight-secrets":
+        return run_preflight(
+            stage=args.stage,
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+        )
 
     if args.command == "plan":
         requirement = (

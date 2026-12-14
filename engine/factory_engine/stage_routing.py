@@ -18,6 +18,7 @@ _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "openai": "gpt-6-luna",
     "openrouter": "openai/gpt-4o",
     "openai_compat": "gpt-4o",
+    "xai": "grok-3-mini",
     "ollama": "qwen2.5-coder:14b",
 }
 
@@ -88,6 +89,15 @@ def llm_provider_to_route(
             base_url="https://openrouter.ai/api/v1",
             model=resolved_model,
             api_key_env="OPENROUTER_API_KEY",
+            max_tokens=8192,
+        )
+    if provider == "xai":
+        return RouteConfig(
+            name="stage-xai",
+            adapter="openai_compat",
+            base_url="https://api.x.ai/v1",
+            model=resolved_model,
+            api_key_env="XAI_API_KEY",
             max_tokens=8192,
         )
     if provider == "openai":

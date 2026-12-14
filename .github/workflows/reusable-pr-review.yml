@@ -39,6 +39,12 @@ on:
         required: false
       CURSOR_API_KEY:
         required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
@@ -66,6 +72,7 @@ jobs:
             engine
             skills
             .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
 
       - name: Set up Java 21
         if: inputs.runtime == 'java21'
@@ -121,7 +128,31 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Notice — skip AI review on fork PR
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        shell: bash
+        run: |
+          echo "::notice::Fork pull request: skipping LLM preflight and AI code review (repository secrets are not available). Target test suite still runs."
+
+      - name: Preflight LLM API secrets
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: review
+          target-dir: target
+          factory-dir: factory
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+
       - name: Install Cursor CLI for headless PR review
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
         shell: bash
@@ -150,6 +181,7 @@ jobs:
           fi
 
       - name: Run AI PR review via factory-engine
+        if: github.event.pull_request.head.repo.full_name == github.repository
         id: review
         continue-on-error: true
         working-directory: target
@@ -163,6 +195,9 @@ jobs:
           TEST_STATUS: ${{ steps.tests.outcome == 'failure' && 'FAILED' || (steps.tests.outputs.skipped == 'true' && 'PENDING' || 'PASSED') }}
           SUMMARY_OUT: .factory-tmp/pr-review-summary.md
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

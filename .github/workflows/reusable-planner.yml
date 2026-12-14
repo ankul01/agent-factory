@@ -38,6 +38,12 @@ on:
         required: false
       CURSOR_API_KEY:
         required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
     outputs:
@@ -79,6 +85,7 @@ jobs:
             engine
             skills
             .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
 
       - name: Set up uv and Python 3.12
         uses: astral-sh/setup-uv@v5
@@ -86,6 +93,22 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
+
+      - name: Preflight LLM API secrets
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: plan
+          target-dir: target
+          factory-dir: factory
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
 
       - name: Generate draft plan and open PR via factory-engine
         id: generate
@@ -104,6 +127,9 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'auto' }}
           PLAN_MODEL: ${{ vars.PLAN_MODEL || '' }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}

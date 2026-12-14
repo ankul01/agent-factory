@@ -29,6 +29,8 @@ on:
     secrets:
       CURSOR_API_KEY:
         required: false
+      GEMINI_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
@@ -92,6 +94,7 @@ jobs:
             engine
             skills
             .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
 
       - name: Set up uv and Python 3.12
         if: steps.pr_info.outputs.head_ref != ''
@@ -100,6 +103,17 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
+
+      - name: Preflight coder API secrets
+        if: steps.pr_info.outputs.head_ref != ''
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: fix
+          target-dir: target
+          factory-dir: factory
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
       - name: Dispatch Cursor fix agent via factory-engine
         if: steps.pr_info.outputs.head_ref != ''
@@ -114,6 +128,7 @@ jobs:
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           REQUIREMENT_ID: ${{ inputs.requirement_id }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}
           ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}

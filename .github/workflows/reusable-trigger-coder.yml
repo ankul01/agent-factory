@@ -44,6 +44,8 @@ on:
     secrets:
       CURSOR_API_KEY:
         required: false
+      GEMINI_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
@@ -72,6 +74,7 @@ jobs:
             engine
             skills
             .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
 
       - name: Set up uv and Python 3.12
         uses: astral-sh/setup-uv@v5
@@ -80,10 +83,21 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
 
+      - name: Preflight coder API secrets
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: code
+          target-dir: target
+          factory-dir: factory
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
       - name: Launch Cursor Cloud Agent via factory-engine
         working-directory: target
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

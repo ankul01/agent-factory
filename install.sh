@@ -151,12 +151,28 @@ fill_one_file() {
   ' "$src" > "$dest"
 }
 
+normalize_model_for_provider() {
+  m="$1"
+  prefix="${PROVIDER}/"
+  case "$m" in
+    "${prefix}"*)
+      rest="${m#"$prefix"}"
+      if [ -n "$rest" ]; then
+        printf '%s' "$rest"
+        return
+      fi
+      ;;
+  esac
+  printf '%s' "$m"
+}
+
 fill_templates() {
   assets_dir="$1"
   out_root="$2"
-  resolved_model="$MODEL"
-  if [ -z "$resolved_model" ]; then
+  if [ -z "$MODEL" ]; then
     resolved_model=$(provider_default_model)
+  else
+    resolved_model=$(normalize_model_for_provider "$MODEL")
   fi
   if [ "$PROVIDER" = "gemini" ]; then
     AF_CODE_FIX_STAGES='  code:
@@ -274,7 +290,7 @@ validate_key_env_or_exit() {
 
 print_deprecated_pin_warnings() {
   if [ "$REF_CLI" != "$PINNED_REF" ]; then
-    printf 'Warning: --ref '''%s''' is deprecated and ignored; this installer always installs %s.\n' "$REF_CLI" "$PINNED_REF" >&2
+    printf 'Warning: --ref '\''%s'\'' is deprecated and ignored; this installer always installs %s.\n' "$REF_CLI" "$PINNED_REF" >&2
   fi
   if [ "$ALLOW_UNPINNED" = true ]; then
     printf 'Warning: --allow-unpinned is deprecated and ignored; this installer always installs %s.\n' "$PINNED_REF" >&2
@@ -449,6 +465,7 @@ main() {
       printf '' > "$TMPROOT/$rel"
     done
   else
+    have_sha256_tool || die "sha256sum or shasum is required"
     download_release_asset "SHA256SUMS" "$ASSET_DIR/SHA256SUMS"
     for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
       download_release_asset "$asset" "$ASSET_DIR/$asset"

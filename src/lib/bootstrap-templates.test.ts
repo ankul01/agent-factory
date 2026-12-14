@@ -21,15 +21,33 @@ function normalizePermissions(raw: unknown): PermissionMap {
     return {};
   }
   if (typeof raw === "string") {
-    if (raw === "read-all" || raw === "write-all") {
-      return { contents: "read", "pull-requests": "write", issues: "write", packages: "write" };
+    if (raw === "read-all") {
+      return {
+        actions: "read",
+        checks: "read",
+        contents: "read",
+        deployments: "read",
+        issues: "read",
+        "pull-requests": "read",
+        statuses: "read",
+      };
+    }
+    if (raw === "write-all") {
+      return {
+        contents: "write",
+        issues: "write",
+        "pull-requests": "write",
+        packages: "write",
+      };
     }
     return {};
   }
   assert.equal(typeof raw, "object");
   const map: PermissionMap = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    assert.equal(typeof value, "string", `permission ${key} must be string`);
+    if (typeof value !== "string") {
+      assert.fail(`permission ${key} must be string`);
+    }
     map[key] = value;
   }
   return map;

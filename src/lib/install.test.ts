@@ -1,21 +1,34 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { GET } from "@/app/install/route";
-import { getBootstrapTemplates, getTier1Templates } from "@/lib/bootstrap-templates";
+import {
+  getBootstrapTemplates,
+  getTier1ReleaseTemplates,
+  getTier1Templates,
+} from "@/lib/bootstrap-templates";
 import {
   generateInstallScript,
   validateInstallKeyEnvFlag,
   validateInstallProviderFlag,
 } from "@/lib/generate-install-script";
-import { resolveInstallScriptOrigin } from "@/lib/install-origin";
+import {
+  GITHUB_RELEASES_LATEST_DOWNLOAD,
+  RELEASE_TAG,
+  githubReleaseAssetUrl,
+} from "@/lib/install-origin";
 import { listProviderSlugs, resolveModelForProvider } from "@/lib/providers";
 import { NextRequest } from "next/server";
 
-const ORIGIN = "https://example.test";
+const REPO_ROOT = join(import.meta.dirname, "..", "..");
+const COMMITTED_INSTALL = join(REPO_ROOT, "install.sh");
 
 function runInstallSh(args: string[], input?: string): string {
-  const script = generateInstallScript({ origin: ORIGIN });
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
   return execFileSync("sh", ["-s", "--", ...args], {
     input: input ?? script,
     encoding: "utf8",
@@ -23,44 +36,31 @@ function runInstallSh(args: string[], input?: string): string {
   });
 }
 
-test("resolveInstallScriptOrigin ignores spoofed host and uses canonical fallback", () => {
-  const origin = resolveInstallScriptOrigin({
-    env: {},
-    forwardedHost: "evil.example.com",
-    host: "evil.example.com",
-    forwardedProto: "https",
-  });
-  assert.equal(origin, "https://agent-factory-weld.vercel.app");
+test("install-origin has no vercel substring and exposes GitHub release URLs", () => {
+  const src = readFileSync(join(REPO_ROOT, "src/lib/install-origin.ts"), "utf8");
+  assert.doesNotMatch(src, /vercel/i);
+  assert.match(src, /https:\/\/github\.com\/ankul01\/agent-factory\/releases\//);
+  assert.equal(RELEASE_TAG, "v1.0.1");
+  assert.equal(
+    githubReleaseAssetUrl("planner.yml"),
+    "https://github.com/ankul01/agent-factory/releases/download/v1.0.1/planner.yml",
+  );
+  assert.throws(() => githubReleaseAssetUrl(".agent-factory.yml"));
+  assert.throws(() => githubReleaseAssetUrl("evil/path"));
 });
 
-test("resolveInstallScriptOrigin allowlists localhost and production host", () => {
-  assert.equal(
-    resolveInstallScriptOrigin({
-      env: {},
-      host: "localhost:3000",
-      forwardedProto: "http",
-    }),
-    "http://localhost:3000",
-  );
-  assert.equal(
-    resolveInstallScriptOrigin({
-      env: { VERCEL_PROJECT_PRODUCTION_URL: "my-app.vercel.app" },
-      host: "my-app.vercel.app",
-      forwardedProto: "https",
-    }),
-    "https://my-app.vercel.app",
-  );
-  assert.equal(
-    resolveInstallScriptOrigin({
-      env: {},
-      host: "agent-factory-weld.vercel.app",
-      forwardedProto: "https",
-    }),
-    "https://agent-factory-weld.vercel.app",
-  );
+test("committed install.sh matches generateInstallScript byte-for-byte", () => {
+  const onDisk = readFileSync(COMMITTED_INSTALL, "utf8");
+  const generated = generateInstallScript();
+  assert.equal(onDisk, generated);
+  assert.ok(onDisk.startsWith("#!/bin/sh"));
+  assert.doesNotMatch(onDisk, /vercel\.app/i);
+  assert.doesNotMatch(onDisk, /\$ORIGIN/);
+  assert.match(onDisk, /releases\/download\/v1\.0\.1/);
+  assert.ok(onDisk.includes(GITHUB_RELEASES_LATEST_DOWNLOAD));
 });
 
-test("GET /install embeds trusted ORIGIN and rejects spoofed x-forwarded-host", async () => {
+test("GET /install returns static script regardless of hostile Host", async () => {
   const prevProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const prevUrl = process.env.VERCEL_URL;
   const prevOverride = process.env.INSTALL_SCRIPT_ORIGIN;
@@ -77,24 +77,16 @@ test("GET /install embeds trusted ORIGIN and rejects spoofed x-forwarded-host", 
     });
     const response = await GET(request);
     const body = await response.text();
-    assert.match(body, /ORIGIN='https:\/\/agent-factory-weld\.vercel\.app'/);
+    assert.equal(body, generateInstallScript());
     assert.doesNotMatch(body, /evil\.example\.com/);
+    assert.doesNotMatch(body, /vercel\.app/i);
   } finally {
-    if (prevProd === undefined) {
-      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
-    } else {
-      process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProd;
-    }
-    if (prevUrl === undefined) {
-      delete process.env.VERCEL_URL;
-    } else {
-      process.env.VERCEL_URL = prevUrl;
-    }
-    if (prevOverride === undefined) {
-      delete process.env.INSTALL_SCRIPT_ORIGIN;
-    } else {
-      process.env.INSTALL_SCRIPT_ORIGIN = prevOverride;
-    }
+    if (prevProd === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    else process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProd;
+    if (prevUrl === undefined) delete process.env.VERCEL_URL;
+    else process.env.VERCEL_URL = prevUrl;
+    if (prevOverride === undefined) delete process.env.INSTALL_SCRIPT_ORIGIN;
+    else process.env.INSTALL_SCRIPT_ORIGIN = prevOverride;
   }
 });
 
@@ -173,19 +165,170 @@ test("GET /install?format=json preserves multi-slash OpenRouter model in YAML", 
 });
 
 test("generated install.sh passes sh -n syntax check", () => {
-  const script = generateInstallScript({ origin: ORIGIN });
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
   execFileSync("sh", ["-n", "-"], { input: script });
 });
 
-test("fetch_template curl includes connect and max time bounds", () => {
-  const script = generateInstallScript({ origin: ORIGIN });
-  assert.match(script, /curl -fsSL --connect-timeout 15 --max-time 60 -G/);
-  const fetchCurls = script.split("\n").filter((line) => line.includes("curl -fsSL") && line.includes(" -G "));
-  assert.equal(fetchCurls.length, 2);
-  for (const line of fetchCurls) {
-    assert.match(line, /--connect-timeout 15/);
-    assert.match(line, /--max-time 60/);
+test("install script downloads release assets with curl timeouts", () => {
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
+  assert.match(script, /curl -fsSL --connect-timeout 15 --max-time 60/);
+  assert.match(script, /RELEASE_DOWNLOAD_BASE/);
+  assert.doesNotMatch(script, / -G /);
+});
+
+test("release/tier1/SHA256SUMS matches on-disk digests and lists agent-factory.yml", () => {
+  const sumsPath = join(REPO_ROOT, "release/tier1/SHA256SUMS");
+  const sums = readFileSync(sumsPath, "utf8");
+  assert.match(sums, /^[0-9a-f]{64}  agent-factory\.yml$/m);
+  for (const line of sums.trim().split("\n")) {
+    const [hex, name] = line.split("  ");
+    assert.match(hex, /^[0-9a-f]{64}$/);
+    const path =
+      name === "install.sh" ? join(REPO_ROOT, "install.sh") : join(REPO_ROOT, "release/tier1", name);
+    const digest = createHash("sha256").update(readFileSync(path, "utf8")).digest("hex");
+    assert.equal(digest, hex);
   }
+});
+
+test("verify_assets accepts matching templates and rejects tampered planner.yml", () => {
+  const tier1 = join(REPO_ROOT, "release/tier1");
+  const work = mkdtempSync(join(tmpdir(), "af-verify-"));
+  for (const name of [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+    "SHA256SUMS",
+  ]) {
+    writeFileSync(join(work, name), readFileSync(join(tier1, name), "utf8"));
+  }
+  const source = `. "${COMMITTED_INSTALL}"; verify_assets "${work}" "${work}/SHA256SUMS"`;
+  execFileSync("sh", ["-c", source], { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" } });
+
+  writeFileSync(join(work, "planner.yml"), "tampered\n");
+  assert.throws(() => {
+    execFileSync("sh", ["-c", source], {
+      env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" },
+      stdio: "pipe",
+    });
+  });
+
+  const missingPlanner = mkdtempSync(join(tmpdir(), "af-sums-"));
+  writeFileSync(
+    join(missingPlanner, "SHA256SUMS"),
+    readFileSync(join(tier1, "SHA256SUMS"), "utf8").replace(/^.*planner\.yml$/m, ""),
+  );
+  for (const name of [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+  ]) {
+    writeFileSync(join(missingPlanner, name), readFileSync(join(tier1, name), "utf8"));
+  }
+  const sourceMissing = `. "${COMMITTED_INSTALL}"; verify_assets "${missingPlanner}" "${missingPlanner}/SHA256SUMS"`;
+  assert.throws(() => {
+    execFileSync("sh", ["-c", sourceMissing], {
+      env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" },
+      stdio: "pipe",
+    });
+  });
+});
+
+test("fill_templates pins @v1.0.1 and supports groq runtime python312", () => {
+  const tier1 = join(REPO_ROOT, "release/tier1");
+  const assets = mkdtempSync(join(tmpdir(), "af-assets-"));
+  const out = mkdtempSync(join(tmpdir(), "af-out-"));
+  for (const name of [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+  ]) {
+    writeFileSync(join(assets, name), readFileSync(join(tier1, name), "utf8"));
+  }
+  const fillGroq = `. "${COMMITTED_INSTALL}"
+PROVIDER=groq
+MODEL=
+RUNTIME=python312
+fill_templates "${assets}" "${out}"`;
+  execFileSync("sh", ["-c", fillGroq], { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" } });
+  const config = readFileSync(join(out, ".agent-factory.yml"), "utf8");
+  assert.match(config, /provider: groq/);
+  assert.match(config, /openai\/gpt-oss-120b/);
+  assert.doesNotMatch(config, /gemini_cli/);
+  const prReview = readFileSync(join(out, ".github/workflows/pr-review.yml"), "utf8");
+  assert.match(prReview, /runtime: python312/);
+  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "code-fix.yml"]) {
+    const content = readFileSync(join(out, ".github/workflows", wf), "utf8");
+    assert.match(content, /@v1\.0\.1/);
+    assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
+    assert.doesNotMatch(content, /@v1([^0-9.]|$)/);
+  }
+
+  try {
+    execFileSync(
+      "sh",
+      [
+        "-c",
+        `. "${COMMITTED_INSTALL}"
+PROVIDER=gemini
+MODEL=
+RUNTIME=node22
+validate_runtime_or_exit`,
+      ],
+      { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" }, stdio: "pipe" },
+    );
+    assert.fail("expected runtime reject");
+  } catch {
+  }
+});
+
+function runFillTemplates(
+  provider: string,
+  model: string,
+  runtime: string,
+): { assets: string; out: string } {
+  const tier1 = join(REPO_ROOT, "release/tier1");
+  const assets = mkdtempSync(join(tmpdir(), "af-assets-"));
+  const out = mkdtempSync(join(tmpdir(), "af-out-"));
+  for (const name of [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+  ]) {
+    writeFileSync(join(assets, name), readFileSync(join(tier1, name), "utf8"));
+  }
+  const modelShell = model === "" ? 'MODEL=""' : `MODEL='${model.replace(/'/g, `'\"'\"'`)}'`;
+  const script = `. "${COMMITTED_INSTALL}"
+PROVIDER='${provider}'
+${modelShell}
+RUNTIME='${runtime}'
+fill_templates "${assets}" "${out}"`;
+  execFileSync("sh", ["-c", script], { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" } });
+  return { assets, out };
+}
+
+test("fill_templates writes gemini_cli block and strips provider/model prefixes", () => {
+  const gemini = runFillTemplates("gemini", "", "none");
+  const geminiConfig = readFileSync(join(gemini.out, ".agent-factory.yml"), "utf8");
+  assert.match(geminiConfig, /provider: gemini_cli/);
+  assert.match(geminiConfig, /code:/);
+
+  const openrouter = runFillTemplates("openrouter", "openrouter/openai/gpt-4o", "none");
+  const orConfig = readFileSync(join(openrouter.out, ".agent-factory.yml"), "utf8");
+  assert.match(orConfig, /provider: openrouter/);
+  assert.match(orConfig, /model: openai\/gpt-4o/);
+  assert.doesNotMatch(orConfig, /model: openrouter\//);
 });
 
 test("validateInstallKeyEnvFlag accepts POSIX env identifiers only", () => {
@@ -197,7 +340,7 @@ test("validateInstallKeyEnvFlag accepts POSIX env identifiers only", () => {
   assert.match(validateInstallKeyEnvFlag(["--key-env"]) ?? "", /empty/);
 });
 
-test("--key-env rejects unsafe names in generated install.sh", () => {
+test("--key-env rejects unsafe names in committed install.sh", () => {
   try {
     runInstallSh(["--dry-run", "--yes", "--repo", "octo/demo", "--key-env", "not-safe"]);
     assert.fail("expected install.sh to exit non-zero");
@@ -208,11 +351,11 @@ test("--key-env rejects unsafe names in generated install.sh", () => {
   }
 });
 
-test("--help prints real origin and not literal $ORIGIN", () => {
-  const script = generateInstallScript({ origin: ORIGIN });
-  const out = execFileSync("sh", ["-s", "--", "--help"], { input: script, encoding: "utf8" });
-  assert.match(out, new RegExp(`${ORIGIN}/install\\.sh`));
+test("--help prints GitHub latest install URL", () => {
+  const out = runInstallSh(["--help"]);
+  assert.match(out, /github\.com\/ankul01\/agent-factory\/releases\/latest\/download\/install\.sh/);
   assert.doesNotMatch(out, /\$ORIGIN/);
+  assert.doesNotMatch(out, /vercel\.app/i);
 });
 
 test("--provider validation lists every slug from providers.json", () => {
@@ -229,6 +372,7 @@ test("install --dry-run --yes without key exits 0 and prints Stage 8 reminder", 
   assert.match(out, /Stage 8/);
   assert.match(out, /Secrets and variables/);
   assert.doesNotMatch(out, /placeholder/);
+  assert.doesNotMatch(out, /Checksum mismatch/i);
 });
 
 test("--placeholder-secret --dry-run --yes logs placeholder and Stage 8", () => {
@@ -262,8 +406,8 @@ test("missing --repo value exits non-zero with Missing value for --repo", () => 
   }
 });
 
-test("generated script does not write a placeholder on KEY_PROMPTED without --placeholder-secret", () => {
-  const script = generateInstallScript({ origin: ORIGIN });
+test("committed script does not write a placeholder on KEY_PROMPTED without --placeholder-secret", () => {
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
   assert.match(script, /elif \[ "\$PLACEHOLDER_SECRET" = true \]; then/);
   assert.doesNotMatch(
     script,
@@ -310,4 +454,28 @@ test("getTier1Templates pins workflow ref and does not change bootstrap presets"
   assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1/);
   const python = getBootstrapTemplates("python-local");
   assert.match(python[".github/workflows/planner.yml"], /@v1/);
+});
+
+test("release/tier1 on disk matches getTier1ReleaseTemplates and SHA256SUMS", () => {
+  const expected = getTier1ReleaseTemplates();
+  for (const [name, content] of Object.entries(expected)) {
+    assert.equal(readFileSync(join(REPO_ROOT, "release/tier1", name), "utf8"), content);
+  }
+  const sumsPath = join(REPO_ROOT, "release/tier1/SHA256SUMS");
+  const sums = readFileSync(sumsPath, "utf8");
+  const names = [
+    "agent-factory.yml",
+    "code-fix.yml",
+    "install.sh",
+    "planner-revise.yml",
+    "planner.yml",
+    "pr-review.yml",
+    "trigger-coder.yml",
+  ] as const;
+  for (const name of names) {
+    const path = name === "install.sh" ? COMMITTED_INSTALL : join(REPO_ROOT, "release/tier1", name);
+    const digest = createHash("sha256").update(readFileSync(path, "utf8")).digest("hex");
+    const line = sums.split("\n").find((row) => row.endsWith(`  ${name}`));
+    assert.equal(line, `${digest}  ${name}`);
+  }
 });

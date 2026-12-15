@@ -88,6 +88,41 @@ export function listTier1TemplatePaths(): readonly string[] {
   return TIER1_TEMPLATE_PATHS;
 }
 
+const TIER1_GEMINI_CODE_FIX_BLOCK = `  code:
+    provider: gemini_cli
+  fix:
+    provider: gemini_cli`;
+
+/**
+ * Unfilled Tier 1 templates for GitHub Release assets (flat filenames, fill tokens).
+ */
+export function getTier1ReleaseTemplates(): Record<string, string> {
+  const filled = getTier1Templates({
+    ref: "__AF_WORKFLOW_REF__",
+    provider: "gemini",
+    model: "__AF_MODEL__",
+    runtime: "none",
+  });
+
+  let agentFactory = filled[".agent-factory.yml"];
+  agentFactory = agentFactory.replace(TIER1_GEMINI_CODE_FIX_BLOCK, "  __AF_CODE_FIX_STAGES__");
+  agentFactory = agentFactory.replace(/provider: gemini/g, "provider: __AF_PROVIDER__");
+
+  const prReview = filled[".github/workflows/pr-review.yml"].replace(
+    /runtime: none/,
+    "runtime: __AF_RUNTIME__",
+  );
+
+  return {
+    "agent-factory.yml": agentFactory,
+    "code-fix.yml": filled[".github/workflows/code-fix.yml"],
+    "planner-revise.yml": filled[".github/workflows/planner-revise.yml"],
+    "planner.yml": filled[".github/workflows/planner.yml"],
+    "pr-review.yml": prReview,
+    "trigger-coder.yml": filled[".github/workflows/trigger-coder.yml"],
+  };
+}
+
 const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
 const FACTORY_WORKFLOW_REF = "v1";
 

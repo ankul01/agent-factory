@@ -12,18 +12,18 @@ Run the full Agent Factory pipeline—plan, revise, code, review, and fix—usin
 
 ### 2. Install into your repository
 
-Replace the host with your Agent Factory deployment (default public control plane shown).
+Install from the published GitHub Release (`install.sh` always pins caller workflows to `@v1.0.1`, not `@v1`).
 
 ```bash
 # Interactive (default provider: gemini)
-curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO
+curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO
 
 # Non-interactive + API key from your shell (never pass the key as a CLI flag)
 export GEMINI_API_KEY="…"
-curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO --yes --key-env GEMINI_API_KEY
+curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --key-env GEMINI_API_KEY
 
 # Zero-friction: no key at install time (placeholder secret slot + same Stage 8 reminder)
-curl -fsSL https://agent-factory-weld.vercel.app/install.sh | sh -s -- --repo OWNER/REPO --yes --placeholder-secret
+curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --placeholder-secret
 ```
 
 > **Optional:** Password managers (`pass`, 1Password CLI, etc.) can pipe into `sh -s -- --key-stdin`; this is advanced and not required for Tier 1.

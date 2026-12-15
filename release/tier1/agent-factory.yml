@@ -1,0 +1,14 @@
+archetype: general
+deploy_mode: local
+protected_paths:
+  - ".github/workflows/**"
+  - ".agent-factory.yml"
+plan_dir: docs/plans
+stages:
+  plan:
+    provider: __AF_PROVIDER__
+    model: __AF_MODEL__
+  review:
+    provider: __AF_PROVIDER__
+    model: __AF_MODEL__
+  __AF_CODE_FIX_STAGES__

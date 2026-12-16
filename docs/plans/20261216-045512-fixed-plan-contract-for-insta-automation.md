@@ -132,7 +132,7 @@ Do not add `owned_paths` entries for `.github/workflows/**`, `src/db/schema.ts`,
 | 7. Sidecar-only plan diffs are reviewed; workflow files stay untouched | 7, 14 | `engine/tests/test_plan_review.py` |
 | 8. Warnings are `[P1]`; invalid manifests are `[P0]` with no LLM call; a missing sidecar is silent | 7, 17 | `engine/tests/test_plan_review.py` |
 | 9. Feature branch names match `matchFeatureBranch` | 8, 18 | `src/lib/status.test.ts` |
-| 10. RF-01 through RF-06 fixtures normalize to one task | 12, 19 | `engine/tests/test_dag.py`, `src/lib/plan-manifest-normalize.test.ts` |
+| 10. RF-01 through RF-06 fixtures normalize to one task | 12, 19 | `engine/tests/test_dag.py`, and add new file `src/lib/plan-manifest-normalize.test.ts` |
 | Supersede prompt-and-reject (PR #90) | 1, non-goal on planner prompt | Legacy fixtures parse in `test_dag.py` |
 
 ## 5. Verification, Risks & Rollback

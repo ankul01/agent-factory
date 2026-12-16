@@ -1,0 +1,34 @@
+{
+  "plan_id": "20260101-000000-two-wave-legacy",
+  "slug": "two-wave-legacy",
+  "requirement_ref": "TW-01",
+  "waves": [
+    {
+      "wave": 1,
+      "tasks": [
+        {
+          "id": "task-wave1",
+          "title": "Wave one task",
+          "type": "general",
+          "description": "First wave work.",
+          "depends_on": [],
+          "owned_paths": ["src/wave1/"],
+          "protected_paths": [".github/workflows/**"]
+        }
+      ]
+    },
+    {
+      "wave": 2,
+      "tasks": [
+        {
+          "id": "task-wave2",
+          "title": "Wave two task",
+          "type": "general",
+          "description": "Second wave work.",
+          "depends_on": [],
+          "owned_paths": ["src/wave2/"]
+        }
+      ]
+    }
+  ]
+}

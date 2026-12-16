@@ -13,6 +13,7 @@ from factory_engine.coders.base import CoderResult
 from factory_engine.coders.router import CoderRouter
 from factory_engine.stages.trigger_coder import (
     CURSOR_AGENTS_URL,
+    PLAN_MANIFEST_SIDECAR_ERROR_PREFIX,
     CoderTriggerError,
     resolve_approved_plan,
     run_trigger_coder,
@@ -737,6 +738,172 @@ def test_run_trigger_coder_falls_back_to_single_agent_on_ineligible_manifest(
     assert cursor_route.call_count == 1
     payload = json.loads(cursor_route.calls[0].request.content.decode("utf-8"))
     assert payload["name"] == f"Implement {plan_id}"
+    assert result.cursor_agent_id == "bc_single"
+    assert result.dispatched_tasks == []
+
+
+@respx.mock
+def test_run_trigger_coder_normalizes_legacy_rf_style_single_task_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    fixture = (
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "legacy_sidecars"
+        / "rf-01-python-package-scaffold.plan.json"
+    )
+    raw = json.loads(fixture.read_text(encoding="utf-8"))
+    plan_id = str(raw["plan_id"])
+
+    target_dir = tmp_path / "target"
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    (plan_dir / f"{plan_id}.md").write_text(
+        "---\nrequirement: Full RF-01 requirement\n---\n",
+        encoding="utf-8",
+    )
+    shutil.copy(fixture, plan_dir / f"{plan_id}.plan.json")
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_single"}, "run": {"id": "run_single"}},
+        )
+    )
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="deadbeef",
+        head_ref=f"plan/{plan_id}",
+    )
+
+    assert cursor_route.call_count == 1
+    assert result.cursor_agent_id == "bc_single"
+    assert result.dispatched_tasks == []
+
+
+@respx.mock
+def test_run_trigger_coder_invalid_sidecar_raises_coder_trigger_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    plan_id = "20261128-120000-invalid-sidecar"
+    (plan_dir / f"{plan_id}.md").write_text("# Plan\n", encoding="utf-8")
+    (plan_dir / f"{plan_id}.plan.json").write_text(
+        json.dumps(
+            {
+                "plan_id": plan_id,
+                "slug": "invalid-sidecar",
+                "requirement": "x",
+                "tasks": [
+                    {
+                        "id": "task-only",
+                        "title": "Only task",
+                        "type": "not-valid",
+                        "description": "Do the work.",
+                        "depends_on": [],
+                        "owned_paths": ["src/"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_should_not_run"}, "run": {"id": "run_x"}},
+        )
+    )
+
+    with pytest.raises(CoderTriggerError) as exc_info:
+        run_trigger_coder(
+            target_dir=target_dir,
+            factory_dir=tmp_path,
+            cursor_api_key="cur_key",
+            repo="ankul01/agent-factory",
+            repo_url="https://github.com/ankul01/agent-factory",
+            merge_commit_sha="deadbeef",
+            head_ref=f"plan/{plan_id}",
+        )
+
+    message = str(exc_info.value)
+    assert PLAN_MANIFEST_SIDECAR_ERROR_PREFIX in message
+    assert "tasks.0.type" in message
+    assert cursor_route.call_count == 0
+
+
+@respx.mock
+def test_run_trigger_coder_accepts_valid_single_task_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    plan_id = "20261128-120000-single-sidecar"
+    (plan_dir / f"{plan_id}.md").write_text("# Plan\n", encoding="utf-8")
+    (plan_dir / f"{plan_id}.plan.json").write_text(
+        json.dumps(
+            {
+                "plan_id": plan_id,
+                "slug": "single-sidecar",
+                "requirement": "Single-task plan with valid sidecar",
+                "tasks": [
+                    {
+                        "id": "task-only",
+                        "title": "Only task",
+                        "type": "general",
+                        "description": "Do the work.",
+                        "depends_on": [],
+                        "owned_paths": ["src/"],
+                        "skills": [],
+                        "acceptance_criteria": ["Done"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_single"}, "run": {"id": "run_single"}},
+        )
+    )
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="deadbeef",
+        head_ref=f"plan/{plan_id}",
+    )
+
+    assert cursor_route.call_count == 1
     assert result.cursor_agent_id == "bc_single"
     assert result.dispatched_tasks == []
 

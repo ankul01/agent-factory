@@ -14,8 +14,8 @@ import respx
 from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
-from factory_engine.stages.planner import run_plan
-from factory_engine.stages.planner_revise import run_revise
+from factory_engine.stages.planner import build_cursor_plan_prompt, run_plan
+from factory_engine.stages.planner_revise import build_cursor_revise_prompt, run_revise
 
 
 def _init_git_repo(repo_dir: Path) -> None:
@@ -125,7 +125,8 @@ def test_planner_dispatches_cursor_on_seeded_plan_pr_with_plan_model(
     assert "Add due dates to tasks" in sent["prompt"]["text"]
     assert "docs/plans/" in sent["prompt"]["text"]
     assert ".plan.json" in sent["prompt"]["text"]
-    assert "depends_on: []" in sent["prompt"]["text"]
+    assert "PlanManifest" in sent["prompt"]["text"]
+    assert "requirement_ref" in sent["prompt"]["text"]
 
     gh.create_pull_request.assert_called_once()
     assert gh.create_pull_request.call_args.kwargs["head"].startswith("plan/")
@@ -324,3 +325,42 @@ def test_planner_revise_dispatches_cursor_onto_existing_pr_branch_and_comments(
     assert result.route_name == "cursor"
     assert result.branch_name == head_ref
     assert result.comment_url == "https://github.com/ankul01/task-manager/pull/15#issuecomment-1"
+    assert "PlanManifest" in sent["prompt"]["text"]
+    assert "requirement_ref" in sent["prompt"]["text"]
+    assert "Forbidden" in sent["prompt"]["text"]
+
+
+def test_build_cursor_plan_prompt_includes_plan_manifest_schema_contract() -> None:
+    prompt = build_cursor_plan_prompt(
+        system_prompt="SYS",
+        user_prompt="USER",
+        rel_plan_path="docs/plans/20260101-000000-feature.md",
+        rel_manifest_path="docs/plans/20260101-000000-feature.plan.json",
+        plan_id="20260101-000000-feature",
+        slug="feature",
+        created_at="2026-01-01T00:00:00Z",
+        requirement="Implement the feature end to end",
+    )
+    assert "PlanManifest" in prompt
+    assert "plan_id" in prompt
+    assert "requirement_ref" in prompt
+    assert "top-level `waves`" in prompt or "`waves`" in prompt
+    assert "Forbidden" in prompt
+    assert "task-api" in prompt
+    assert "Implement the feature end to end" in prompt
+
+
+def test_build_cursor_revise_prompt_includes_plan_manifest_schema_contract() -> None:
+    prompt = build_cursor_revise_prompt(
+        system_prompt="SYS",
+        user_prompt="USER",
+        rel_plan_path="docs/plans/20260101-000000-feature.md",
+        rel_manifest_path="docs/plans/20260101-000000-feature.plan.json",
+        plan_id="20260101-000000-feature",
+        slug="feature",
+        requirement="Keep full requirement text in the sidecar",
+    )
+    assert "PlanManifest" in prompt
+    assert "requirement_ref" in prompt
+    assert "Forbidden" in prompt
+    assert "flat `tasks`" in prompt or "top-level `tasks`" in prompt

@@ -21,7 +21,12 @@ from factory_engine.cursor.client import (
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.planning.dag import PlanManifest, PlanTask
+from factory_engine.planning.manifest_sidecar import (  # noqa: F401
+    PLAN_MANIFEST_SIDECAR_ERROR_PREFIX,
+    try_load_multi_task_manifest,
+)
 from factory_engine.prompts.loader import load_prompts, load_skill
+from factory_engine.stages.plan_review import extract_requirement_text
 from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
@@ -204,17 +209,6 @@ def build_coder_prompt(
     return "\n\n".join(parts)
 
 
-def _load_plan_manifest_if_multi_task(full_plan_path: Path) -> PlanManifest | None:
-    """Load companion `<plan_id>.plan.json` if it exists and has > 1 task."""
-    manifest_path = full_plan_path.with_suffix(".plan.json")
-    if not manifest_path.is_file():
-        return None
-    manifest = PlanManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
-    if len(manifest.tasks) <= 1:
-        return None
-    return manifest
-
-
 def _check_parallel_eligibility(manifest: PlanManifest, max_parallel: int) -> str | None:
     """
     Verify all tasks can be safely fanned out in parallel without dropping or colliding.
@@ -299,7 +293,34 @@ def run_trigger_coder(
     if router is None:
         router = CoderRouter(routes=resolve_coder_routes(config, "code"))
 
-    manifest = _load_plan_manifest_if_multi_task(full_plan_path)
+    requirement_hint = ""
+    if full_plan_path.is_file():
+        requirement_hint = extract_requirement_text(
+            full_plan_path.read_text(encoding="utf-8"),
+            pr_body,
+        )
+
+    try:
+        manifest = try_load_multi_task_manifest(
+            full_plan_path,
+            requirement_hint=requirement_hint,
+        )
+    except ValueError as exc:
+        err_msg = str(exc)
+        if not dry_run:
+            _send_coding_callback(
+                repo=repo,
+                slug=slug,
+                status="FAILED",
+                plan_path=rel_plan_path,
+                merge_commit_sha=merge_sha,
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                gh_run_url=run_url or None,
+                failure_reason=err_msg,
+            )
+        raise CoderTriggerError(err_msg) from exc
+
     if manifest is not None:
         ineligible_reason = _check_parallel_eligibility(manifest, max_parallel)
         if ineligible_reason is not None:

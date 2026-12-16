@@ -12,6 +12,7 @@ import pytest
 from factory_engine.cli import main
 from factory_engine.stages.plan_review import (
     PLAN_STUB_MARKER,
+    collect_sidecar_manifest_findings,
     compute_deterministic_findings,
     extract_requirement_text,
     run_plan_review,
@@ -573,3 +574,60 @@ def test_cli_review_plan_http_error_exits_one(tmp_path: Path) -> None:
             ]
         )
     assert code == 1
+
+
+def test_collect_sidecar_manifest_findings_p1_for_legacy_shape(tmp_path: Path) -> None:
+    fixture = (
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "legacy_sidecars"
+        / "rf-05-visual-qa.plan.json"
+    )
+    rel = "docs/plans/rf-05.plan.json"
+    dest = tmp_path / rel
+    dest.parent.mkdir(parents=True)
+    dest.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+    findings = collect_sidecar_manifest_findings(
+        [rel],
+        tmp_path,
+        plan_id="20261216-030925-rf-05-automated-visual-qa-strip-instagra",
+        slug="rf-05-automated-visual-qa-strip-instagra",
+        requirement_hint="Full requirement text",
+    )
+    assert any(f.severity == "P1" for f in findings)
+    assert not any(f.severity == "P0" for f in findings)
+
+
+def test_collect_sidecar_manifest_findings_p0_for_invalid_task_type(tmp_path: Path) -> None:
+    rel = "docs/plans/bad.plan.json"
+    dest = tmp_path / rel
+    dest.parent.mkdir(parents=True)
+    dest.write_text(
+        json.dumps(
+            {
+                "plan_id": "bad",
+                "slug": "bad",
+                "requirement": "x",
+                "tasks": [
+                    {
+                        "id": "t1",
+                        "title": "T",
+                        "type": "bogus",
+                        "description": "d",
+                        "depends_on": [],
+                        "owned_paths": ["src/"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    findings = collect_sidecar_manifest_findings(
+        [rel],
+        tmp_path,
+        plan_id="bad",
+        slug="bad",
+        requirement_hint="hint",
+    )
+    assert any(f.severity == "P0" for f in findings)
+    assert any("tasks.0.type" in f.message for f in findings)

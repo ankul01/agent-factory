@@ -21,7 +21,8 @@ from factory_engine.llm.telemetry import (
     append_pr_telemetry_footer,
     build_stage_telemetry,
 )
-from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
+from factory_engine.planning.dag import extract_plan_manifest
+from factory_engine.planning.manifest_sidecar import load_plan_manifest_from_sidecar_file
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.security.secret_scan import (
     format_secret_findings_block,
@@ -237,23 +238,65 @@ def _collect_owned_paths(
         pass
 
     for rel in companion_json_rel_paths:
-        try:
-            raw = _safe_read_plan_file(target_root, rel)
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                manifest = PlanManifest.model_validate(
-                    {
-                        **parsed,
-                        "plan_id": parsed.get("plan_id", plan_id),
-                        "slug": parsed.get("slug", slug),
-                        "requirement": parsed.get("requirement", requirement),
-                    }
-                )
-                for task in manifest.tasks:
-                    owned.extend(task.owned_paths)
-        except (ValueError, OSError, json.JSONDecodeError):
+        sidecar_path = (target_root / rel).resolve()
+        if not sidecar_path.is_relative_to(target_root.resolve()):
             continue
+        try:
+            manifest, _warnings = load_plan_manifest_from_sidecar_file(
+                sidecar_path,
+                plan_id=plan_id,
+                slug=slug,
+                requirement_hint=requirement,
+            )
+        except (ValueError, OSError):
+            continue
+        for task in manifest.tasks:
+            owned.extend(task.owned_paths)
     return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
+
+
+def collect_sidecar_manifest_findings(
+    companion_json_rel_paths: list[str],
+    target_root: Path,
+    plan_id: str,
+    slug: str,
+    requirement_hint: str,
+) -> list[DeterministicFinding]:
+    """Validate companion `.plan.json` files present in the plan PR (missing sidecar is OK)."""
+    findings: list[DeterministicFinding] = []
+    for rel in companion_json_rel_paths:
+        sidecar_path = (target_root / rel).resolve()
+        if not sidecar_path.is_relative_to(target_root.resolve()):
+            findings.append(
+                DeterministicFinding("P0", f"Unsafe companion sidecar path: `{rel}`.")
+            )
+            continue
+        if not sidecar_path.is_file():
+            continue
+        try:
+            _manifest, warnings = load_plan_manifest_from_sidecar_file(
+                sidecar_path,
+                plan_id=plan_id,
+                slug=slug,
+                requirement_hint=requirement_hint,
+            )
+        except ValueError as exc:
+            findings.append(
+                DeterministicFinding(
+                    "P0",
+                    f"Invalid plan manifest sidecar `{rel}`: {exc}",
+                )
+            )
+            continue
+        if warnings:
+            joined = " ".join(warnings)
+            findings.append(
+                DeterministicFinding(
+                    "P1",
+                    f"Legacy plan manifest sidecar `{rel}` normalized with warnings: {joined}",
+                )
+            )
+    return findings
 
 
 def _normalize_repo_path_candidate(candidate: str) -> str:
@@ -704,13 +747,22 @@ def run_plan_review(
         requirement=requirement_text,
     )
     base_tree = _list_base_tree_files(target_path, resolved_base, lister=base_tree_lister)
-    deterministic = compute_deterministic_findings(
-        plan_text=combined_plan_text,
-        changed_files=changed_files,
-        plan_dir=plan_dir,
-        owned_paths=owned_paths,
-        base_tree_files=base_tree,
-        requirement_text=requirement_text,
+    deterministic = collect_sidecar_manifest_findings(
+        companion_json,
+        target_path,
+        plan_id=plan_id,
+        slug=slug,
+        requirement_hint=requirement_text,
+    )
+    deterministic.extend(
+        compute_deterministic_findings(
+            plan_text=combined_plan_text,
+            changed_files=changed_files,
+            plan_dir=plan_dir,
+            owned_paths=owned_paths,
+            base_tree_files=base_tree,
+            requirement_text=requirement_text,
+        )
     )
 
     system_prompt, user_prompt = build_plan_review_prompts(

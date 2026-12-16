@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import os
 import re
@@ -114,6 +115,26 @@ def build_revise_prompts(
     return system_prompt, user_prompt
 
 
+def resolve_requirement_for_cursor_revise(current_plan: str, full_plan_path: Path) -> str:
+    """Requirement text for Cursor revise sidecar instructions (frontmatter, then sidecar)."""
+    from factory_engine.stages.plan_review import extract_requirement_text
+
+    hint = extract_requirement_text(current_plan, None).strip()
+    if hint:
+        return hint
+    sidecar = full_plan_path.with_suffix(".plan.json")
+    if sidecar.is_file():
+        try:
+            parsed = json.loads(sidecar.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return ""
+        if isinstance(parsed, dict):
+            existing = parsed.get("requirement")
+            if isinstance(existing, str) and existing.strip():
+                return existing.strip()
+    return ""
+
+
 def build_cursor_revise_prompt(
     system_prompt: str,
     user_prompt: str,
@@ -130,6 +151,12 @@ def build_cursor_revise_prompt(
         slug=slug,
         requirement=requirement,
     )
+    preserve_req = ""
+    if not requirement.strip():
+        preserve_req = (
+            "When updating the sidecar, preserve the existing `requirement` field unchanged "
+            "unless you are deliberately rewriting scope from the `/revise` feedback.\n"
+        )
     return (
         f"{system_prompt}\n\n"
         f"{user_prompt}\n\n"
@@ -137,6 +164,7 @@ def build_cursor_revise_prompt(
         f"Update ONLY `{rel_plan_path}` (preserving `status: draft`, Clarifying Questions "
         f"with recommended defaults, Scope, Acceptance Criteria, Steps, Verification) "
         f"and `{rel_manifest_path}` when present (for `{plan_id}` / `{slug}`).\n"
+        f"{preserve_req}"
         f"{manifest_rules}\n"
         f"Do not modify any other files in the repository."
     )
@@ -211,6 +239,7 @@ def run_revise(
         raise FileNotFoundError(f"Plan file not found: {rel_plan_path}")
 
     current_plan = full_plan_path.read_text(encoding="utf-8")
+    revise_requirement = resolve_requirement_for_cursor_revise(current_plan, full_plan_path)
     revised_at = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     from factory_engine.primitives import validate_primitives
@@ -265,6 +294,7 @@ def run_revise(
                 rel_manifest_path=rel_manifest_path,
                 plan_id=plan_id,
                 slug=slug,
+                requirement=revise_requirement,
             )
             server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip(
                 "/"
@@ -406,6 +436,7 @@ def run_revise(
             rel_manifest_path=rel_manifest_path,
             plan_id=plan_id,
             slug=slug,
+            requirement=revise_requirement,
         )
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")

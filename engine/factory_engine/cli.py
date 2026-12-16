@@ -15,7 +15,7 @@ from factory_engine.stages.plan_review import PLAN_STUB_MARKER, PlanReviewResult
 from factory_engine.stages.planner import PlanResult, run_plan
 from factory_engine.stages.planner_revise import ReviseResult, run_revise
 from factory_engine.stages.pr_review import PRReviewResult, run_pr_review
-from factory_engine.stages.trigger_coder import run_trigger_coder
+from factory_engine.stages.trigger_coder import CoderTriggerError, run_trigger_coder
 
 
 def _optional_id(cli_value: str | None, env_name: str) -> str | None:
@@ -478,25 +478,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
         pr_number = int(raw_pr) if raw_pr else None
-        result = run_trigger_coder(
-            target_dir=target_dir,
-            factory_dir=factory_dir,
-            cursor_api_key=os.environ.get("CURSOR_API_KEY", ""),
-            repo=repo,
-            repo_url=repo_url,
-            merge_commit_sha=merge_sha,
-            head_ref=args.head_ref if args.head_ref is not None else os.environ.get("HEAD_REF", ""),
-            base_branch=args.base_branch or os.environ.get("BASE_REF") or "main",
-            pr_number=pr_number,
-            pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
-            cursor_model=os.environ.get("CURSOR_MODEL", ""),
-            requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
-            run_url=args.run_url or os.environ.get("RUN_URL", ""),
-            gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
-            dry_run=args.dry_run,
-            max_parallel=args.max_parallel,
-            use_router=not args.no_coder_router,
+        head_ref = (
+            args.head_ref
+            if args.head_ref is not None
+            else os.environ.get("HEAD_REF", "")
         )
+        try:
+            result = run_trigger_coder(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                cursor_api_key=os.environ.get("CURSOR_API_KEY", ""),
+                repo=repo,
+                repo_url=repo_url,
+                merge_commit_sha=merge_sha,
+                head_ref=head_ref,
+                base_branch=args.base_branch or os.environ.get("BASE_REF") or "main",
+                pr_number=pr_number,
+                pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
+                cursor_model=os.environ.get("CURSOR_MODEL", ""),
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
+                dry_run=args.dry_run,
+                max_parallel=args.max_parallel,
+                use_router=not args.no_coder_router,
+            )
+        except CoderTriggerError as exc:
+            print(f"[factory-engine] trigger-coder failed: {exc}", file=sys.stderr)
+            return 1
         print(
             f"[factory-engine] trigger-coder complete: plan_id={result.plan_id} "
             f"agent_id={result.cursor_agent_id}"

@@ -743,7 +743,57 @@ def test_run_trigger_coder_falls_back_to_single_agent_on_ineligible_manifest(
 
 
 @respx.mock
-def test_run_trigger_coder_rejects_drifted_plan_manifest_sidecar(
+def test_run_trigger_coder_normalizes_legacy_rf_style_single_task_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    fixture = (
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "legacy_sidecars"
+        / "rf-01-python-package-scaffold.plan.json"
+    )
+    raw = json.loads(fixture.read_text(encoding="utf-8"))
+    plan_id = str(raw["plan_id"])
+
+    target_dir = tmp_path / "target"
+    plan_dir = target_dir / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    (plan_dir / f"{plan_id}.md").write_text(
+        "---\nrequirement: Full RF-01 requirement\n---\n",
+        encoding="utf-8",
+    )
+    shutil.copy(fixture, plan_dir / f"{plan_id}.plan.json")
+
+    cursor_route = respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"agent": {"id": "bc_single"}, "run": {"id": "run_single"}},
+        )
+    )
+
+    result = run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=tmp_path,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory",
+        repo_url="https://github.com/ankul01/agent-factory",
+        merge_commit_sha="deadbeef",
+        head_ref=f"plan/{plan_id}",
+    )
+
+    assert cursor_route.call_count == 1
+    assert result.cursor_agent_id == "bc_single"
+    assert result.dispatched_tasks == []
+
+
+@respx.mock
+def test_run_trigger_coder_invalid_sidecar_raises_coder_trigger_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -753,38 +803,22 @@ def test_run_trigger_coder_rejects_drifted_plan_manifest_sidecar(
     target_dir = tmp_path / "target"
     plan_dir = target_dir / "docs" / "plans"
     plan_dir.mkdir(parents=True)
-    plan_id = "20261128-120000-drift"
+    plan_id = "20261128-120000-invalid-sidecar"
     (plan_dir / f"{plan_id}.md").write_text("# Plan\n", encoding="utf-8")
     (plan_dir / f"{plan_id}.plan.json").write_text(
         json.dumps(
             {
                 "plan_id": plan_id,
-                "slug": "drift",
-                "requirement_ref": "Add panel",
-                "waves": [
+                "slug": "invalid-sidecar",
+                "requirement": "x",
+                "tasks": [
                     {
-                        "tasks": [
-                            {
-                                "id": "task-api",
-                                "title": "API",
-                                "type": "api",
-                                "description": "Add API",
-                                "depends_on": [],
-                                "owned_paths": ["src/app/api/**"],
-                                "skills": [],
-                                "acceptance_criteria": ["OK"],
-                            },
-                            {
-                                "id": "task-ui",
-                                "title": "UI",
-                                "type": "ui",
-                                "description": "Add UI",
-                                "depends_on": [],
-                                "owned_paths": ["src/components/**"],
-                                "skills": [],
-                                "acceptance_criteria": ["OK"],
-                            },
-                        ]
+                        "id": "task-only",
+                        "title": "Only task",
+                        "type": "not-valid",
+                        "description": "Do the work.",
+                        "depends_on": [],
+                        "owned_paths": ["src/"],
                     }
                 ],
             }
@@ -799,7 +833,7 @@ def test_run_trigger_coder_rejects_drifted_plan_manifest_sidecar(
         )
     )
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(CoderTriggerError) as exc_info:
         run_trigger_coder(
             target_dir=target_dir,
             factory_dir=tmp_path,
@@ -812,10 +846,7 @@ def test_run_trigger_coder_rejects_drifted_plan_manifest_sidecar(
 
     message = str(exc_info.value)
     assert PLAN_MANIFEST_SIDECAR_ERROR_PREFIX in message
-    assert "plan_id, slug, requirement, tasks" in message
-    assert "requirement_ref" in message
-    assert "waves" in message
-    assert f"{plan_id}.plan.json" in message
+    assert "tasks.0.type" in message
     assert cursor_route.call_count == 0
 
 

@@ -253,14 +253,16 @@ def format_cursor_plan_manifest_instructions(
         f"- **`plan_id`:** `{plan_id}`; **`slug`:** `{slug}`.\n"
         f"- **`requirement`:** full requirement text (not a short label alone), e.g. the "
         f"substance of the workflow requirement / plan frontmatter: {req_hint}\n"
-        f"- **`tasks`:** flat array of `PlanTask` objects; **no** top-level `waves` key. "
+        f"- **`tasks`:** flat array of `PlanTask` objects (one task is valid; use as many as "
+        f"the plan needs); **no** top-level `waves` key. "
         f"Wave-1 scheduling uses `depends_on: []` on tasks, not a nested `waves` envelope.\n"
         f"- **Forbidden:** `requirement_ref`, top-level `waves`, or nesting tasks only under "
         f"`waves` instead of top-level `tasks`.\n"
         f"- **Valid `type` values:** `ui`, `api`, `db`, `engine`, `infra`, `general`.\n"
         f"- The sidecar at `{rel_manifest_path}` must validate against `PlanManifest` "
         f"(`PlanManifest.model_validate_json`).\n"
-        f"Minimal shape (replace placeholders; include all four top-level fields):\n"
+        f"Minimal shape (replace `<plan_id>`, `<slug>`, and `<full requirement text>` "
+        f"with the real values above; include all four top-level fields):\n"
         f"```json\n{_CURSOR_PLAN_MANIFEST_TASK_EXAMPLE}\n```"
     )
 

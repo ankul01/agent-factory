@@ -2,7 +2,7 @@
 plan_id: 20261216-045512-fixed-plan-contract-for-insta-automation
 status: draft
 created_at: 2026-12-16T04:55:12Z
-revised_at: 2026-12-16T05:10:13Z
+revised_at: 2026-12-16T05:33:09Z
 ---
 
 > **Human Review Required:** This plan is a draft. Review the scope, acceptance criteria, and implementation steps, then approve or request another `/revise` before coding starts.

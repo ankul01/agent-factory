@@ -92,7 +92,7 @@ Flow this plan locks in: an issue becomes a requirement filed in this repo, `fac
 
 - Unknown top-level keys and missing `owned_paths` warn and continue. They do not raise.
 - `protected_paths` never becomes an ownership grant.
-- Malformed `waves`, invalid JSON, duplicate ids, and cycles still fail validation. `run_plan` / `run_revise` keep the current behavior of logging `ignoring invalid plan-manifest block` and committing the markdown without a sidecar when `extract_plan_manifest` raises. `run_plan_review` does not ignore those failures on a companion file (criterion 8).
+- A manifest with neither `tasks` nor `waves` fails after normalization the same way as an empty wave: `ValueError` in Python, a throw in TypeScript, and a `[P0]` in plan review. Malformed `waves`, invalid JSON, duplicate ids, and cycles still fail validation. `run_plan` / `run_revise` keep the current behavior of logging `ignoring invalid plan-manifest block` and committing the markdown without a sidecar when `extract_plan_manifest` raises. `run_plan_review` does not ignore those failures on a companion file (criterion 8).
 - A second identical read produces the same manifest and may log the same warning (pure function, no dedupe store).
 - Stale or duplicate plan-review deliveries only add another PR comment. They do not merge, approve, or write `coding_tasks`.
 - Upstream GitHub `401` / `403` / `404` / `422` on the manifest route stay on the paths above. The route does not parse the body before `manifestQuerySchema` succeeds.

@@ -1,0 +1,39 @@
+{
+  "plan_id": "20261216-045512-fixed-plan-contract-for-insta-automation",
+  "slug": "fixed-plan-contract-for-insta-automation",
+  "requirement": "Every coding task executes against one approved plan document. Read legacy .plan.json at load time with deprecation warnings: do not map protected_paths to owned_paths, preserve wave order by adding cross-wave depends_on, strip unknown top-level keys such as depends_on_plan and integration_prerequisite and name each dropped key, and let frontmatter requirement text replace an RF reference. Feature branches must contain the plan id. Plan review runs for every plan push that changes the plan contract. This supersedes the PR #90 prompt-and-reject approach.",
+  "tasks": [
+    {
+      "id": "task-plan-contract",
+      "title": "Normalize legacy plan manifests at read time",
+      "type": "engine",
+      "description": "Add normalize_legacy_plan_manifest and load_plan_manifest_dict in engine/factory_engine/planning/dag.py and use them from extract_plan_manifest, trigger_coder._load_plan_manifest_if_multi_task, and plan_review._collect_owned_paths. Flatten waves[].tasks by appending cross-wave depends_on, leave missing owned_paths empty, drop protected_paths without copying it, drop unknown top-level keys and list them in a warning, and replace an RF-only requirement from frontmatter text. Mirror the same function in src/app/api/plans/_schemas.ts and call it from GET src/app/api/plans/manifest/route.ts without changing HTTP status codes or the success body. Name feature branches feature/<plan_id> or feature/<plan_id>-task-<task_id> in prepare_branch, and fail the coding callback when a non-empty returned branch omits the plan id. Teach run_plan_review to review sidecar-only plan diffs. Do not edit .github/workflows/**, src/db/schema.ts, src/proxy.ts, or .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/planning/dag.py",
+        "engine/factory_engine/planning/__init__.py",
+        "engine/factory_engine/stages/trigger_coder.py",
+        "engine/factory_engine/stages/plan_review.py",
+        "engine/factory_engine/coders/git_ops.py",
+        "engine/factory_engine/coders/gemini_cli.py",
+        "engine/factory_engine/coders/custom_cli.py",
+        "engine/tests/test_dag.py",
+        "engine/tests/test_git_ops.py",
+        "engine/tests/test_plan_review.py",
+        "src/app/api/plans/_schemas.ts",
+        "src/app/api/plans/manifest/route.ts",
+        "src/lib/plan-manifest-normalize.test.ts"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Feature branches from prepare_branch contain the plan id; a non-empty coder branch without that id records FAILED and raises CoderTriggerError; fix mode still uses pr_head_ref",
+        "Legacy waves, missing owned_paths, protected_paths, and unknown top-level keys normalize with deprecation warnings and do not raise",
+        "protected_paths is never copied into owned_paths",
+        "Flattened waves keep order and add cross-wave depends_on; an empty wave raises",
+        "depends_on_plan and integration_prerequisite are stripped and named in the warning",
+        "An RF-only requirement is replaced by frontmatter text; a full requirement string is kept",
+        "run_plan_review reviews a plan/* diff that only changes the companion .plan.json and still skips diffs outside plan_dir and seed stubs"
+      ]
+    }
+  ]
+}

@@ -14,6 +14,14 @@ const RF03_PATH = join(
 );
 const RF03_BYTES = readFileSync(RF03_PATH, "utf8");
 
+function restoreGithubPat(priorPat: string | undefined) {
+  if (priorPat === undefined) {
+    delete process.env.GITHUB_PAT;
+  } else {
+    process.env.GITHUB_PAT = priorPat;
+  }
+}
+
 test("GET manifest normalizes rf-03 and fills plan_id and slug from planPath", async () => {
   const priorPat = process.env.GITHUB_PAT;
   process.env.GITHUB_PAT = "test-pat";
@@ -50,13 +58,9 @@ test("GET manifest normalizes rf-03 and fills plan_id and slug from planPath", a
     const owned = (body.manifest.tasks[0] as { owned_paths: string[] }).owned_paths;
     assert.equal(owned.includes(".github/workflows/**"), false);
   } finally {
+    restoreGithubPat(priorPat);
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
-    if (priorPat === undefined) {
-      delete process.env.GITHUB_PAT;
-    } else {
-      process.env.GITHUB_PAT = priorPat;
-    }
   }
 });
 
@@ -100,13 +104,63 @@ test("GET manifest keeps non-empty JSON plan_id and slug", async () => {
     assert.equal(body.manifest.plan_id, "custom-plan-id");
     assert.equal(body.manifest.slug, "custom-slug");
   } finally {
+    restoreGithubPat(priorPat);
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
-    if (priorPat === undefined) {
-      delete process.env.GITHUB_PAT;
-    } else {
-      process.env.GITHUB_PAT = priorPat;
+  }
+});
+
+test("GET manifest invalid after normalization returns scrubbed 422 details", async () => {
+  const priorPat = process.env.GITHUB_PAT;
+  process.env.GITHUB_PAT = "test-pat";
+  setRequireAuthSessionForTests(async () => ({
+    sub: "tester",
+    exp: Date.now() + 60_000,
+  }));
+  const json = JSON.stringify({
+    requirement: "need",
+    tasks: [
+      {
+        id: "t",
+        title: "T",
+        type: "not-a-valid-type",
+        description: "d",
+        depends_on: [],
+        owned_paths: [],
+        skills: [],
+        acceptance_criteria: [],
+      },
+    ],
+  });
+  setFetchGithubForTests(async () => ({
+    timedOut: false,
+    response: new Response(json, { status: 200 }),
+  }));
+
+  try {
+    const url = new URL("http://localhost/api/plans/manifest");
+    url.searchParams.set("owner", "o");
+    url.searchParams.set("repo", "r");
+    url.searchParams.set("planPath", "docs/plans/x.md");
+    url.searchParams.set("ref", "main");
+    const res = await GET(new Request(url));
+    assert.equal(res.status, 422);
+    const body = (await res.json()) as {
+      error: string;
+      details: Array<Record<string, string>>;
+    };
+    assert.equal(body.error, "Plan manifest failed validation");
+    assert.ok(Array.isArray(body.details));
+    for (const item of body.details) {
+      assert.equal(Object.keys(item).sort().join(","), "loc,msg");
+      assert.equal("input" in item, false);
     }
+    const serialized = JSON.stringify(body.details);
+    assert.equal(serialized.includes("input_value"), false);
+  } finally {
+    restoreGithubPat(priorPat);
+    setRequireAuthSessionForTests(null);
+    setFetchGithubForTests(null);
   }
 });
 
@@ -134,55 +188,8 @@ test("GET manifest invalid JSON returns 422 without details", async () => {
     assert.equal(body.error, "Plan manifest is not valid JSON");
     assert.equal(body.details, undefined);
   } finally {
+    restoreGithubPat(priorPat);
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
-    if (priorPat === undefined) {
-      delete process.env.GITHUB_PAT;
-    } else {
-      process.env.GITHUB_PAT = priorPat;
-    }
-  }
-});
-
-test("GET manifest invalid after normalization returns scrubbed 422 details", async () => {
-  const priorPat = process.env.GITHUB_PAT;
-  process.env.GITHUB_PAT = "test-pat";
-  setRequireAuthSessionForTests(async () => ({
-    sub: "tester",
-    exp: Date.now() + 60_000,
-  }));
-  const body = JSON.stringify({
-    requirement: "need",
-    waves: [],
-  });
-  setFetchGithubForTests(async () => ({
-    timedOut: false,
-    response: new Response(body, { status: 200 }),
-  }));
-
-  try {
-    const url = new URL("http://localhost/api/plans/manifest");
-    url.searchParams.set("owner", "o");
-    url.searchParams.set("repo", "r");
-    url.searchParams.set("planPath", "docs/plans/x.md");
-    url.searchParams.set("ref", "main");
-    const res = await GET(new Request(url));
-    assert.equal(res.status, 422);
-    const json = (await res.json()) as {
-      details?: Array<{ loc: string | number | (string | number)[]; msg: string; input?: unknown }>;
-    };
-    assert.ok(json.details && json.details.length > 0);
-    for (const issue of json.details) {
-      assert.equal(issue.input, undefined);
-      assert.ok(issue.msg);
-    }
-  } finally {
-    setRequireAuthSessionForTests(null);
-    setFetchGithubForTests(null);
-    if (priorPat === undefined) {
-      delete process.env.GITHUB_PAT;
-    } else {
-      process.env.GITHUB_PAT = priorPat;
-    }
   }
 });

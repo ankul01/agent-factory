@@ -19,6 +19,7 @@ import {
   extractCursorTrackingUrl,
   isDeployWorkflow,
   isRequirementStatus,
+  codingPrCarriesPlanId,
   matchFeatureBranch,
   matchPlanBranch,
   matchPlanReferenceInBody,
@@ -299,6 +300,53 @@ export async function handlePullRequestWebhook(db: AppDb, payload: unknown): Pro
   }
 
   const applyCodingPr = async (req: RequirementRow, latestPlan: PlanRunRow | null) => {
+    const storedPlanId = latestPlan?.planId;
+    if (storedPlanId && storedPlanId.trim() !== "") {
+      if (!codingPrCarriesPlanId(headRef, pr.body, req.slug, storedPlanId)) {
+        const failureReason = `Coding PR head does not contain plan id '${storedPlanId}' and the body does not reference docs/plans/${storedPlanId}.md`;
+        const [existingTask] = await db
+          .select()
+          .from(codingTasks)
+          .where(
+            and(
+              eq(codingTasks.requirementId, req.id),
+              eq(codingTasks.featureSlug, req.slug),
+            ),
+          )
+          .limit(1);
+
+        if (
+          existingTask?.status !== "MERGED" &&
+          existingTask?.status !== "COMPLETED"
+        ) {
+          await db
+            .insert(codingTasks)
+            .values({
+              requirementId: req.id,
+              planRunId: latestPlan?.id ?? null,
+              featureSlug: req.slug,
+              branchName: headRef,
+              prNumber: pr.number,
+              prUrl: pr.html_url,
+              status: "FAILED",
+              failureReason,
+            })
+            .onConflictDoUpdate({
+              target: [codingTasks.requirementId, codingTasks.featureSlug],
+              set: {
+                branchName: headRef,
+                prNumber: pr.number,
+                prUrl: pr.html_url,
+                status: "FAILED",
+                failureReason,
+                updatedAt: new Date(),
+              },
+            });
+        }
+        return `failed coding PR #${pr.number} for ${req.slug}: missing plan id reference`;
+      }
+    }
+
     await db
       .insert(codingTasks)
       .values({

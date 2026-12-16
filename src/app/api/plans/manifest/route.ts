@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server";
 import { requireAuthSession } from "@/lib/auth";
-import { fetchGithub } from "../_github";
+import { fetchGithub as defaultFetchGithub } from "../_github";
 import {
   companionPlanJsonPath,
   manifestQuerySchema,
+  normalizePlanManifestPayload,
+  planIdFromPlanPath,
   planManifestSchema,
+  scrubNormalizerErrorMessage,
+  scrubZodIssues,
+  slugFromPlanId,
 } from "../_schemas";
+import {
+  resolveFetchGithub,
+  resolveRequireAuthSession,
+} from "@/lib/plan-manifest-route-deps";
 
 export async function GET(request: Request) {
-  const session = await requireAuthSession();
+  const session = await resolveRequireAuthSession(requireAuthSession);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -42,6 +51,8 @@ export async function GET(request: Request) {
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
+
+  const fetchGithub = resolveFetchGithub(defaultFetchGithub);
 
   try {
     const { response, timedOut } = await fetchGithub(
@@ -78,12 +89,42 @@ export async function GET(request: Request) {
       );
     }
 
-    const validated = planManifestSchema.safeParse(json);
+    let normalized: Record<string, unknown>;
+    try {
+      const normalizedResult = normalizePlanManifestPayload(json, "");
+      normalized = normalizedResult.value;
+      for (const warning of normalizedResult.warnings) {
+        console.warn(warning);
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Invalid plan manifest";
+      return NextResponse.json(
+        {
+          error: "Plan manifest failed validation",
+          details: [scrubNormalizerErrorMessage(message)],
+        },
+        { status: 422 },
+      );
+    }
+
+    const pathPlanId = planIdFromPlanPath(planPath);
+    const jsonPlanId = normalized.plan_id;
+    if (typeof jsonPlanId !== "string" || !jsonPlanId.trim()) {
+      normalized.plan_id = pathPlanId;
+    }
+    const jsonSlug = normalized.slug;
+    const effectivePlanId =
+      typeof normalized.plan_id === "string" ? normalized.plan_id : pathPlanId;
+    if (typeof jsonSlug !== "string" || !jsonSlug.trim()) {
+      normalized.slug = slugFromPlanId(effectivePlanId);
+    }
+
+    const validated = planManifestSchema.safeParse(normalized);
     if (!validated.success) {
       return NextResponse.json(
         {
           error: "Plan manifest failed validation",
-          details: validated.error.flatten(),
+          details: scrubZodIssues(validated.error.issues),
         },
         { status: 422 },
       );

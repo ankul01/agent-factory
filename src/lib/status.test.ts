@@ -5,6 +5,7 @@ import {
   classifyWorkflowStage,
   extractCursorTrackingUrl,
   isDeployWorkflow,
+  codingPrCarriesPlanId,
   matchFeatureBranch,
   matchPlanBranch,
   matchPlanReferenceInBody,
@@ -34,6 +35,72 @@ test("SLUG_REGEX enforces <=40 char kebab-case and slugifyTitle truncates cleanl
   const longSlug = slugifyTitle("Add a very long feature title that exceeds forty characters easily");
   assert.ok(longSlug.length <= 40);
   assert.equal(SLUG_REGEX.test(longSlug), true);
+});
+
+const PLAN_ID = "20261216-045512-fixed-plan-contract-for-insta-automation";
+const PLAN_SLUG = "fixed-plan-contract-for-insta-automation";
+
+test("fixed plan contract feature branches match plan id and slug guards", () => {
+  assert.equal(
+    matchFeatureBranch(
+      `feature/${PLAN_ID}`,
+      PLAN_SLUG,
+      PLAN_ID,
+    ),
+    true,
+  );
+  assert.equal(
+    matchFeatureBranch(
+      `feature/${PLAN_ID}-task-task-plan-contract`,
+      PLAN_SLUG,
+      PLAN_ID,
+    ),
+    true,
+  );
+  assert.equal(matchFeatureBranch(`feature/${PLAN_ID}`, "auth", PLAN_ID), false);
+  assert.equal(
+    matchFeatureBranch(`feature/${PLAN_SLUG}`, PLAN_SLUG, PLAN_ID),
+    true,
+  );
+  assert.equal(
+    codingPrCarriesPlanId(`feature/${PLAN_ID}`, null, PLAN_SLUG, PLAN_ID),
+    true,
+  );
+  assert.equal(
+    codingPrCarriesPlanId(
+      "feature/ai-abc",
+      `Implements docs/plans/${PLAN_ID}.md`,
+      PLAN_SLUG,
+      PLAN_ID,
+    ),
+    true,
+  );
+  assert.equal(
+    codingPrCarriesPlanId(
+      "feature/ai-abc",
+      `Plan: ${PLAN_ID}`,
+      PLAN_SLUG,
+      PLAN_ID,
+    ),
+    false,
+  );
+  assert.equal(
+    codingPrCarriesPlanId(
+      `feature/${PLAN_SLUG}`,
+      null,
+      PLAN_SLUG,
+      PLAN_ID,
+    ),
+    false,
+  );
+  assert.equal(
+    matchFeatureBranch(`feature/${PLAN_SLUG}`, PLAN_SLUG, PLAN_ID),
+    true,
+  );
+  assert.equal(
+    codingPrCarriesPlanId(`feature/${PLAN_SLUG}`, null, PLAN_SLUG, PLAN_ID),
+    false,
+  );
 });
 
 test("anchored branch matching prevents substring collisions", () => {

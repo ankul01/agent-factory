@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codingTasks, deployments, planRuns, projects, requirements } from "@/db/schema";
+import {
+  codingTasks,
+  deployments,
+  planRuns,
+  projects,
+  requirements,
+} from "@/db/schema";
 import { setDeployModeResolverForTests } from "./factory-config";
 import {
   handleDeploymentStatusWebhook,
@@ -208,7 +214,7 @@ test("PR-number fallback matches project-scoped coding task", async () => {
             return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
           }
           if (fromTable === planRuns) {
-            return Promise.resolve([{ id: "plan-1", planId: "p1" }]);
+            return Promise.resolve([{ id: "plan-1", planId: null }]);
           }
           return Promise.resolve([]);
         },
@@ -624,7 +630,7 @@ function makePrFallbackDb(opts: {
             return Promise.resolve([{ id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" }]);
           }
           if (fromTable === planRuns) {
-            return Promise.resolve([{ id: "plan-1", planId: "p1" }]);
+            return Promise.resolve([{ id: "plan-1", planId: null }]);
           }
           return Promise.resolve([]);
         },
@@ -1145,4 +1151,145 @@ test("older deployment failure after DEPLOYED does not regress requirement", asy
     deployment_status: { state: "failure", description: "Older deploy failed" },
   });
   assert.equal(liveReq.status, "DEPLOYED");
+});
+
+const PLAN_CONTRACT_ID =
+  "20261216-045512-fixed-plan-contract-for-insta-automation";
+const PLAN_CONTRACT_SLUG = "fixed-plan-contract-for-insta-automation";
+
+function makeCodingPlanRefDb(opts: {
+  existingStatus?: string;
+  headRef?: string;
+  prBody?: string | null;
+}) {
+  const insertValues: Array<Record<string, unknown>> = [];
+  const updatedReqSets: Array<Record<string, unknown>> = [];
+  let selectCall = 0;
+
+  const mockDb = {
+    select() {
+      selectCall += 1;
+      const callIdx = selectCall;
+      let fromTable: unknown;
+      const chain = {
+        from(table: unknown) {
+          fromTable = table;
+          return chain;
+        },
+        where: () => chain,
+        orderBy: () => chain,
+        limit() {
+          if (callIdx === 1) {
+            return Promise.resolve([
+              { id: 1, repoOwner: "o", repoName: "app", defaultBranch: "main" },
+            ]);
+          }
+          if (fromTable === planRuns) {
+            return Promise.resolve([
+              { id: "plan-1", version: 1, planId: PLAN_CONTRACT_ID },
+            ]);
+          }
+          if (fromTable === codingTasks && opts.existingStatus) {
+            return Promise.resolve([
+              {
+                id: "task-1",
+                requirementId: "req-1",
+                featureSlug: PLAN_CONTRACT_SLUG,
+                status: opts.existingStatus,
+                failureReason: "prior",
+              },
+            ]);
+          }
+          if (fromTable === codingTasks) {
+            return Promise.resolve([]);
+          }
+          return Promise.resolve([]);
+        },
+        then(resolve: (val: unknown) => void) {
+          if (callIdx === 2) {
+            resolve([
+              {
+                id: "req-1",
+                projectId: 1,
+                slug: PLAN_CONTRACT_SLUG,
+                status: "CODING",
+              },
+            ]);
+            return;
+          }
+          resolve([]);
+        },
+      };
+      return chain;
+    },
+    insert() {
+      return {
+        values(row: Record<string, unknown>) {
+          insertValues.push(row);
+          return {
+            onConflictDoUpdate: () => Promise.resolve([]),
+            onConflictDoNothing: () => Promise.resolve([]),
+          };
+        },
+      };
+    },
+    update() {
+      return {
+        set(vals: Record<string, unknown>) {
+          updatedReqSets.push(vals);
+          return { where: () => Promise.resolve() };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof handlePullRequestWebhook>[0];
+
+  const payload = {
+    action: "opened" as const,
+    repository: { name: "app", owner: { login: "o" } },
+    pull_request: {
+      number: 88,
+      html_url: "https://github.com/o/app/pull/88",
+      body: opts.prBody ?? null,
+      state: "open",
+      merged: false,
+      head: {
+        ref: opts.headRef ?? `feature/${PLAN_CONTRACT_SLUG}`,
+        sha: VALID_SHA,
+      },
+    },
+  };
+
+  return { mockDb, payload, insertValues, updatedReqSets };
+}
+
+test("coding PR without plan id reference marks task FAILED and skips IN_REVIEW", async () => {
+  const { mockDb, payload, insertValues, updatedReqSets } = makeCodingPlanRefDb({
+    prBody: `Plan: ${PLAN_CONTRACT_ID}`,
+  });
+
+  const result = await handlePullRequestWebhook(mockDb, payload);
+  assert.match(result, /missing plan id reference/);
+  assert.equal(insertValues[0]?.status, "FAILED");
+  assert.match(String(insertValues[0]?.failureReason), /does not contain plan id/);
+  assert.equal(updatedReqSets.length, 0);
+});
+
+test("coding PR plan id failure does not overwrite MERGED task", async () => {
+  const { mockDb, payload, insertValues } = makeCodingPlanRefDb({
+    existingStatus: "MERGED",
+    prBody: null,
+  });
+
+  await handlePullRequestWebhook(mockDb, payload);
+  assert.equal(insertValues.length, 0);
+});
+
+test("coding PR plan id failure does not overwrite COMPLETED task", async () => {
+  const { mockDb, payload, insertValues } = makeCodingPlanRefDb({
+    existingStatus: "COMPLETED",
+    prBody: null,
+  });
+
+  await handlePullRequestWebhook(mockDb, payload);
+  assert.equal(insertValues.length, 0);
 });

@@ -30,6 +30,9 @@ def test_enforce_protected_paths_immutable_baseline() -> None:
         )
 
 
+_PLAN_ID = "20261216-045512-fixed-plan-contract-for-insta-automation"
+
+
 def test_prepare_branch_feature_sequence() -> None:
     calls: list[list[str]] = []
 
@@ -51,10 +54,89 @@ def test_prepare_branch_feature_sequence() -> None:
         base_branch="main",
         merge_sha="deadbeef",
         pr_head_ref="",
+        plan_id=_PLAN_ID,
     )
-    assert branch.startswith("feature/ai-")
+    assert branch == f"feature/{_PLAN_ID}"
     assert calls[0] == ["fetch", "origin", "main"]
     assert calls[1][:3] == ["checkout", "-B", branch]
+
+
+def test_prepare_branch_feature_with_task_id() -> None:
+    def git_stub(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    branch = git_ops.prepare_branch(
+        git_stub,
+        Path("/tmp/w"),
+        mode="feature",
+        base_branch="main",
+        merge_sha="deadbeef",
+        pr_head_ref="",
+        plan_id=_PLAN_ID,
+        task_id="task-plan-contract",
+    )
+    assert branch == f"feature/{_PLAN_ID}-task-task-plan-contract"
+
+
+def test_prepare_branch_feature_uppercase_task_id_ignored() -> None:
+    def git_stub(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    branch = git_ops.prepare_branch(
+        git_stub,
+        Path("/tmp/w"),
+        mode="feature",
+        base_branch="main",
+        merge_sha="deadbeef",
+        pr_head_ref="",
+        plan_id=_PLAN_ID,
+        task_id="TaskUI",
+    )
+    assert branch == f"feature/{_PLAN_ID}"
+
+
+def test_prepare_branch_feature_blank_plan_id_raises() -> None:
+    def git_stub(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise AssertionError("fetch should not run")
+
+    with pytest.raises(RuntimeError, match="plan_id is required"):
+        git_ops.prepare_branch(
+            git_stub,
+            Path("/tmp/w"),
+            mode="feature",
+            base_branch="main",
+            merge_sha="deadbeef",
+            pr_head_ref="",
+        )
+
+
+def test_prepare_branch_fix_mode_omits_plan_id() -> None:
+    calls: list[list[str]] = []
+
+    def git_stub(
+        _cwd: Path,
+        args: list[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    branch = git_ops.prepare_branch(
+        git_stub,
+        Path("/tmp/w"),
+        mode="fix",
+        base_branch="main",
+        merge_sha="",
+        pr_head_ref="cursor/fix-branch",
+    )
+    assert branch == "cursor/fix-branch"
+
+
+def test_branch_references_plan() -> None:
+    assert git_ops.branch_references_plan(None, _PLAN_ID) is True
+    assert git_ops.branch_references_plan("", _PLAN_ID) is True
+    assert git_ops.branch_references_plan("feature/random-ai", _PLAN_ID) is False
+    assert git_ops.branch_references_plan(f"feature/{_PLAN_ID}", _PLAN_ID) is True
 
 
 def test_apply_json_file_payload_containment(tmp_path: Path) -> None:

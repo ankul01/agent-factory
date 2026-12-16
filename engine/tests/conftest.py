@@ -21,4 +21,5 @@ def default_task_context(tmp_path: Any) -> dict[str, Any]:
         "mode": "feature",
         "base_branch": "main",
         "merge_commit_sha": "abc123",
+        "plan_id": "plan-fixture",
     }

@@ -111,7 +111,7 @@ class GeminiCliCoder:
         merge_sha = str(task_context.get("merge_commit_sha") or "")
         mode = str(task_context.get("mode") or "feature")
         protected_paths = task_context.get("protected_paths") or []
-        plan_id = str(task_context.get("plan_id") or "implementation")
+        plan_id = str(task_context.get("plan_id") or "")
 
         branch_name = git_ops.prepare_branch(
             self._git,
@@ -120,6 +120,8 @@ class GeminiCliCoder:
             base_branch=base_branch,
             merge_sha=merge_sha,
             pr_head_ref=str(task_context.get("pr_head_ref") or ""),
+            plan_id=plan_id,
+            task_id=task_context.get("task_id"),
         )
 
         argv: list[str] = list(cli_cmd)

@@ -110,7 +110,7 @@ def test_run_trigger_coder_running_callback_model_from_result_not_stale_router(
                 agent_id="bc_1",
                 run_id="run_1",
                 tracking_url="https://cursor.com/agents/bc_1",
-                branch_name="cursor/feat",
+                branch_name="feature/20261127-190000-add-tags-cursor-feat",
             )
 
     run_trigger_coder(
@@ -199,7 +199,7 @@ def test_run_trigger_coder_two_task_wave_model_used_per_task(
                 model=model,
                 agent_id=f"bc_{model}",
                 tracking_url=f"https://cursor.com/agents/bc_{model}",
-                branch_name="cursor/wave",
+                branch_name=f"feature/{plan_id}-cursor-wave",
             )
 
     run_trigger_coder(
@@ -244,7 +244,9 @@ def test_run_trigger_coder_legacy_use_router_false_includes_model_used(
                 "agent": {
                     "id": "bc_legacy",
                     "url": "https://cursor.com/agents/bc_legacy",
-                    "target": {"branchName": "cursor/legacy"},
+                    "target": {
+                        "branchName": "feature/20261127-190000-add-tags-cursor-legacy"
+                    },
                 },
                 "run": {"id": "run_legacy"},
             },

@@ -8,10 +8,11 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
+from pydantic import ValidationError
 
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
@@ -21,12 +22,17 @@ from factory_engine.llm.telemetry import (
     append_pr_telemetry_footer,
     build_stage_telemetry,
 )
-from factory_engine.planning.dag import PlanManifest, extract_plan_manifest
+from factory_engine.planning.dag import (
+    PlanManifest,
+    extract_plan_manifest,
+    normalize_legacy_plan_manifest,
+)
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.security.secret_scan import (
     format_secret_findings_block,
     scan_added_diff_lines,
 )
+from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
     ReviewMetrics,
@@ -214,10 +220,96 @@ def _list_base_tree_files(
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+@dataclass(frozen=True)
+class CompanionManifestResult:
+    """Outcome of loading one companion ``.plan.json`` file."""
+
+    rel_path: str
+    manifest: PlanManifest | None = None
+    warnings: list[str] = field(default_factory=list)
+    errors: list[dict[str, str]] = field(default_factory=list)
+
+
+def _companion_markdown_path(companion_rel: str) -> str:
+    if companion_rel.endswith(".plan.json"):
+        return companion_rel[: -len(".plan.json")] + ".md"
+    return companion_rel
+
+
+def _scrub_validation_error(exc: ValidationError) -> list[dict[str, str]]:
+    return [
+        {"loc": ".".join(str(part) for part in err.get("loc", ())), "msg": str(err.get("msg", ""))}
+        for err in exc.errors()
+    ]
+
+
+def _scrub_normalizer_value_error(exc: ValueError) -> dict[str, str]:
+    message = str(exc)
+    if ":" in message:
+        loc, msg = message.split(":", 1)
+        return {"loc": loc.strip(), "msg": msg.strip()}
+    return {"loc": "manifest", "msg": message}
+
+
+def _load_companion_manifest(
+    target_root: Path,
+    rel_path: str,
+    *,
+    plan_text: str,
+    pr_body: str,
+) -> CompanionManifestResult:
+    requirement_override = extract_requirement_text(plan_text, pr_body)
+    try:
+        raw_text = _safe_read_plan_file(target_root, rel_path)
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        return CompanionManifestResult(
+            rel_path=rel_path,
+            errors=[{"loc": rel_path, "msg": exc.msg}],
+        )
+    except OSError as exc:
+        return CompanionManifestResult(
+            rel_path=rel_path,
+            errors=[{"loc": rel_path, "msg": str(exc)}],
+        )
+    if not isinstance(parsed, dict):
+        return CompanionManifestResult(
+            rel_path=rel_path,
+            errors=[{"loc": rel_path, "msg": "Companion manifest must be a JSON object."}],
+        )
+
+    stem = PurePosixPath(rel_path.replace("\\", "/")).stem
+    plan_id = stem
+    slug = extract_slug_from_plan_id(plan_id)
+    try:
+        normalized_payload, warnings = normalize_legacy_plan_manifest(
+            parsed, requirement_override=requirement_override
+        )
+        from factory_engine.planning.dag import _log_manifest_warnings
+
+        _log_manifest_warnings(warnings)
+        json_plan_id = normalized_payload.get("plan_id")
+        if not isinstance(json_plan_id, str) or not json_plan_id.strip():
+            normalized_payload["plan_id"] = plan_id
+        json_slug = normalized_payload.get("slug")
+        if not isinstance(json_slug, str) or not json_slug.strip():
+            normalized_payload["slug"] = slug
+        manifest = PlanManifest.model_validate(normalized_payload)
+    except ValueError as exc:
+        return CompanionManifestResult(
+            rel_path=rel_path, errors=[_scrub_normalizer_value_error(exc)]
+        )
+    except ValidationError as exc:
+        return CompanionManifestResult(
+            rel_path=rel_path, errors=_scrub_validation_error(exc)
+        )
+    return CompanionManifestResult(rel_path=rel_path, manifest=manifest, warnings=warnings)
+
+
 def _collect_owned_paths(
     plan_text: str,
-    companion_json_rel_paths: list[str],
-    target_root: Path,
+    companion_manifests: list[PlanManifest],
+    *,
     plan_id: str,
     slug: str,
     requirement: str,
@@ -236,24 +328,50 @@ def _collect_owned_paths(
     except ValueError:
         pass
 
-    for rel in companion_json_rel_paths:
-        try:
-            raw = _safe_read_plan_file(target_root, rel)
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                manifest = PlanManifest.model_validate(
-                    {
-                        **parsed,
-                        "plan_id": parsed.get("plan_id", plan_id),
-                        "slug": parsed.get("slug", slug),
-                        "requirement": parsed.get("requirement", requirement),
-                    }
-                )
-                for task in manifest.tasks:
-                    owned.extend(task.owned_paths)
-        except (ValueError, OSError, json.JSONDecodeError):
-            continue
+    for manifest in companion_manifests:
+        for task in manifest.tasks:
+            owned.extend(task.owned_paths)
     return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
+
+
+def _collect_companion_rel_paths(
+    *,
+    plan_dir: str,
+    changed_files: list[str],
+    review_md_files: list[str],
+    target_root: Path,
+) -> list[str]:
+    paths: set[str] = set()
+    for path in changed_files:
+        norm = path.replace("\\", "/").removeprefix("./")
+        if norm.endswith(".plan.json") and _is_under_plan_dir(norm, plan_dir):
+            paths.add(norm)
+    for md_path in review_md_files:
+        companion = md_path[: -len(".md")] + ".plan.json" if md_path.endswith(".md") else ""
+        if companion and (target_root / companion).is_file():
+            paths.add(companion.replace("\\", "/"))
+    return sorted(paths)
+
+
+def _format_companion_failure_comment(
+    results: list[CompanionManifestResult],
+) -> str:
+    lines = ["### Deterministic Plan Checks", ""]
+    for result in results:
+        if not result.errors:
+            continue
+        lines.append(f"- **[P0]** `{result.rel_path}`:")
+        for err in result.errors:
+            loc = err.get("loc", "")
+            msg = err.get("msg", "")
+            lines.append(f"  - `{loc}`: {msg}")
+    lines.append("")
+    lines.append("## Automated Plan Review Summary")
+    lines.append("- **Verdict:** `CHANGES_REQUESTED`")
+    lines.append("")
+    lines.append("### Blocking Issues (Must Fix Before Merge)")
+    lines.append("- Companion plan manifest validation failed (see above).")
+    return "\n".join(lines)
 
 
 def _normalize_repo_path_candidate(candidate: str) -> str:
@@ -635,22 +753,13 @@ def run_plan_review(
         for path in changed_files
         if path.endswith(".md") and _is_under_plan_dir(path, plan_dir)
     ]
-    if not plan_md_files:
-        return _skip_result(pr_number, f"no markdown files under {plan_dir!r} in PR diff")
-
     companion_json = [
         path
         for path in changed_files
         if path.endswith(".plan.json") and _is_under_plan_dir(path, plan_dir)
     ]
-
-    plan_text_parts: list[str] = []
-    for rel_md in plan_md_files:
-        content = _safe_read_plan_file(target_path, rel_md)
-        if PLAN_STUB_MARKER in content:
-            return _skip_result(pr_number, "plan file is still the seed stub")
-        plan_text_parts.append(content)
-    combined_plan_text = "\n\n".join(plan_text_parts)
+    if not plan_md_files and not companion_json:
+        return _skip_result(pr_number, f"no markdown files under {plan_dir!r} in PR diff")
 
     effective_run_url = run_url or _default_run_url()
 
@@ -686,6 +795,26 @@ def run_plan_review(
             stage_telemetry=stage_telemetry,
         )
 
+    review_md_files = list(plan_md_files)
+    for companion_rel in companion_json:
+        sibling_md = _companion_markdown_path(companion_rel)
+        if sibling_md not in review_md_files:
+            review_md_files.append(sibling_md)
+
+    plan_text_parts: list[str] = []
+    for rel_md in review_md_files:
+        try:
+            content = _safe_read_plan_file(target_path, rel_md)
+        except OSError:
+            continue
+        if PLAN_STUB_MARKER in content:
+            return _skip_result(pr_number, "plan file is still the seed stub")
+        plan_text_parts.append(content)
+    if not plan_text_parts:
+        return _skip_result(pr_number, f"no markdown files under {plan_dir!r} in PR diff")
+
+    combined_plan_text = "\n\n".join(plan_text_parts)
+
     if not resolved_base:
         pr_meta = _pull_request_meta()
         resolved_base = str((pr_meta.get("base") or {}).get("ref") or "main")
@@ -693,12 +822,65 @@ def run_plan_review(
     requirement_text = extract_requirement_text(combined_plan_text, resolved_body)
     frontmatter = _parse_frontmatter(combined_plan_text)
     plan_id = str(frontmatter.get("plan_id") or "unknown")
-    slug = plan_id.rsplit("-", 1)[-1] if plan_id != "unknown" else "plan"
+    slug = extract_slug_from_plan_id(plan_id) if plan_id != "unknown" else "plan"
 
+    companion_paths = _collect_companion_rel_paths(
+        plan_dir=plan_dir,
+        changed_files=changed_files,
+        review_md_files=review_md_files,
+        target_root=target_path,
+    )
+    companion_results: list[CompanionManifestResult] = []
+    for rel_companion in companion_paths:
+        companion_results.append(
+            _load_companion_manifest(
+                target_path,
+                rel_companion,
+                plan_text=combined_plan_text,
+                pr_body=resolved_body,
+            )
+        )
+
+    failed_companions = [r for r in companion_results if r.errors]
+    if failed_companions:
+        comment_body = (
+            f"{_format_companion_failure_comment(failed_companions)}\n\n"
+            f"---\n*[Workflow Run]({effective_run_url})*\n"
+        )
+        metrics = ReviewMetrics(
+            verdict="CHANGES_REQUESTED",
+            p0_count=sum(len(r.errors) for r in failed_companions),
+            p1_count=0,
+        )
+        stage_telemetry = build_stage_telemetry(
+            "plan_review", [], wall_clock_ms=0, status_override="success"
+        )
+        comment_url = None
+        if not dry_run:
+            created = gh.comment_on_pr(pr_number, comment_body)
+            comment_url = created.get("html_url")
+        return PlanReviewResult(
+            pr_number=pr_number,
+            skipped=False,
+            skip_reason="",
+            comment_body=comment_body,
+            comment_url=comment_url,
+            verdict=metrics.verdict,
+            p0_count=metrics.p0_count,
+            p1_count=metrics.p1_count,
+            model_used=None,
+            route_name=None,
+            stage_telemetry=stage_telemetry,
+            deterministic_findings=[
+                DeterministicFinding("P0", f"{r.rel_path}: validation failed")
+                for r in failed_companions
+            ],
+        )
+
+    loaded_manifests = [r.manifest for r in companion_results if r.manifest is not None]
     owned_paths = _collect_owned_paths(
         combined_plan_text,
-        companion_json,
-        target_path,
+        loaded_manifests,
         plan_id=plan_id,
         slug=slug,
         requirement=requirement_text,
@@ -712,6 +894,18 @@ def run_plan_review(
         base_tree_files=base_tree,
         requirement_text=requirement_text,
     )
+
+    manifest_warning_lines: list[str] = []
+    for result in companion_results:
+        for warning in result.warnings:
+            manifest_warning_lines.append(f"{result.rel_path}: {warning}")
+    if manifest_warning_lines:
+        deterministic.append(
+            DeterministicFinding(
+                "P1",
+                "; ".join(manifest_warning_lines),
+            )
+        )
 
     system_prompt, user_prompt = build_plan_review_prompts(
         requirement_text=requirement_text,

@@ -113,6 +113,7 @@ export async function POST(
     ? req.status
     : "RECEIVED";
   let failureReason: string | null = req.failureReason;
+  let codingPrPlanIdLinkRejected = false;
 
   const advance = (
     candidate: RequirementStatus,
@@ -304,6 +305,7 @@ export async function POST(
           .returning();
         primaryTask = upsertedFailed;
       }
+      codingPrPlanIdLinkRejected = true;
       break;
     }
 
@@ -700,14 +702,16 @@ export async function POST(
     }
   }
 
-  await db
-    .update(requirements)
-    .set({
-      status: currentStatus,
-      failureReason: currentStatus === "FAILED" ? failureReason : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(requirements.id, req.id));
+  if (!codingPrPlanIdLinkRejected) {
+    await db
+      .update(requirements)
+      .set({
+        status: currentStatus,
+        failureReason: currentStatus === "FAILED" ? failureReason : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(requirements.id, req.id));
+  }
 
   const updatedDetail = await getRequirementDetailResolved(req.id);
   return NextResponse.json({ requirement: updatedDetail });

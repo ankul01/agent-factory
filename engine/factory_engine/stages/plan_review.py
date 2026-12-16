@@ -278,8 +278,12 @@ def _load_companion_manifest(
             errors=[{"loc": rel_path, "msg": "Companion manifest must be a JSON object."}],
         )
 
-    stem = PurePosixPath(rel_path.replace("\\", "/")).stem
-    plan_id = stem
+    normalized_rel = rel_path.replace("\\", "/")
+    base_name = normalized_rel.rsplit("/", 1)[-1]
+    if base_name.endswith(".plan.json"):
+        plan_id = base_name[: -len(".plan.json")]
+    else:
+        plan_id = PurePosixPath(normalized_rel).stem
     slug = extract_slug_from_plan_id(plan_id)
     try:
         normalized_payload, warnings = normalize_legacy_plan_manifest(
@@ -295,13 +299,13 @@ def _load_companion_manifest(
         if not isinstance(json_slug, str) or not json_slug.strip():
             normalized_payload["slug"] = slug
         manifest = PlanManifest.model_validate(normalized_payload)
-    except ValueError as exc:
-        return CompanionManifestResult(
-            rel_path=rel_path, errors=[_scrub_normalizer_value_error(exc)]
-        )
     except ValidationError as exc:
         return CompanionManifestResult(
             rel_path=rel_path, errors=_scrub_validation_error(exc)
+        )
+    except ValueError as exc:
+        return CompanionManifestResult(
+            rel_path=rel_path, errors=[_scrub_normalizer_value_error(exc)]
         )
     return CompanionManifestResult(rel_path=rel_path, manifest=manifest, warnings=warnings)
 

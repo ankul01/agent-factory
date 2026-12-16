@@ -293,15 +293,14 @@ def normalize_legacy_plan_manifest(
 
     normalized_tasks = _normalize_task_entries(normalized_tasks, warnings)
 
-    requirement = data.get("requirement")
-    if not isinstance(requirement, str) or not requirement.strip():
+    requirement_raw = data.get("requirement")
+    requirement = ""
+    if isinstance(requirement_raw, str) and requirement_raw.strip():
+        requirement = requirement_raw.strip()
+    else:
         requirement_ref = data.get("requirement_ref")
         if isinstance(requirement_ref, str) and _RF_REQUIREMENT_RE.fullmatch(requirement_ref):
             requirement = requirement_ref
-    elif isinstance(requirement, str):
-        requirement = requirement.strip()
-    else:
-        requirement = ""
 
     override = requirement_override.strip()
     candidate = requirement.strip() if isinstance(requirement, str) else ""

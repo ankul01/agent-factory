@@ -734,6 +734,79 @@ def test_run_plan_review_malformed_companion_sorted_p0(tmp_path: Path) -> None:
     assert "b.plan.json" in result.comment_body
 
 
+def test_run_plan_review_cyclic_companion_p0_no_llm_no_input_leak(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    cyclic = {
+        "plan_id": "20260101-test",
+        "slug": "test",
+        "requirement": "req",
+        "tasks": [
+            {
+                "id": "task-a",
+                "title": "A",
+                "description": "a",
+                "depends_on": ["task-b"],
+                "owned_paths": [],
+            },
+            {
+                "id": "task-b",
+                "title": "B",
+                "description": "b",
+                "depends_on": ["task-a"],
+                "owned_paths": [],
+            },
+        ],
+    }
+    (tmp_path / rel_json).write_text(json.dumps(cyclic), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_json]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=10,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert result.verdict == "CHANGES_REQUESTED"
+    llm_mock.assert_not_called()
+    assert "[P0]" in result.comment_body
+    assert "input_value" not in result.comment_body
+
+
+def test_run_plan_review_markdown_only_no_sidecar_has_no_manifest_findings(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_md]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=11,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert not result.skipped
+    llm_mock.assert_called_once()
+    manifest_findings = [
+        f
+        for f in result.deterministic_findings
+        if "plan.json" in f.message.lower() or "validation failed" in f.message.lower()
+    ]
+    assert manifest_findings == []
+
+
 def test_run_plan_review_secret_scan_before_companion(tmp_path: Path) -> None:
     rel_md = "docs/plans/20260101-test.md"
     rel_json = "docs/plans/20260101-test.plan.json"

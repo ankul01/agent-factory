@@ -260,6 +260,54 @@ def test_requirement_rf_override_rules() -> None:
     assert any("replaced from frontmatter" in w for w in warnings)
 
 
+def test_requirement_both_rf_tokens_keep_json_value() -> None:
+    normalized, _warnings = normalize_legacy_plan_manifest(
+        {"requirement": "RF-03", "tasks": [{"id": "t", "title": "T", "description": "d"}]},
+        requirement_override="RF-06",
+    )
+    assert normalized["requirement"] == "RF-03"
+
+
+def test_non_string_requirement_without_requirement_ref_becomes_empty() -> None:
+    normalized, _warnings = normalize_legacy_plan_manifest(
+        {"requirement": 123, "tasks": [{"id": "t", "title": "T", "description": "d"}]},
+        requirement_override="",
+    )
+    assert normalized["requirement"] == ""
+
+
+def test_owned_paths_preserved_when_protected_paths_present() -> None:
+    payload = {
+        "requirement": "need",
+        "tasks": [
+            {
+                "id": "t1",
+                "title": "T",
+                "description": "d",
+                "owned_paths": ["engine/factory_engine/planning/dag.py"],
+                "protected_paths": [".github/workflows/**"],
+            }
+        ],
+    }
+    normalized, warnings = normalize_legacy_plan_manifest(payload, requirement_override="")
+    assert normalized["tasks"][0]["owned_paths"] == ["engine/factory_engine/planning/dag.py"]
+    assert any("protected_paths ignored" in w for w in warnings)
+
+
+def test_dropped_top_level_keys_lexicographic_warning() -> None:
+    payload = {
+        "requirement": "need",
+        "zebra_key": 1,
+        "alpha_key": 2,
+        "middle_key": 3,
+        "tasks": [{"id": "t", "title": "T", "description": "d"}],
+    }
+    _, warnings = normalize_legacy_plan_manifest(payload, requirement_override="")
+    dropped = [w for w in warnings if w.startswith("dropped top-level keys:")]
+    assert dropped
+    assert dropped[0] == "dropped top-level keys: alpha_key, middle_key, zebra_key"
+
+
 def test_extract_plan_manifest_normalizes_fenced_legacy_waves(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

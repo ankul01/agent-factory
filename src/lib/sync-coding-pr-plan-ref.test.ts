@@ -16,9 +16,12 @@ const REQ_ID = "550e8400-e29b-41d4-a716-446655440000";
 const PLAN_ID = "20261216-045512-fixed-plan-contract-for-insta-automation";
 const PLAN_SLUG = "fixed-plan-contract-for-insta-automation";
 
-test("sync route marks coding task FAILED when PR lacks plan id reference", async () => {
+function buildMockDb(options: {
+  existingTask?: { status: string; failureReason?: string | null };
+  onRequirementUpdate?: (vals: Record<string, unknown>) => void;
+  onCodingTaskUpsert?: (row: Record<string, unknown>) => void;
+}) {
   const insertRows: Array<Record<string, unknown>> = [];
-  let requirementStatusWrite: string | undefined;
 
   const mockDb = {
     select() {
@@ -29,6 +32,7 @@ test("sync route marks coding task FAILED when PR lacks plan id reference", asyn
           return chain;
         },
         where: () => chain,
+        orderBy: () => chain,
         limit() {
           if (fromTable === requirements) {
             return Promise.resolve([
@@ -52,6 +56,17 @@ test("sync route marks coding task FAILED when PR lacks plan id reference", asyn
             ]);
           }
           if (fromTable === codingTasks) {
+            if (options.existingTask) {
+              return Promise.resolve([
+                {
+                  id: "task-existing",
+                  requirementId: REQ_ID,
+                  featureSlug: PLAN_SLUG,
+                  status: options.existingTask.status,
+                  failureReason: options.existingTask.failureReason ?? null,
+                },
+              ]);
+            }
             return Promise.resolve([]);
           }
           return Promise.resolve([]);
@@ -66,11 +81,13 @@ test("sync route marks coding task FAILED when PR lacks plan id reference", asyn
       return {
         values(row: Record<string, unknown>) {
           insertRows.push(row);
+          options.onCodingTaskUpsert?.(row);
           return {
             onConflictDoUpdate: () => ({
               returning: () =>
                 Promise.resolve([{ ...row, id: "task-1", updatedAt: new Date() }]),
             }),
+            onConflictDoNothing: () => Promise.resolve(),
             returning: () => Promise.resolve([{ ...row, id: "task-1" }]),
           };
         },
@@ -79,13 +96,25 @@ test("sync route marks coding task FAILED when PR lacks plan id reference", asyn
     update() {
       return {
         set(vals: Record<string, unknown>) {
-          if (vals.status) {
-            requirementStatusWrite = String(vals.status);
-          }
+          options.onRequirementUpdate?.(vals);
           return { where: () => Promise.resolve() };
         },
       };
     },
+  };
+
+  return { mockDb, insertRows };
+}
+
+async function runSyncWithBadPr(mockDb: unknown) {
+  const badPr = {
+    number: 12,
+    html_url: "https://github.com/o/app/pull/12",
+    body: `Plan: ${PLAN_ID}`,
+    state: "open" as const,
+    merged_at: null as string | null,
+    merge_commit_sha: null as string | null,
+    head: { ref: `feature/${PLAN_SLUG}` },
   };
 
   setSyncRequireAdminSessionForTests(async () => ({
@@ -109,36 +138,85 @@ test("sync route marks coding task FAILED when PR lacks plan id reference", asyn
     deployments: [],
     reviewRuns: [],
   })) as never);
-  const badPr = {
-    number: 12,
-    html_url: "https://github.com/o/app/pull/12",
-    body: `Plan: ${PLAN_ID}`,
-    state: "open" as const,
-    merged_at: null as string | null,
-    merge_commit_sha: null as string | null,
-    head: { ref: `feature/${PLAN_SLUG}` },
-  };
   setSyncSearchPullRequestsBySlugForTests(async () => [badPr as never]);
   setSyncListRecentPullRequestsForTests(async () => []);
   setSyncListWorkflowRunsForTests(async () => []);
   setSyncListReleasesForTests(async () => []);
 
+  return POST(new Request("http://localhost"), {
+    params: Promise.resolve({ id: REQ_ID }),
+  });
+}
+
+function clearSyncHooks() {
+  setSyncRequireAdminSessionForTests(null);
+  setSyncGetDbForTests(null);
+  setSyncGetRequirementDetailForTests(null);
+  setSyncSearchPullRequestsBySlugForTests(null);
+  setSyncListRecentPullRequestsForTests(null);
+  setSyncListWorkflowRunsForTests(null);
+  setSyncListReleasesForTests(null);
+}
+
+test("sync route marks coding task FAILED when PR lacks plan id reference", async () => {
+  let requirementStatusWrite: string | undefined;
+  const { mockDb, insertRows } = buildMockDb({
+    onRequirementUpdate: (vals) => {
+      if (vals.status) {
+        requirementStatusWrite = String(vals.status);
+      }
+    },
+  });
+
   try {
-    const res = await POST(new Request("http://localhost"), {
-      params: Promise.resolve({ id: REQ_ID }),
-    });
+    const res = await runSyncWithBadPr(mockDb);
     assert.equal(res.status, 200);
     const failedRow = insertRows.find((r) => r.status === "FAILED");
     assert.ok(failedRow);
     assert.match(String(failedRow!.failureReason), /does not contain plan id/);
-    assert.notEqual(requirementStatusWrite, "IN_REVIEW");
+    assert.equal(requirementStatusWrite, undefined);
   } finally {
-    setSyncRequireAdminSessionForTests(null);
-    setSyncGetDbForTests(null);
-    setSyncGetRequirementDetailForTests(null);
-    setSyncSearchPullRequestsBySlugForTests(null);
-    setSyncListRecentPullRequestsForTests(null);
-    setSyncListWorkflowRunsForTests(null);
-    setSyncListReleasesForTests(null);
+    clearSyncHooks();
+  }
+});
+
+test("sync route plan-id failure does not overwrite MERGED coding task", async () => {
+  const upsertStatuses: string[] = [];
+  const { mockDb, insertRows } = buildMockDb({
+    existingTask: { status: "MERGED", failureReason: null },
+    onCodingTaskUpsert: (row) => {
+      if (row.status) {
+        upsertStatuses.push(String(row.status));
+      }
+    },
+    onRequirementUpdate: () => {
+      assert.fail("requirements.status should not be updated");
+    },
+  });
+
+  try {
+    const res = await runSyncWithBadPr(mockDb);
+    assert.equal(res.status, 200);
+    assert.equal(insertRows.find((r) => r.status === "FAILED"), undefined);
+    assert.equal(upsertStatuses.includes("FAILED"), false);
+  } finally {
+    clearSyncHooks();
+  }
+});
+
+test("sync route plan-id failure does not overwrite COMPLETED coding task", async () => {
+  const { mockDb, insertRows } = buildMockDb({
+    existingTask: { status: "COMPLETED", failureReason: "done" },
+    onRequirementUpdate: () => {
+      assert.fail("requirements.status should not be updated");
+    },
+  });
+
+  try {
+    const res = await runSyncWithBadPr(mockDb);
+    assert.equal(res.status, 200);
+    assert.equal(insertRows.find((r) => r.status === "FAILED"), undefined);
+  } finally {
+    clearSyncHooks();
   }
 });

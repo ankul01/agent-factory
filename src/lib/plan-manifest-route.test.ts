@@ -15,6 +15,7 @@ const RF03_PATH = join(
 const RF03_BYTES = readFileSync(RF03_PATH, "utf8");
 
 test("GET manifest normalizes rf-03 and fills plan_id and slug from planPath", async () => {
+  const priorPat = process.env.GITHUB_PAT;
   process.env.GITHUB_PAT = "test-pat";
   setRequireAuthSessionForTests(async () => ({
     sub: "tester",
@@ -51,10 +52,16 @@ test("GET manifest normalizes rf-03 and fills plan_id and slug from planPath", a
   } finally {
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
+    if (priorPat === undefined) {
+      delete process.env.GITHUB_PAT;
+    } else {
+      process.env.GITHUB_PAT = priorPat;
+    }
   }
 });
 
 test("GET manifest keeps non-empty JSON plan_id and slug", async () => {
+  const priorPat = process.env.GITHUB_PAT;
   process.env.GITHUB_PAT = "test-pat";
   setRequireAuthSessionForTests(async () => ({
     sub: "tester",
@@ -95,10 +102,16 @@ test("GET manifest keeps non-empty JSON plan_id and slug", async () => {
   } finally {
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
+    if (priorPat === undefined) {
+      delete process.env.GITHUB_PAT;
+    } else {
+      process.env.GITHUB_PAT = priorPat;
+    }
   }
 });
 
 test("GET manifest invalid JSON returns 422 without details", async () => {
+  const priorPat = process.env.GITHUB_PAT;
   process.env.GITHUB_PAT = "test-pat";
   setRequireAuthSessionForTests(async () => ({
     sub: "tester",
@@ -123,5 +136,53 @@ test("GET manifest invalid JSON returns 422 without details", async () => {
   } finally {
     setRequireAuthSessionForTests(null);
     setFetchGithubForTests(null);
+    if (priorPat === undefined) {
+      delete process.env.GITHUB_PAT;
+    } else {
+      process.env.GITHUB_PAT = priorPat;
+    }
+  }
+});
+
+test("GET manifest invalid after normalization returns scrubbed 422 details", async () => {
+  const priorPat = process.env.GITHUB_PAT;
+  process.env.GITHUB_PAT = "test-pat";
+  setRequireAuthSessionForTests(async () => ({
+    sub: "tester",
+    exp: Date.now() + 60_000,
+  }));
+  const body = JSON.stringify({
+    requirement: "need",
+    waves: [],
+  });
+  setFetchGithubForTests(async () => ({
+    timedOut: false,
+    response: new Response(body, { status: 200 }),
+  }));
+
+  try {
+    const url = new URL("http://localhost/api/plans/manifest");
+    url.searchParams.set("owner", "o");
+    url.searchParams.set("repo", "r");
+    url.searchParams.set("planPath", "docs/plans/x.md");
+    url.searchParams.set("ref", "main");
+    const res = await GET(new Request(url));
+    assert.equal(res.status, 422);
+    const json = (await res.json()) as {
+      details?: Array<{ loc: string | number | (string | number)[]; msg: string; input?: unknown }>;
+    };
+    assert.ok(json.details && json.details.length > 0);
+    for (const issue of json.details) {
+      assert.equal(issue.input, undefined);
+      assert.ok(issue.msg);
+    }
+  } finally {
+    setRequireAuthSessionForTests(null);
+    setFetchGithubForTests(null);
+    if (priorPat === undefined) {
+      delete process.env.GITHUB_PAT;
+    } else {
+      process.env.GITHUB_PAT = priorPat;
+    }
   }
 });

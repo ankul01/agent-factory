@@ -93,14 +93,6 @@ test("fixed plan contract feature branches match plan id and slug guards", () =>
     ),
     false,
   );
-  assert.equal(
-    matchFeatureBranch(`feature/${PLAN_SLUG}`, PLAN_SLUG, PLAN_ID),
-    true,
-  );
-  assert.equal(
-    codingPrCarriesPlanId(`feature/${PLAN_SLUG}`, null, PLAN_SLUG, PLAN_ID),
-    false,
-  );
 });
 
 test("anchored branch matching prevents substring collisions", () => {

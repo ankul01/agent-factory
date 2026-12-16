@@ -246,7 +246,7 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
     reviewer_routes, reviewer_timeout = client._get_routes("reviewer")
 
     assert planner_timeout == 540.0
-    assert reviewer_timeout == 240.0
+    assert reviewer_timeout == 300.0
     assert [r.name for r in planner_routes[:6]] == [
         "gemini-hydrogen",
         "gemini-flash",
@@ -275,7 +275,7 @@ def test_default_routes_order_and_reviewer_timeout() -> None:
     assert reviewer_routes[2].max_input_chars == 36000
     for nvidia_route in reviewer_routes[3:6]:
         assert nvidia_route.retries == 0
-        assert nvidia_route.timeout_sec == 45.0
+        assert nvidia_route.timeout_sec == 75.0
 
 
 @respx.mock

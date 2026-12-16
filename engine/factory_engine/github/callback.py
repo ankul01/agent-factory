@@ -64,6 +64,30 @@ def _resolve_callback_url(callback_url: str | None) -> str:
     return f"{orchestrator_url}/api/callbacks/workflow"
 
 
+def _send_callback_request(
+    client: httpx.Client,
+    url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    timeout_sec: float,
+) -> dict[str, Any] | None:
+    resp = client.post(url, json=body, headers=headers, timeout=httpx.Timeout(timeout_sec))
+    if resp.status_code == 404:
+        content_type = resp.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            logger.info(
+                "workflow callback skipped: orchestrator returned 404 (unregistered requirement)"
+            )
+        else:
+            logger.warning(
+                "workflow callback skipped: orchestrator returned non-JSON 404 "
+                "(possible misconfigured callback URL)"
+            )
+        return None
+    resp.raise_for_status()
+    return resp.json()
+
+
 def post_workflow_callback(
     payload: CallbackPayload,
     callback_url: str | None = None,
@@ -75,7 +99,8 @@ def post_workflow_callback(
     Post stage progress to the Agent Factory orchestrator callback endpoint.
 
     Returns the parsed JSON response, or `None` if `callback_url` or `secret` is
-    not configured (allowing standalone repo runs without an orchestrator).
+    not configured (allowing standalone repo runs without an orchestrator) or if
+    the orchestrator returns 404 for an unregistered requirement.
     """
     url = _resolve_callback_url(callback_url)
     token = (secret or os.environ.get("ORCHESTRATOR_CALLBACK_SECRET", "")).strip()
@@ -93,11 +118,7 @@ def post_workflow_callback(
     body = payload.model_dump(exclude_none=True)
 
     if http_client is not None:
-        resp = http_client.post(url, json=body, headers=headers, timeout=httpx.Timeout(timeout_sec))
-        resp.raise_for_status()
-        return resp.json()
+        return _send_callback_request(http_client, url, body, headers, timeout_sec)
 
     with httpx.Client(timeout=httpx.Timeout(timeout_sec)) as client:
-        resp = client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-        return resp.json()
+        return _send_callback_request(client, url, body, headers, timeout_sec)

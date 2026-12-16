@@ -247,6 +247,47 @@ class TestPostWorkflowCallbackSkip:
             post_workflow_callback(minimal_payload)
 
     @respx.mock
+    def test_returns_none_on_http_404(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        minimal_payload: CallbackPayload,
+    ) -> None:
+        url = "https://factory.example.com/api/callbacks/workflow"
+        monkeypatch.setenv("FACTORY_CALLBACK_URL", url)
+        monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "test-secret")
+        respx.post(url).mock(
+            return_value=httpx.Response(404, json={"error": "Requirement not found"})
+        )
+        with caplog.at_level(logging.INFO):
+            out = post_workflow_callback(minimal_payload)
+        assert out is None
+        assert "unregistered requirement" in caplog.text
+        assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+
+    @respx.mock
+    def test_returns_none_and_warns_on_non_json_404(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        minimal_payload: CallbackPayload,
+    ) -> None:
+        url = "https://factory.example.com/api/callbacks/workflow"
+        monkeypatch.setenv("FACTORY_CALLBACK_URL", url)
+        monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "test-secret")
+        respx.post(url).mock(
+            return_value=httpx.Response(
+                404,
+                text="<html>Not Found</html>",
+                headers={"content-type": "text/html"},
+            )
+        )
+        with caplog.at_level(logging.WARNING):
+            out = post_workflow_callback(minimal_payload)
+        assert out is None
+        assert "possible misconfigured callback URL" in caplog.text
+
+    @respx.mock
     def test_posts_with_orchestrator_url_derivation(
         self,
         monkeypatch: pytest.MonkeyPatch,

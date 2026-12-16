@@ -34,6 +34,7 @@
         "src/app/api/requirements/[id]/sync/route.ts",
         "src/lib/plan-manifest-normalize.test.ts",
         "src/lib/plan-manifest-route.test.ts",
+        "src/lib/sync-coding-pr-plan-ref.test.ts",
         "src/lib/status.ts",
         "src/lib/status.test.ts",
         "src/lib/webhook.ts",

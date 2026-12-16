@@ -6,8 +6,8 @@ import base64
 import json
 import logging
 import os
+import re
 import subprocess
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -107,6 +107,23 @@ def porcelain_paths(line: str) -> list[str]:
     return [path_part]
 
 
+_TASK_ID_BRANCH_RE = re.compile(r"^[a-z0-9_-]+$")
+
+
+def feature_branch_name(plan_id: str, task_id: str | None = None) -> str:
+    branch = f"feature/{plan_id}"
+    if task_id and _TASK_ID_BRANCH_RE.fullmatch(task_id):
+        branch = f"{branch}-task-{task_id}"
+    return branch
+
+
+def branch_references_plan(branch_name: str | None, plan_id: str) -> bool:
+    """Return whether ``branch_name`` carries ``plan_id`` (empty/missing is intentional)."""
+    if branch_name is None or not str(branch_name).strip():
+        return True
+    return plan_id in str(branch_name)
+
+
 def prepare_branch(
     git: GitRunner,
     work_dir: Path,
@@ -115,6 +132,8 @@ def prepare_branch(
     base_branch: str,
     merge_sha: str,
     pr_head_ref: str,
+    plan_id: str = "",
+    task_id: str | None = None,
 ) -> str:
     """Create feature branch or checkout PR head; return branch name."""
     if mode == "fix":
@@ -125,7 +144,10 @@ def prepare_branch(
         git(work_dir, ["checkout", "-B", branch_name, "FETCH_HEAD"])
         return branch_name
 
-    branch_name = f"feature/ai-{uuid.uuid4().hex[:12]}"
+    if not plan_id.strip():
+        raise RuntimeError("plan_id is required for feature mode branch preparation.")
+
+    branch_name = feature_branch_name(plan_id.strip(), task_id)
     git(work_dir, ["fetch", "origin", base_branch], check=False)
     start_ref = merge_sha or f"origin/{base_branch}"
     git(work_dir, ["checkout", "-B", branch_name, start_ref])
@@ -190,6 +212,7 @@ def open_feature_pr(
     gh = GitHubClient(repo=repo, token=token)
     pr_body_parts = [
         f"Implements `{plan_path}`" if plan_path else "Automated implementation via CLI coder.",
+        f"Plan: {plan_id}",
     ]
     if merge_sha:
         pr_body_parts.append(f"Approved merge commit: `{merge_sha}`")

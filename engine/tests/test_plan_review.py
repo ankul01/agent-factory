@@ -573,3 +573,260 @@ def test_cli_review_plan_http_error_exits_one(tmp_path: Path) -> None:
             ]
         )
     assert code == 1
+
+
+def _staged_llm_patch():
+    staged = MagicMock()
+    staged.text = "## Automated Plan Review Summary\n- **Verdict:** `APPROVED`\n"
+    staged.model = "m"
+    staged.route_name = "r"
+    staged.stage_telemetry = None
+    return patch(
+        "factory_engine.llm.stage_orchestrator.run_configured_llm_stage",
+        return_value=staged,
+    )
+
+
+def test_run_plan_review_skips_without_plan_markdown_or_companion(tmp_path: Path) -> None:
+    gh = _mock_gh(diff=_diff_for_paths(["src/unrelated.py"]))
+    result = run_plan_review(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=3,
+        head_ref="plan/20260101-test",
+        github_client=gh,
+        dry_run=True,
+    )
+    assert result.skipped
+    assert "no markdown files under" in result.skip_reason
+
+
+def test_run_plan_review_sidecar_only_diff(tmp_path: Path) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    (tmp_path / rel_json).write_text(
+        json.dumps(
+            {
+                "plan_id": "20260101-test",
+                "slug": "test",
+                "requirement": "req",
+                "tasks": [
+                    {
+                        "id": "t1",
+                        "title": "T",
+                        "type": "general",
+                        "description": "d",
+                        "depends_on": [],
+                        "owned_paths": ["src/a.ts"],
+                        "skills": [],
+                        "acceptance_criteria": [],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    gh = _mock_gh(diff=_diff_for_paths([rel_json]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=4,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert not result.skipped
+    llm_mock.assert_called_once()
+
+
+def test_run_plan_review_invalid_sibling_companion_blocks_without_llm(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    (tmp_path / rel_json).write_text("{not-json", encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_md]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=5,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert result.verdict == "CHANGES_REQUESTED"
+    llm_mock.assert_not_called()
+    assert "[P0]" in result.comment_body
+    assert "input" not in result.comment_body.lower()
+
+
+def test_run_plan_review_legacy_companion_warnings_call_llm(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    legacy = json.loads(
+        (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "legacy-rf"
+            / "rf-03.plan.json"
+        ).read_text(encoding="utf-8")
+    )
+    (tmp_path / rel_json).write_text(json.dumps(legacy), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_md, rel_json]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=6,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert not result.skipped
+    llm_mock.assert_called_once()
+    p1 = [f for f in result.deterministic_findings if f.severity == "P1"]
+    assert p1
+    assert "rf-03.plan.json" in p1[0].message or rel_json in p1[0].message
+
+
+def test_run_plan_review_malformed_companion_sorted_p0(tmp_path: Path) -> None:
+    rel_a = "docs/plans/a.plan.json"
+    rel_b = "docs/plans/b.plan.json"
+    rel_md_a = "docs/plans/a.md"
+    (tmp_path / rel_a).parent.mkdir(parents=True)
+    (tmp_path / rel_md_a).write_text(_plan_markdown(), encoding="utf-8")
+    legacy = json.loads(
+        (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "legacy-rf"
+            / "rf-01.plan.json"
+        ).read_text(encoding="utf-8")
+    )
+    (tmp_path / rel_a).write_text(json.dumps(legacy), encoding="utf-8")
+    (tmp_path / rel_b).write_text("{bad", encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_a, rel_b]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=7,
+            head_ref="plan/a",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    llm_mock.assert_not_called()
+    assert result.verdict == "CHANGES_REQUESTED"
+    assert "b.plan.json" in result.comment_body
+
+
+def test_run_plan_review_cyclic_companion_p0_no_llm_no_input_leak(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    cyclic = {
+        "plan_id": "20260101-test",
+        "slug": "test",
+        "requirement": "req",
+        "tasks": [
+            {
+                "id": "task-a",
+                "title": "A",
+                "description": "a",
+                "depends_on": ["task-b"],
+                "owned_paths": [],
+            },
+            {
+                "id": "task-b",
+                "title": "B",
+                "description": "b",
+                "depends_on": ["task-a"],
+                "owned_paths": [],
+            },
+        ],
+    }
+    (tmp_path / rel_json).write_text(json.dumps(cyclic), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_json]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=10,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert result.verdict == "CHANGES_REQUESTED"
+    llm_mock.assert_not_called()
+    assert "[P0]" in result.comment_body
+    assert "input_value" not in result.comment_body
+
+
+def test_run_plan_review_markdown_only_no_sidecar_has_no_manifest_findings(
+    tmp_path: Path,
+) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    gh = _mock_gh(diff=_diff_for_paths([rel_md]))
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=11,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+            base_tree_lister=lambda _ref: [],
+        )
+    assert not result.skipped
+    llm_mock.assert_called_once()
+    manifest_findings = [
+        f
+        for f in result.deterministic_findings
+        if "plan.json" in f.message.lower() or "validation failed" in f.message.lower()
+    ]
+    assert manifest_findings == []
+
+
+def test_run_plan_review_secret_scan_before_companion(tmp_path: Path) -> None:
+    rel_md = "docs/plans/20260101-test.md"
+    rel_json = "docs/plans/20260101-test.plan.json"
+    (tmp_path / rel_md).parent.mkdir(parents=True)
+    (tmp_path / rel_md).write_text(_plan_markdown(), encoding="utf-8")
+    (tmp_path / rel_json).write_text("{bad", encoding="utf-8")
+    secret_diff = (
+        f"diff --git a/{rel_md} b/{rel_md}\n"
+        "+AWS_SECRET_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE\n"
+    )
+    gh = _mock_gh(diff=secret_diff)
+    with _staged_llm_patch() as llm_mock:
+        result = run_plan_review(
+            target_dir=tmp_path,
+            factory_dir=tmp_path,
+            pr_number=9,
+            head_ref="plan/20260101-test",
+            github_client=gh,
+            dry_run=True,
+        )
+    llm_mock.assert_not_called()
+    assert result.verdict == "CHANGES_REQUESTED"
+    assert "Expecting" not in result.comment_body

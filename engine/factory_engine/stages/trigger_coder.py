@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from typing import Literal
 
 import httpx
 
+from factory_engine.coders import git_ops
 from factory_engine.coders.base import CoderResult, format_coder_model_used
 from factory_engine.coders.router import CoderRouter
 from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
@@ -20,8 +22,9 @@ from factory_engine.cursor.client import (
 )
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
-from factory_engine.planning.dag import PlanManifest, PlanTask
+from factory_engine.planning.dag import PlanManifest, PlanTask, load_plan_manifest_dict
 from factory_engine.prompts.loader import load_prompts, load_skill
+from factory_engine.stages.plan_review import extract_requirement_text
 from factory_engine.stages.planner import resolve_plan_path
 from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
@@ -115,15 +118,20 @@ def build_coder_prompt(
             "the orchestrator attaches plan metadata when opening the PR."
         )
     else:
+        feature_branch = git_ops.feature_branch_name(
+            plan_id, task.id if task is not None else None
+        )
         workflow_rules = (
             "Rules:\n"
             "1. Commit and push directly on the pre-checked-out branch provided by your "
             "environment; do NOT run `git checkout -b` or switch branches.\n"
-            f"2. Implement all tasks cleanly and {test_rule}.\n"
-            f"3. Do NOT modify protected paths: {protected}.\n"
-            f"4. Let the environment's automatic PR creation open the Pull Request targeting "
+            f"2. Work on branch `{feature_branch}`.\n"
+            f"3. Implement all tasks cleanly and {test_rule}.\n"
+            f"4. Do NOT modify protected paths: {protected}.\n"
+            f"5. Let the environment's automatic PR creation open the Pull Request targeting "
             f"`{base_branch}` (do not run `gh pr create` manually); ensure the PR description "
-            f"references `{plan_path}`, commit `{merge_commit_sha}`, and test results."
+            f"includes the line `Plan: {plan_id}`, references `{plan_path}`, commit "
+            f"`{merge_commit_sha}`, and test results."
         )
 
     parts = [
@@ -204,12 +212,28 @@ def build_coder_prompt(
     return "\n\n".join(parts)
 
 
-def _load_plan_manifest_if_multi_task(full_plan_path: Path) -> PlanManifest | None:
+def _load_plan_manifest_if_multi_task(
+    full_plan_path: Path,
+    *,
+    pr_body: str = "",
+) -> PlanManifest | None:
     """Load companion `<plan_id>.plan.json` if it exists and has > 1 task."""
     manifest_path = full_plan_path.with_suffix(".plan.json")
     if not manifest_path.is_file():
         return None
-    manifest = PlanManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    markdown = full_plan_path.read_text(encoding="utf-8")
+    requirement_override = extract_requirement_text(markdown, pr_body)
+    parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("Companion plan manifest must be a JSON object.")
+    plan_id = full_plan_path.stem
+    slug = extract_slug_from_plan_id(plan_id)
+    manifest = load_plan_manifest_dict(
+        parsed,
+        plan_id=plan_id,
+        slug=slug,
+        requirement=requirement_override,
+    )
     if len(manifest.tasks) <= 1:
         return None
     return manifest
@@ -299,7 +323,7 @@ def run_trigger_coder(
     if router is None:
         router = CoderRouter(routes=resolve_coder_routes(config, "code"))
 
-    manifest = _load_plan_manifest_if_multi_task(full_plan_path)
+    manifest = _load_plan_manifest_if_multi_task(full_plan_path, pr_body=pr_body)
     if manifest is not None:
         ineligible_reason = _check_parallel_eligibility(manifest, max_parallel)
         if ineligible_reason is not None:
@@ -378,6 +402,7 @@ def run_trigger_coder(
                     http_client=http_client,
                     github_token=gh_token,
                     protected_paths=config.protected_paths,
+                    task_id=task.id,
                 )
             except (CoderTriggerError, CursorClientError) as exc:
                 err_msg = str(exc)
@@ -393,6 +418,18 @@ def run_trigger_coder(
                     failure_reason=err_msg,
                 )
                 raise CoderTriggerError(err_msg) from exc
+
+            _guard_branch_name_or_fail(
+                launch=launch,
+                plan_id=plan_id,
+                repo=repo,
+                slug=task_slug,
+                plan_path=rel_plan_path,
+                merge_commit_sha=merge_sha,
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                run_url=run_url,
+            )
 
             _send_coding_callback(
                 repo=repo,
@@ -515,6 +552,18 @@ def run_trigger_coder(
         )
         raise CoderTriggerError(err_msg) from exc
 
+    _guard_branch_name_or_fail(
+        launch=launch,
+        plan_id=plan_id,
+        repo=repo,
+        slug=slug,
+        plan_path=rel_plan_path,
+        merge_commit_sha=merge_sha,
+        requirement_id=requirement_id,
+        gh_run_id=gh_run_id,
+        run_url=run_url,
+    )
+
     if launch.tracking_url:
         _comment_tracking_urls_on_plan_pr(
             pr_number=pr_number,
@@ -574,6 +623,7 @@ def _dispatch_coder(
     http_client: httpx.Client | None,
     github_token: str,
     protected_paths: list[str],
+    task_id: str | None = None,
 ) -> CoderResult:
     """Launch a coder via the router (default) or legacy Cursor client."""
     if not use_router:
@@ -627,11 +677,49 @@ def _dispatch_coder(
         "prompt_local_cli": prompt_gemini_cli
         if prompt_gemini_cli is not None
         else prompt,
+        "task_id": task_id,
     }
     try:
         return router.dispatch(task_context)
     except RuntimeError as exc:
         raise CoderTriggerError(str(exc)) from exc
+
+
+def _guard_branch_name_or_fail(
+    *,
+    launch: CoderResult,
+    plan_id: str,
+    repo: str,
+    slug: str,
+    plan_path: str,
+    merge_commit_sha: str,
+    requirement_id: str | None,
+    gh_run_id: str | None,
+    run_url: str,
+) -> None:
+    branch = launch.branch_name
+    if branch and str(branch).strip():
+        if not git_ops.branch_references_plan(branch, plan_id):
+            reason = (
+                f"Coder returned branch {branch!r} without plan id {plan_id!r}"
+            )
+            _send_coding_callback(
+                repo=repo,
+                slug=slug,
+                status="FAILED",
+                plan_path=plan_path,
+                merge_commit_sha=merge_commit_sha,
+                requirement_id=requirement_id,
+                gh_run_id=gh_run_id,
+                gh_run_url=run_url or None,
+                failure_reason=reason,
+            )
+            raise CoderTriggerError(reason)
+        return
+    logger.warning(
+        "Cursor agent returned empty or missing branchName for plan %s; continuing",
+        plan_id,
+    )
 
 
 def _comment_tracking_urls_on_plan_pr(

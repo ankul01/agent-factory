@@ -96,7 +96,11 @@ def test_run_trigger_coder_launches_agent_and_posts_callback(
                 "agent": {
                     "id": "bc_12345",
                     "url": "https://cursor.com/agents/bc_12345",
-                    "target": {"branchName": "cursor/add-tags-a1b2"},
+                    "target": {
+                        "branchName": (
+                            "feature/20261127-190000-add-tags-cursor-add-tags-a1b2"
+                        )
+                    },
                 },
                 "run": {"id": "run_999"},
             },
@@ -125,7 +129,9 @@ def test_run_trigger_coder_launches_agent_and_posts_callback(
     assert result.cursor_agent_id == "bc_12345"
     assert result.cursor_run_id == "run_999"
     assert result.cursor_tracking_url == "https://cursor.com/agents/bc_12345"
-    assert result.branch_name == "cursor/add-tags-a1b2"
+    assert result.branch_name == (
+        "feature/20261127-190000-add-tags-cursor-add-tags-a1b2"
+    )
 
     assert cursor_route.call_count == 1
     req = cursor_route.calls[0].request
@@ -153,7 +159,7 @@ def test_run_trigger_coder_launches_agent_and_posts_callback(
         "stage": "coding",
         "status": "RUNNING",
         "planPath": "docs/plans/20261127-190000-add-tags.md",
-        "branchName": "cursor/add-tags-a1b2",
+        "branchName": "feature/20261127-190000-add-tags-cursor-add-tags-a1b2",
         "mergeCommitSha": "deadbeef1234",
         "ghRunId": "321",
         "ghRunUrl": "https://github.com/ankul01/task-manager/actions/runs/321",
@@ -321,6 +327,52 @@ def test_run_trigger_coder_omits_branch_when_not_in_cursor_response(
     assert result.cursor_tracking_url == "https://cursor.com/agents/bc_777"
     cb_payload = json.loads(cb_route.calls[0].request.content.decode("utf-8"))
     assert "branchName" not in cb_payload
+
+
+@respx.mock
+def test_run_trigger_coder_rejects_branch_without_plan_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    callback_url = "https://factory.example.com/api/callbacks/workflow"
+    monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+
+    target_dir = tmp_path / "target"
+    plan_file = target_dir / "docs" / "plans" / "20261127-190000-add-tags.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+
+    respx.post(CURSOR_AGENTS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "agent": {
+                    "id": "bc_bad",
+                    "target": {"branchName": "cursor/no-plan-id"},
+                },
+                "run": {"id": "run_bad"},
+            },
+        )
+    )
+    cb_route = respx.post(callback_url).mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    with pytest.raises(CoderTriggerError, match="without plan id"):
+        run_trigger_coder(
+            target_dir=target_dir,
+            factory_dir=tmp_path,
+            cursor_api_key="cur_key",
+            repo="ankul01/task-manager",
+            repo_url="https://github.com/ankul01/task-manager",
+            merge_commit_sha="deadbeef",
+            head_ref="plan/20261127-190000-add-tags",
+        )
+
+    assert cb_route.call_count == 1
+    cb_payload = json.loads(cb_route.calls[0].request.content.decode("utf-8"))
+    assert cb_payload["status"] == "FAILED"
 
 
 @respx.mock
@@ -526,7 +578,9 @@ def test_run_trigger_coder_multi_task_dispatches_wave1_with_task_slugs_and_ui_sk
                     "agent": {
                         "id": "bc_ui",
                         "url": "https://cursor.com/agents/bc_ui",
-                        "target": {"branchName": "cursor/ui-1"},
+                        "target": {
+                            "branchName": "feature/20261128-120000-multi-wave-cursor-ui-1"
+                        },
                     },
                     "run": {"id": "run_ui"},
                 },
@@ -537,7 +591,9 @@ def test_run_trigger_coder_multi_task_dispatches_wave1_with_task_slugs_and_ui_sk
                     "agent": {
                         "id": "bc_api",
                         "url": "https://cursor.com/agents/bc_api",
-                        "target": {"branchName": "cursor/api-2"},
+                        "target": {
+                            "branchName": "feature/20261128-120000-multi-wave-cursor-api-2"
+                        },
                     },
                     "run": {"id": "run_api"},
                 },
@@ -777,7 +833,7 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
                 agent_id="bc_cap",
                 run_id="run_cap",
                 tracking_url="https://cursor.com/agents/bc_cap",
-                branch_name="cursor/cap",
+                branch_name="feature/20261127-190000-add-tags-cursor-cap",
             )
 
     run_trigger_coder(
@@ -826,7 +882,7 @@ def test_run_trigger_coder_passes_stage_cli_timeout_when_fallback_env_set(
                 agent_id="bc_cap",
                 run_id="run_cap",
                 tracking_url="https://cursor.com/agents/bc_cap",
-                branch_name="cursor/cap",
+                branch_name="feature/20261127-190000-add-tags-cursor-cap",
             )
 
     run_trigger_coder(
@@ -857,7 +913,9 @@ def test_build_coder_prompt_preserves_prebound_branch(tmp_path: Path) -> None:
         coder_provider="cursor",
     )
 
-    assert "feat/20261201-120000-sample" not in prompt
+    assert "feature/20261201-120000-sample" in prompt
+    assert "Plan: 20261201-120000-sample" in prompt
+    assert "docs/plans/20261201-120000-sample.md" in prompt
     assert "Create a new feature branch" not in prompt
     assert "do NOT run `git checkout -b`" in prompt
     assert "pre-checked-out branch" in prompt

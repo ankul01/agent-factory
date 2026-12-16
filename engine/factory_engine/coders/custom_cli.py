@@ -134,7 +134,7 @@ class CustomCliCoder:
         plan_path = str(task_context.get("plan_path") or "")
         merge_sha = str(task_context.get("merge_commit_sha") or "")
         protected_paths = task_context.get("protected_paths") or []
-        plan_id = str(task_context.get("plan_id") or "implementation")
+        plan_id = str(task_context.get("plan_id") or "")
 
         branch_name = git_ops.prepare_branch(
             self._git,
@@ -143,6 +143,8 @@ class CustomCliCoder:
             base_branch=base_branch,
             merge_sha=merge_sha,
             pr_head_ref=str(task_context.get("pr_head_ref") or ""),
+            plan_id=plan_id,
+            task_id=task_context.get("task_id"),
         )
         head_before = git_ops.read_head(self._git, work_dir)
 

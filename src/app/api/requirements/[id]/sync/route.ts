@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, getRequirementDetail } from "@/db";
@@ -12,17 +12,21 @@ import {
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import {
-  listIssueComments,
-  listRecentPullRequests,
-  listReleases,
-  listWorkflowRuns,
-  searchPullRequestsBySlug,
+  listIssueComments as defaultListIssueComments,
+  listRecentPullRequests as defaultListRecentPullRequests,
+  listReleases as defaultListReleases,
+  listWorkflowRuns as defaultListWorkflowRuns,
+  searchPullRequestsBySlug as defaultSearchPullRequestsBySlug,
   type GitHubPullRequest,
   type GitHubWorkflowRun,
 } from "@/lib/github";
-import { mergeRequirementStatusForDeployMode, resolveDeployMode } from "@/lib/factory-config";
+import {
+  mergeRequirementStatusForDeployMode,
+  resolveDeployMode as defaultResolveDeployMode,
+} from "@/lib/factory-config";
 import {
   classifyWorkflowStage,
+  codingPrCarriesPlanId,
   extractCursorTrackingUrl,
   isDeployWorkflow,
   isRequirementStatus,
@@ -35,6 +39,17 @@ import {
   type RequirementStatus,
   type WorkflowStage,
 } from "@/lib/status";
+import {
+  resolveSyncGetDb,
+  resolveSyncGetRequirementDetail,
+  resolveSyncListIssueComments,
+  resolveSyncListRecentPullRequests,
+  resolveSyncListReleases,
+  resolveSyncListWorkflowRuns,
+  resolveSyncRequireAdminSession,
+  resolveSyncResolveDeployMode,
+  resolveSyncSearchPullRequestsBySlug,
+} from "@/lib/sync-route-deps";
 
 const uuidSchema = z.string().uuid();
 
@@ -42,7 +57,7 @@ export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireAdminSession();
+  const session = await resolveSyncRequireAdminSession(requireAdminSession);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -52,7 +67,20 @@ export async function POST(
     return NextResponse.json({ error: "Invalid requirement ID" }, { status: 400 });
   }
 
-  const db = getDb();
+  const db = resolveSyncGetDb(getDb);
+  const getRequirementDetailResolved = resolveSyncGetRequirementDetail(
+    getRequirementDetail,
+  );
+  const searchPullRequestsBySlug = resolveSyncSearchPullRequestsBySlug(
+    defaultSearchPullRequestsBySlug,
+  );
+  const listRecentPullRequests = resolveSyncListRecentPullRequests(
+    defaultListRecentPullRequests,
+  );
+  const listWorkflowRuns = resolveSyncListWorkflowRuns(defaultListWorkflowRuns);
+  const listReleases = resolveSyncListReleases(defaultListReleases);
+  const listIssueComments = resolveSyncListIssueComments(defaultListIssueComments);
+  const resolveDeployMode = resolveSyncResolveDeployMode(defaultResolveDeployMode);
   const [req] = await db
     .select()
     .from(requirements)
@@ -64,7 +92,7 @@ export async function POST(
   }
 
   if (req.status === "BACKLOG") {
-    const backlogDetail = await getRequirementDetail(req.id);
+    const backlogDetail = await getRequirementDetailResolved(req.id);
     return NextResponse.json({ requirement: backlogDetail });
   }
 
@@ -85,6 +113,7 @@ export async function POST(
     ? req.status
     : "RECEIVED";
   let failureReason: string | null = req.failureReason;
+  let codingPrPlanIdLinkRejected = false;
 
   const advance = (
     candidate: RequirementStatus,
@@ -117,7 +146,7 @@ export async function POST(
   }
   const candidatePrs = Array.from(prMap.values());
 
-  const detailBefore = await getRequirementDetail(req.id);
+  const detailBefore = await getRequirementDetailResolved(req.id);
   let latestPlan = detailBefore?.planRuns[0] ?? null;
   let primaryTask = detailBefore?.codingTasks[0] ?? null;
 
@@ -227,6 +256,58 @@ export async function POST(
     const branchMatched = matchFeatureBranch(pr.head.ref, req.slug, latestPlan?.planId);
     const bodyMatched = matchPlanReferenceInBody(pr.body, req.slug, latestPlan?.planId);
     if (!branchMatched && !bodyMatched) continue;
+
+    const storedPlanId = latestPlan?.planId;
+    if (
+      storedPlanId &&
+      storedPlanId.trim() !== "" &&
+      !codingPrCarriesPlanId(pr.head.ref, pr.body, req.slug, storedPlanId)
+    ) {
+      const failureReason = `Coding PR head does not contain plan id '${storedPlanId}' and the body does not reference docs/plans/${storedPlanId}.md`;
+      const [existingTask] = await db
+        .select()
+        .from(codingTasks)
+        .where(
+          and(
+            eq(codingTasks.requirementId, req.id),
+            eq(codingTasks.featureSlug, req.slug),
+          ),
+        )
+        .limit(1);
+
+      if (
+        existingTask?.status !== "MERGED" &&
+        existingTask?.status !== "COMPLETED"
+      ) {
+        const [upsertedFailed] = await db
+          .insert(codingTasks)
+          .values({
+            requirementId: req.id,
+            planRunId: latestPlan?.id ?? null,
+            featureSlug: req.slug,
+            branchName: pr.head.ref,
+            prNumber: pr.number,
+            prUrl: pr.html_url,
+            status: "FAILED",
+            failureReason,
+          })
+          .onConflictDoUpdate({
+            target: [codingTasks.requirementId, codingTasks.featureSlug],
+            set: {
+              branchName: pr.head.ref,
+              prNumber: pr.number,
+              prUrl: pr.html_url,
+              status: "FAILED",
+              failureReason,
+              updatedAt: new Date(),
+            },
+          })
+          .returning();
+        primaryTask = upsertedFailed;
+      }
+      codingPrPlanIdLinkRejected = true;
+      break;
+    }
 
     const isMerged = Boolean(pr.merged_at);
     const [upsertedTask] = await db
@@ -621,15 +702,17 @@ export async function POST(
     }
   }
 
-  await db
-    .update(requirements)
-    .set({
-      status: currentStatus,
-      failureReason: currentStatus === "FAILED" ? failureReason : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(requirements.id, req.id));
+  if (!codingPrPlanIdLinkRejected) {
+    await db
+      .update(requirements)
+      .set({
+        status: currentStatus,
+        failureReason: currentStatus === "FAILED" ? failureReason : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(requirements.id, req.id));
+  }
 
-  const updatedDetail = await getRequirementDetail(req.id);
+  const updatedDetail = await getRequirementDetailResolved(req.id);
   return NextResponse.json({ requirement: updatedDetail });
 }

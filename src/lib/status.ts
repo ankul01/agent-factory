@@ -352,6 +352,24 @@ export function isDeployWorkflow(
  * Fallback match for PR bodies referencing an approved plan file:
  * docs/plans/<planId>.md or docs/plans/(<YYYYMMDD-HHMMSS>-)?<slug>.md
  */
+/**
+ * Whether a linked coding PR carries the requirement's plan id on the branch or body.
+ */
+export function codingPrCarriesPlanId(
+  headRef: string | null | undefined,
+  prBody: string | null | undefined,
+  slug: string,
+  planId?: string | null,
+): boolean {
+  if (!planId || planId.trim() === "") {
+    return true;
+  }
+  if (headRef && headRef.includes(planId)) {
+    return true;
+  }
+  return matchPlanReferenceInBody(prBody, slug, planId);
+}
+
 export function matchPlanReferenceInBody(
   prBody: string | null | undefined,
   slug: string,

@@ -1,0 +1,21 @@
+{
+  "requirement_ref": "RF-01",
+  "waves": [
+    {
+      "tasks": [
+        {
+          "id": "task-rf-01",
+          "title": "Legacy single-wave task RF-01",
+          "description": "Sanitized legacy fixture RF-01. One wave, one task, no owned_paths.",
+          "protected_paths": [
+            ".github/workflows/**",
+            ".agent-factory.yml"
+          ],
+          "verification_commands": [
+            "uv run pytest -q"
+          ]
+        }
+      ]
+    }
+  ]
+}

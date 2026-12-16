@@ -5,6 +5,8 @@ from factory_engine.planning.dag import (
     PlanTask,
     TaskType,
     extract_plan_manifest,
+    load_plan_manifest_dict,
+    normalize_legacy_plan_manifest,
 )
 
 __all__ = [
@@ -12,4 +14,6 @@ __all__ = [
     "PlanTask",
     "TaskType",
     "extract_plan_manifest",
+    "load_plan_manifest_dict",
+    "normalize_legacy_plan_manifest",
 ]

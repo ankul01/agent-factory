@@ -137,6 +137,7 @@ class FactoryConfig(BaseModel):
     deploy_mode: Literal["cloud", "local"] = "cloud"
     deploy_lane: str | None = None
     health_path: str | None = None
+    setup_command: str | None = None
     test_command: str | None = None
     protected_paths: list[str] = Field(default_factory=lambda: [".github/workflows/**"])
     plan_dir: str = "docs/plans"

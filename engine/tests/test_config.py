@@ -83,3 +83,13 @@ def test_factory_config_extra_keys_ignored(tmp_path: Path) -> None:
     )
     cfg = load_config(tmp_path)
     assert cfg.archetype == "general"
+
+
+def test_setup_command_defaults_to_none_and_loads_from_yaml(tmp_path: Path) -> None:
+    assert FactoryConfig().setup_command is None
+    (tmp_path / ".agent-factory.yml").write_text(
+        "setup_command: sudo apt-get update && sudo apt-get install -y ffmpeg\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.setup_command == "sudo apt-get update && sudo apt-get install -y ffmpeg"

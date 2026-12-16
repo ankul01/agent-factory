@@ -110,8 +110,11 @@ jobs:
           if [ -z "$BASE_REF" ]; then
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" 2>/dev/null || true
-          RAW_CFG=$(git show "origin/$BASE_REF:.agent-factory.yml" 2>/dev/null || true)
+          git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          RAW_CFG=""
+          if git cat-file -e "origin/$BASE_REF:.agent-factory.yml" 2>/dev/null; then
+            RAW_CFG=$(git show "origin/$BASE_REF:.agent-factory.yml")
+          fi
           SETUP_CMD=""
           if [ -n "$RAW_CFG" ]; then
             SETUP_CMD=$(printf '%s\n' "$RAW_CFG" | uv run --quiet --project ../factory/engine python -c "import sys, yaml; from factory_engine.config import FactoryConfig; raw = sys.stdin.read().strip(); data = yaml.safe_load(raw) if raw else {}; cfg = FactoryConfig.model_validate(data if isinstance(data, dict) else {}); print((cfg.setup_command or '').strip())")

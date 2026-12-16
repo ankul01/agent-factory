@@ -209,6 +209,62 @@ def _scrubbed_failure_reason(text: str, *extra_secrets: str | None) -> str:
     return redact_secret_patterns(scrubbed)[:500]
 
 
+_CURSOR_PLAN_MANIFEST_TASK_EXAMPLE = """{
+  "plan_id": "<plan_id>",
+  "slug": "<slug>",
+  "requirement": "<full requirement text>",
+  "tasks": [
+    {
+      "id": "task-api",
+      "title": "Add API endpoint and validation",
+      "type": "api",
+      "description": "Implement the backend route and Zod validation.",
+      "depends_on": [],
+      "owned_paths": ["src/app/api/example/"],
+      "skills": [],
+      "acceptance_criteria": ["Returns 200 on valid payload and 400 on invalid input."]
+    },
+    {
+      "id": "task-ui",
+      "title": "Build responsive UI view",
+      "type": "ui",
+      "description": "Create the client view with loading, empty, and error states.",
+      "depends_on": [],
+      "owned_paths": ["src/components/example/"],
+      "skills": ["frontend-ui"],
+      "acceptance_criteria": ["Renders cleanly on mobile and desktop viewports."]
+    }
+  ]
+}"""
+
+
+def format_cursor_plan_manifest_instructions(
+    rel_manifest_path: str,
+    plan_id: str,
+    slug: str,
+    requirement: str,
+) -> str:
+    """Instructions for Cursor-written `.plan.json` sidecars (must match `PlanManifest`)."""
+    req_hint = requirement.strip() or "(full requirement text — same substance as above)"
+    return (
+        f"**`.plan.json` must match `PlanManifest`** "
+        f"(`engine/factory_engine/planning/dag.py`) exactly.\n"
+        f"- **Required top-level keys:** `plan_id`, `slug`, `requirement`, `tasks`.\n"
+        f"- **`plan_id`:** `{plan_id}`; **`slug`:** `{slug}`.\n"
+        f"- **`requirement`:** full requirement text (not a short label alone), e.g. the "
+        f"substance of the workflow requirement / plan frontmatter: {req_hint}\n"
+        f"- **`tasks`:** flat array of `PlanTask` objects; **no** top-level `waves` key. "
+        f"Wave-1 scheduling uses `depends_on: []` on tasks, not a nested `waves` envelope.\n"
+        f"- **Forbidden:** `requirement_ref`, top-level `waves`, or nesting tasks only under "
+        f"`waves` instead of top-level `tasks`.\n"
+        f"- **Valid `type` values:** `ui`, `api`, `db`, `engine`, `infra`, `general`.\n"
+        f"- The sidecar at `{rel_manifest_path}` must validate against `PlanManifest` "
+        f"(`PlanManifest.model_validate_json`).\n"
+        f"Minimal shape (replace placeholders; include all four top-level fields):\n"
+        f"```json\n{_CURSOR_PLAN_MANIFEST_TASK_EXAMPLE}\n```"
+    )
+
+
 def build_cursor_plan_prompt(
     system_prompt: str,
     user_prompt: str,
@@ -217,8 +273,15 @@ def build_cursor_plan_prompt(
     plan_id: str,
     slug: str,
     created_at: str,
+    requirement: str,
 ) -> str:
     """Build the full planning instruction for Cursor Cloud Agent."""
+    manifest_rules = format_cursor_plan_manifest_instructions(
+        rel_manifest_path=rel_manifest_path,
+        plan_id=plan_id,
+        slug=slug,
+        requirement=requirement,
+    )
     return (
         f"{system_prompt}\n\n"
         f"{user_prompt}\n\n"
@@ -229,8 +292,8 @@ def build_cursor_plan_prompt(
         f"including Clarifying Questions (with `*(Recommended default: ...)*`), "
         f"Scope and Non-Goals, Acceptance Criteria, Proposed Implementation Steps, "
         f"and Verification, Risks & Rollback.\n"
-        f"2. `{rel_manifest_path}` — JSON plan manifest for `{plan_id}` (slug `{slug}`) "
-        f"with a single Wave-1 task (`depends_on: []`).\n"
+        f"2. `{rel_manifest_path}` — committed JSON sidecar for `{plan_id}` (slug `{slug}`).\n"
+        f"{manifest_rules}\n"
         f"Do not modify any other files in the repository."
     )
 
@@ -385,6 +448,7 @@ def run_plan(
                 plan_id=plan_id,
                 slug=slug,
                 created_at=created_at,
+                requirement=req_text,
             )
             server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip(
                 "/"
@@ -574,6 +638,7 @@ def run_plan(
             plan_id=plan_id,
             slug=slug,
             created_at=created_at,
+            requirement=req_text,
         )
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")

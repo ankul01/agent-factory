@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+from pydantic import ValidationError
 
 from factory_engine.coders.base import CoderResult, format_coder_model_used
 from factory_engine.coders.router import CoderRouter
@@ -204,12 +206,82 @@ def build_coder_prompt(
     return "\n\n".join(parts)
 
 
+PLAN_MANIFEST_SIDECAR_ERROR_PREFIX = "Invalid plan manifest sidecar"
+
+
+def _format_plan_manifest_sidecar_error(
+    manifest_path: Path,
+    *,
+    forbidden_keys: list[str] | None = None,
+    validation_detail: str | None = None,
+) -> str:
+    lines = [
+        f"{PLAN_MANIFEST_SIDECAR_ERROR_PREFIX}: {manifest_path}",
+        "Expected top-level fields: plan_id, slug, requirement, tasks (PlanManifest).",
+    ]
+    if forbidden_keys:
+        lines.append(
+            "Forbidden keys detected: "
+            f"{', '.join(forbidden_keys)} "
+            "(use top-level `requirement` and flat `tasks`, not `requirement_ref` or `waves`)."
+        )
+    if validation_detail:
+        lines.append(validation_detail)
+    lines.append(
+        "Regenerate the plan (planner stage) or fix the sidecar JSON on the target repository."
+    )
+    return "\n".join(lines)
+
+
 def _load_plan_manifest_if_multi_task(full_plan_path: Path) -> PlanManifest | None:
     """Load companion `<plan_id>.plan.json` if it exists and has > 1 task."""
     manifest_path = full_plan_path.with_suffix(".plan.json")
     if not manifest_path.is_file():
         return None
-    manifest = PlanManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+
+    raw = manifest_path.read_text(encoding="utf-8")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            _format_plan_manifest_sidecar_error(
+                manifest_path,
+                validation_detail=f"Sidecar is not valid JSON ({exc.msg}).",
+            )
+        ) from exc
+
+    forbidden_keys: list[str] = []
+    if isinstance(parsed, dict):
+        for key in ("requirement_ref", "waves"):
+            if key in parsed:
+                forbidden_keys.append(key)
+    else:
+        raise ValueError(
+            _format_plan_manifest_sidecar_error(
+                manifest_path,
+                validation_detail="Sidecar JSON must be an object.",
+            )
+        )
+
+    try:
+        manifest = PlanManifest.model_validate(parsed)
+    except ValidationError:
+        raise ValueError(
+            _format_plan_manifest_sidecar_error(
+                manifest_path,
+                forbidden_keys=forbidden_keys or None,
+                validation_detail="Sidecar JSON does not match PlanManifest.",
+            )
+        ) from None
+
+    if forbidden_keys:
+        raise ValueError(
+            _format_plan_manifest_sidecar_error(
+                manifest_path,
+                forbidden_keys=forbidden_keys,
+            )
+        )
+
     if len(manifest.tasks) <= 1:
         return None
     return manifest

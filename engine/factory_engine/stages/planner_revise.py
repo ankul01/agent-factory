@@ -22,6 +22,7 @@ from factory_engine.stages.planner import (
     _scrub_secrets,  # noqa: F401 — re-export surface for stage modules
     _scrubbed_failure_reason,
     count_open_questions,
+    format_cursor_plan_manifest_instructions,
     resolve_plan_path,
 )
 
@@ -120,16 +121,23 @@ def build_cursor_revise_prompt(
     rel_manifest_path: str,
     plan_id: str,
     slug: str,
+    requirement: str = "",
 ) -> str:
     """Build the full plan-revision instruction for Cursor Cloud Agent."""
+    manifest_rules = format_cursor_plan_manifest_instructions(
+        rel_manifest_path=rel_manifest_path,
+        plan_id=plan_id,
+        slug=slug,
+        requirement=requirement,
+    )
     return (
         f"{system_prompt}\n\n"
         f"{user_prompt}\n\n"
         f"### Cursor Plan Revision Output Instructions\n"
         f"Update ONLY `{rel_plan_path}` (preserving `status: draft`, Clarifying Questions "
         f"with recommended defaults, Scope, Acceptance Criteria, Steps, Verification) "
-        f"and `{rel_manifest_path}` (if applicable, for `{plan_id}` / `{slug}` with "
-        f"single Wave-1 task `depends_on: []`).\n"
+        f"and `{rel_manifest_path}` when present (for `{plan_id}` / `{slug}`).\n"
+        f"{manifest_rules}\n"
         f"Do not modify any other files in the repository."
     )
 

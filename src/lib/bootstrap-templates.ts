@@ -25,6 +25,7 @@ const TIER1_TEMPLATE_PATHS = [
   ".github/workflows/planner-revise.yml",
   ".github/workflows/trigger-coder.yml",
   ".github/workflows/pr-review.yml",
+  ".github/workflows/qa-test.yml",
   ".github/workflows/code-fix.yml",
 ] as const;
 
@@ -78,6 +79,7 @@ export function getTier1Templates(options: Tier1TemplateOptions = {}): Record<st
     ".github/workflows/planner-revise.yml": pinWorkflowRef(PLANNER_REVISE_YML, workflowRef),
     ".github/workflows/trigger-coder.yml": pinWorkflowRef(TRIGGER_CODER_YML, workflowRef),
     ".github/workflows/pr-review.yml": prReviewYmlForRef(runtime, workflowRef),
+    ".github/workflows/qa-test.yml": pinWorkflowRef(qaTestYml(runtime), workflowRef),
     ".github/workflows/code-fix.yml": pinWorkflowRef(CODE_FIX_YML, workflowRef),
   };
 
@@ -119,6 +121,10 @@ export function getTier1ReleaseTemplates(): Record<string, string> {
     "planner-revise.yml": filled[".github/workflows/planner-revise.yml"],
     "planner.yml": filled[".github/workflows/planner.yml"],
     "pr-review.yml": prReview,
+    "qa-test.yml": filled[".github/workflows/qa-test.yml"].replace(
+      /runtime: none/,
+      "runtime: __AF_RUNTIME__",
+    ),
     "trigger-coder.yml": filled[".github/workflows/trigger-coder.yml"],
   };
 }
@@ -231,6 +237,22 @@ const CODE_FIX_YML = `${CODER_WORKFLOW_HEADER}name: Fix PR from /fix Comment
 on:
   issue_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      comment_body:
+        description: "Fix instructions / QA failure summary"
+        required: false
+        type: string
+        default: ""
+      cursor_model:
+        description: "Optional Cursor model ID override"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -240,19 +262,20 @@ permissions:
 jobs:
   code-fix:
     if: >-
-      github.event.issue.pull_request &&
-      github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
-      startsWith(github.event.comment.body, '/fix')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       github.actor == github.repository_owner &&
+       startsWith(github.event.comment.body, '/fix'))
     permissions:
       contents: read
       pull-requests: write
       issues: write
     uses: ${FACTORY_REF}/reusable-code-fix.yml@${FACTORY_WORKFLOW_REF}
     with:
-      pr_number: "\${{ github.event.issue.number }}"
-      comment_body: \${{ github.event.comment.body }}
-      cursor_model: \${{ vars.CURSOR_MODEL }}
+      pr_number: "\${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.issue.number }}"
+      comment_body: \${{ github.event_name == 'workflow_dispatch' && inputs.comment_body || github.event.comment.body }}
+      cursor_model: \${{ github.event_name == 'workflow_dispatch' && inputs.cursor_model || vars.CURSOR_MODEL }}
     secrets: inherit
 `;
 
@@ -284,6 +307,88 @@ jobs:
       pr_body: \${{ github.event.pull_request.body }}
     secrets: inherit
 `;
+
+function qaTestYml(runtime: "python312" | "none"): string {
+  const runtimeValue = runtime === "python312" ? "python312" : "none";
+  return `${PLANNER_WORKFLOW_HEADER}name: QA Test
+
+on:
+  workflow_run:
+    workflows:
+      - "PR Tests and AI Code Review"
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/qa'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: \${{ steps.meta.outputs.pr_number }}
+      skip: \${{ steps.meta.outputs.skip }}
+    steps:
+      - name: Resolve pull request number
+        id: meta
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+          ISSUE_NUMBER: \${{ github.event.issue.number }}
+          WR_HEAD_BRANCH: \${{ github.event.workflow_run.head_branch }}
+          WR_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+        shell: bash
+        run: |
+          SKIP=false
+          PR_NUMBER=""
+          if [ "\$EVENT_NAME" = "issue_comment" ]; then
+            PR_NUMBER="\$ISSUE_NUMBER"
+          else
+            if [[ "\$WR_HEAD_BRANCH" == plan/* ]]; then
+              SKIP=true
+            fi
+            if [ -n "\$WR_HEAD_SHA" ]; then
+              PR_NUMBER=\$(gh api "repos/\${GH_REPO}/commits/\${WR_HEAD_SHA}/pulls" --jq '.[0].number // empty' || true)
+            fi
+          fi
+          if [ -z "\$PR_NUMBER" ]; then
+            SKIP=true
+          fi
+          echo "pr_number=\$PR_NUMBER" >> "\$GITHUB_OUTPUT"
+          echo "skip=\$SKIP" >> "\$GITHUB_OUTPUT"
+
+  qa-test:
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.pr_number != ''
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ${FACTORY_REF}/reusable-qa-test.yml@${FACTORY_WORKFLOW_REF}
+    with:
+      pr_number: "\${{ needs.resolve.outputs.pr_number }}"
+      runtime: ${runtimeValue}
+    secrets: inherit
+`;
+}
 
 function prReviewYml(runtime: "python312" | "none"): string {
   const runtimeValue = runtime === "python312" ? "python312" : "none";
@@ -507,6 +612,8 @@ export function getBootstrapTemplates(preset: BootstrapPreset): Record<string, s
     ".github/workflows/planner.yml": PLANNER_YML,
     ".github/workflows/planner-revise.yml": PLANNER_REVISE_YML,
     ".github/workflows/trigger-coder.yml": TRIGGER_CODER_YML,
+    ".github/workflows/qa-test.yml":
+      preset === "python-local" ? qaTestYml("python312") : qaTestYml("none"),
     ".github/workflows/pr-review.yml":
       preset === "python-local" ? prReviewYml("python312") : prReviewYml("none"),
     ".github/workflows/ci-main.yml": ciMainYml(preset),

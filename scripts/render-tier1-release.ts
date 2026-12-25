@@ -15,6 +15,7 @@ const SUM_FILENAMES = [
   "planner-revise.yml",
   "planner.yml",
   "pr-review.yml",
+  "qa-test.yml",
   "trigger-coder.yml",
 ] as const;
 

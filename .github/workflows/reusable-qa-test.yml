@@ -1,0 +1,180 @@
+name: Reusable QA Test
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      factory_ref:
+        description: "Git ref of ankul01/agent-factory to check out"
+        required: false
+        type: string
+        default: "main"
+      runtime:
+        description: "Target project runtime (java21 | node22 | python312 | none)"
+        required: false
+        type: string
+        default: "none"
+    secrets:
+      GEMINI_API_KEY:
+        required: false
+      NVIDIA_API_KEY:
+        required: false
+      GROQ_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      CURSOR_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
+      ORCHESTRATOR_CALLBACK_SECRET:
+        required: false
+
+jobs:
+  qa-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+
+    steps:
+      - name: Resolve PR metadata
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        shell: bash
+        run: |
+          PR_JSON=$(gh pr view "$PR_NUMBER" --json headRefName,isDraft,headRepository,headRepositoryOwner,body,url,baseRefName)
+          HEAD_REF=$(echo "$PR_JSON" | jq -r .headRefName)
+          IS_DRAFT=$(echo "$PR_JSON" | jq -r .isDraft)
+          PR_BODY=$(echo "$PR_JSON" | jq -r .body)
+          BASE_REF=$(echo "$PR_JSON" | jq -r .baseRefName)
+          HEAD_REPO=$(echo "$PR_JSON" | jq -r '"\(.headRepositoryOwner.login)/\(.headRepository.name)"')
+          if [[ "$HEAD_REF" == plan/* ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping QA on plan/ pull request head."
+            exit 0
+          fi
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping QA on draft pull request."
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+          echo "fork=$( [ "$HEAD_REPO" != "$GH_REPO" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          {
+            echo "pr_body<<AF_PR_BODY"
+            printf '%s\n' "$PR_BODY"
+            echo "AF_PR_BODY"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target PR head
+        if: steps.pr.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          path: target
+          ref: ${{ steps.pr.outputs.head_ref }}
+
+      - name: Checkout agent-factory engine
+        if: steps.pr.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ankul01/agent-factory
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          sparse-checkout: |
+            engine
+            skills
+            .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
+
+      - name: Set up Java 21
+        if: steps.pr.outputs.skip != 'true' && inputs.runtime == 'java21'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: target/pom.xml
+
+      - name: Set up Node 22
+        if: steps.pr.outputs.skip != 'true' && inputs.runtime == 'node22'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: target/package-lock.json
+
+      - name: Set up uv and Python 3.12
+        if: steps.pr.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "factory/engine/pyproject.toml"
+
+      - name: Notice — skip LLM QA on fork PR
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork == 'true'
+        shell: bash
+        run: |
+          echo "::notice::Fork pull request: skipping LLM QA (repository secrets are not available)."
+
+      - name: Preflight LLM API secrets
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        uses: ./factory/.github/actions/preflight-llm-secrets
+        with:
+          stage: qa
+          target-dir: target
+          factory-dir: factory
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+
+      - name: Run factory-engine qa-test
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_BODY: ${{ steps.pr.outputs.pr_body }}
+          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}
+          ORCHESTRATOR_CALLBACK_SECRET: ${{ secrets.ORCHESTRATOR_CALLBACK_SECRET }}
+        shell: bash
+        run: |
+          uv run --project ../factory/engine factory-engine qa-test \
+            --target-dir . \
+            --factory-dir ../factory

@@ -199,6 +199,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
     "SHA256SUMS",
   ]) {
@@ -226,6 +227,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
   ]) {
     writeFileSync(join(missingPlanner, name), readFileSync(join(tier1, name), "utf8"));
@@ -249,6 +251,7 @@ test("fill_templates pins @v1.0.1 and supports groq runtime python312", () => {
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
   ]) {
     writeFileSync(join(assets, name), readFileSync(join(tier1, name), "utf8"));
@@ -265,7 +268,7 @@ fill_templates "${assets}" "${out}"`;
   assert.doesNotMatch(config, /gemini_cli/);
   const prReview = readFileSync(join(out, ".github/workflows/pr-review.yml"), "utf8");
   assert.match(prReview, /runtime: python312/);
-  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "code-fix.yml"]) {
+  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(out, ".github/workflows", wf), "utf8");
     assert.match(content, /@v1\.0\.1/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
@@ -304,6 +307,7 @@ function runFillTemplates(
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
   ]) {
     writeFileSync(join(assets, name), readFileSync(join(tier1, name), "utf8"));
@@ -449,7 +453,7 @@ test("GET /install?format=json&provider=invalid returns HTTP 400", async () => {
 
 test("getTier1Templates pins workflow ref and does not change bootstrap presets", () => {
   const tier1 = getTier1Templates({ ref: "v2", provider: "groq" });
-  assert.equal(Object.keys(tier1).length, 6);
+  assert.equal(Object.keys(tier1).length, 7);
   assert.match(tier1[".github/workflows/planner.yml"], /@v2/);
   assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1/);
   const python = getBootstrapTemplates("python-local");
@@ -470,6 +474,7 @@ test("release/tier1 on disk matches getTier1ReleaseTemplates and SHA256SUMS", ()
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
   ] as const;
   for (const name of names) {

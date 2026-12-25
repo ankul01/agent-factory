@@ -11,6 +11,22 @@ name: Fix PR from /fix Comment
 on:
   issue_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      comment_body:
+        description: "Fix instructions / QA failure summary"
+        required: false
+        type: string
+        default: ""
+      cursor_model:
+        description: "Optional Cursor model ID override"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -20,17 +36,18 @@ permissions:
 jobs:
   code-fix:
     if: >-
-      github.event.issue.pull_request &&
-      github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
-      startsWith(github.event.comment.body, '/fix')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       github.actor == github.repository_owner &&
+       startsWith(github.event.comment.body, '/fix'))
     permissions:
       contents: read
       pull-requests: write
       issues: write
     uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@__AF_WORKFLOW_REF__
     with:
-      pr_number: "${{ github.event.issue.number }}"
-      comment_body: ${{ github.event.comment.body }}
-      cursor_model: ${{ vars.CURSOR_MODEL }}
+      pr_number: "${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.issue.number }}"
+      comment_body: ${{ github.event_name == 'workflow_dispatch' && inputs.comment_body || github.event.comment.body }}
+      cursor_model: ${{ github.event_name == 'workflow_dispatch' && inputs.cursor_model || vars.CURSOR_MODEL }}
     secrets: inherit

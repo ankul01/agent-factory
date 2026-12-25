@@ -1,6 +1,6 @@
 # Tier-1 GitHub-only setup
 
-Run the full Agent Factory pipeline—plan, revise, code, review, and fix—using **GitHub Actions** and **one free LLM API key**. You do not need Vercel, Neon Postgres, or the Agent Factory dashboard.
+Run the full Agent Factory pipeline—plan, revise, code, review, QA, and fix—using **GitHub Actions** and **one free LLM API key**. You do not need Vercel, Neon Postgres, or the Agent Factory dashboard. Humans always merge; QA never auto-merges.
 
 ## Quickstart (one-command install)
 
@@ -62,7 +62,7 @@ For Tier 2 callback and webhook setup, see the [README Tier 2 quickstart](../../
 
 ## Caller workflow templates
 
-Add these five files under `.github/workflows/` in your **target** repository. Each pins `ankul01/agent-factory` reusable workflows at **`@v1`** and uses **`secrets: inherit`** (same content as bootstrap templates in `src/lib/bootstrap-templates.ts`).
+Add these six files under `.github/workflows/` in your **target** repository. Each pins `ankul01/agent-factory` reusable workflows at **`@v1`** and uses **`secrets: inherit`** (same content as bootstrap templates in `src/lib/bootstrap-templates.ts`). Include `qa-test.yml` so QA runs after an approved code review (or on a collaborator `/qa` comment).
 
 <details>
 <summary><code>.github/workflows/planner.yml</code></summary>
@@ -225,6 +225,13 @@ Set `runtime: python312` instead of `none` if your target repo is a Python proje
 </details>
 
 <details>
+<summary><code>.github/workflows/qa-test.yml</code></summary>
+
+The installer writes a caller that listens for **`workflow_run`** of `PR Tests and AI Code Review` and for **`/qa`** comments. It calls `reusable-qa-test.yml@v1` with a quoted string `pr_number` and `runtime: none` (or `python312`). Collaborators (`OWNER` / `MEMBER` / `COLLABORATOR`) can comment `/qa` on a non-`plan/` pull request. Auto-run starts only after `pr-review.yml` succeeds. Humans merge. See `src/lib/bootstrap-templates.ts` (`qaTestYml`).
+
+</details>
+
+<details>
 <summary><code>.github/workflows/code-fix.yml</code></summary>
 
 ```yaml
@@ -326,7 +333,13 @@ Local equivalent: `factory-engine trigger-coder --head-ref plan/<plan_id> ...`.
 
 Local equivalent: `factory-engine review --pr-number <n>`.
 
-### 5. Fix loop (`/fix`)
+### 5. QA after approved review (`qa-test.yml` / `/qa`)
+
+**`.github/workflows/qa-test.yml`** starts after **PR Tests and AI Code Review** completes successfully, and also on a **`/qa`** comment from an `OWNER`, `MEMBER`, or `COLLABORATOR` (bots are skipped). QA runs tests, scans the diff, and may dispatch **`code-fix.yml`** at most twice. It applies `ready-for-human-review` only when review is `APPROVED` and QA passes. Humans merge.
+
+Local equivalent: `factory-engine qa-test --pr-number <n>`.
+
+### 6. Fix loop (`/fix`)
 
 On the **feature** pull request (not a `plan/` head), add a comment whose body **starts with** `/fix`, from the **repository owner**, not a Bot. `/fix` does **not** run on branches whose head starts with `plan/`.
 
@@ -349,5 +362,5 @@ Reusable workflows checkout `ankul01/agent-factory` by default (`repository: ank
 
 ## What you do not need to change
 
-- Do not patch factory **`reusable-*.yml`** files for Tier-1 beyond adding the **5 caller workflow files above** to your target repo.
+- Do not patch factory **`reusable-*.yml`** files for Tier-1 beyond adding the **6 caller workflow files above** to your target repo.
 - Do not deploy Vercel or provision Neon for this mode.

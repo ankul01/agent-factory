@@ -18,12 +18,12 @@ stages:
       - provider: gemini
   code:
     provider: cursor
-    model: composer-2.5
+    model: grok-4.6-medium
     fallback:
       - gemini_cli
   review:
     provider: cursor
-    model: composer-2.5
+    model: grok-4.7-medium
     fallback:
       - provider: gemini
         model: gemini-4-hydrogen
@@ -33,6 +33,6 @@ stages:
         model: openai/gpt-oss-120b
   fix:
     provider: cursor
-    model: composer-2.5
+    model: grok-4.6-medium
     fallback:
       - gemini_cli

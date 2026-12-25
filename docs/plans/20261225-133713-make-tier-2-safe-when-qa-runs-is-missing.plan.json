@@ -1,0 +1,49 @@
+{
+  "plan_id": "20261225-133713-make-tier-2-safe-when-qa-runs-is-missing",
+  "slug": "make-tier-2-safe-when-qa-runs-is-missing",
+  "requirement": "Make Tier 2 safe when qa_runs is missing: degrade dashboard reads on Postgres 42P01, document db:push, complete .env.example, rate-limit login, unify workflow refs, and close remaining Tier 1 guide gaps.",
+  "tasks": [
+    {
+      "id": "task-tier2-qa-runs-missing-safety",
+      "title": "Make Tier 2 safe when qa_runs is missing",
+      "type": "general",
+      "description": "Degrade qa_runs reads on Postgres 42P01, return a clear webhook 500 when the table is missing, document db:push and env vars, rate-limit login, unify @v1.1.0 docs/templates, escape the README table pipe, and close remaining Tier 1 guide gaps. Do not edit schema, proxy, workflows, run production db:push, or move tags.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/qa-runs-query.ts",
+        "src/lib/qa-runs-query.test.ts",
+        "src/lib/login-rate-limit.ts",
+        "src/lib/login-rate-limit.test.ts",
+        "src/lib/docs-tier2-safety.test.ts",
+        "src/lib/qa-complete.ts",
+        "src/lib/qa-complete-route.test.ts",
+        "src/lib/auth.ts",
+        "src/lib/auth.test.ts",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts",
+        "src/lib/install.test.ts",
+        "src/db/index.ts",
+        "src/app/(console)/page.tsx",
+        "src/app/api/requirements/route.ts",
+        "src/app/api/auth/login/route.ts",
+        "src/app/api/webhooks/qa-complete/route.ts",
+        "src/app/install/route.ts",
+        ".env.example",
+        "README.md",
+        "docs/guides/tier1-github-only.md",
+        "install.sh",
+        "release/tier1/"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Missing qa_runs (42P01) makes dashboard, requirement detail, and GET /api/requirements return empty QA data without HTTP 500.",
+        "POST /api/webhooks/qa-complete returns 500 with error qa_runs table missing; run npm run db:push when the table is absent.",
+        "README Tier 2 documents re-running npm run db:push for qa_runs; line 17 Markdown table has three columns.",
+        ".env.example lists every src/ env var as required or optional, including GITHUB_TOKEN and XAI/OPENROUTER/OPENAI_COMPATIBLE keys.",
+        "POST /api/auth/login returns 429 after 5 failed attempts in 15 minutes; plaintext ADMIN_PASSWORD limitation is documented.",
+        "README, Tier 1 guide, bootstrap templates, and default GET /install pin @v1.1.0; remaining #87 guide gaps are closed.",
+        "npm test, npx tsc --noEmit, npm run lint, and npm run build pass. Schema, proxy, workflows, production db:push, and tags are untouched."
+      ]
+    }
+  ]
+}

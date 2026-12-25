@@ -2,8 +2,176 @@
 plan_id: 20261225-133713-make-tier-2-safe-when-qa-runs-is-missing
 status: draft
 created_at: 2026-12-25T13:37:13Z
+requirement: "Make Tier 2 safe when qa_runs is missing: degrade dashboard reads on Postgres 42P01, document db:push, complete .env.example, rate-limit login, unify workflow refs, and close remaining Tier 1 guide gaps."
 ---
 
-# Draft Plan: 20261225-133713-make-tier-2-safe-when-qa-runs-is-missing
+> **Human Review Required:** This plan is a draft. Review the Markdown, then merge only when you approve this exact version for implementation. Reply with `/revise` to change a recommended default below.
 
-_Generating plan via Cursor Cloud Agent..._
+# Make Tier 2 safe when `qa_runs` is missing
+
+Sequence: **4 of 4**. Sequence #3 has landed on `main` (`RELEASE_TAG` / `install.sh` pin `v1.1.0`). Implement only after that merge.
+
+Current behavior, verified on this tree:
+
+- `qaRuns` is defined in `src/db/schema.ts` (`qa_runs`, unique index `qa_runs_task_gh_run_idx`). There is no `drizzle/` SQL folder. Operators apply schema with `npm run db:push`.
+- These reads query `qaRuns` with no `42P01` handling: `src/app/(console)/page.tsx` (lines 81–88), `getRequirementDetail` in `src/db/index.ts` (lines 69–76), and `GET` in `src/app/api/requirements/route.ts` (lines 106–113). `src/app/(console)/requirements/[id]/page.tsx` and `GET /api/requirements/[id]` call `getRequirementDetail`. `src/app/api/requirements/[id]/sync/route.ts` also calls `getRequirementDetail`.
+- `handleQaCompletePost` in `src/lib/qa-complete.ts` inserts into `qaRuns`. `src/app/api/webhooks/qa-complete/route.ts` catches thrown errors and returns `{ error: "Webhook handler failed" }` with HTTP 500.
+- `.env.example` omits `GITHUB_TOKEN` (read by `src/lib/bootstrap-github.ts`) and the optional provider keys `XAI_API_KEY`, `OPENROUTER_API_KEY`, and `OPENAI_COMPATIBLE_API_KEY`.
+- `verifyAdminCredentials` in `src/lib/auth.ts` compares `ADMIN_USERNAME` / `ADMIN_PASSWORD` with `safeEqual`. `POST /api/auth/login` has no rate limit.
+- Installer pin is `@v1.1.0`. `FACTORY_WORKFLOW_REF` in `src/lib/bootstrap-templates.ts` is still `"v1"`. README and `docs/guides/tier1-github-only.md` still show hand-pasted `@v1` samples. `README.md` line 17 contains an unescaped `|` inside the Tier 1 table cell (`install.sh | sh`).
+- Remaining #87 guide gaps: `GEMINI_API_KEY` labelled “Recommended”; `PLAN_PROVIDER` undocumented; `--placeholder-secret` / `REPLACE_ME_*` preflight failure unexplained; coder template comments still mention `CUSTOM_CODER_CMD` and a “~15 minute” budget. On this tree, `reusable-trigger-coder.yml` uses `timeout-minutes: 5` and `reusable-code-fix.yml` uses `timeout-minutes: 10`. Those reusable jobs map `CURSOR_API_KEY` and `GEMINI_API_KEY` only.
+
+## 1. Clarifying Questions and Assumptions
+
+### Clarifying Questions
+
+- Which workflow ref policy should README, the Tier 1 guide, bootstrap templates, and `GET /install` defaults use? *(Recommended default: pin every operator-facing caller to `@v1.1.0`, matching `RELEASE_TAG` and `install.sh`. Keep `GET /install?ref=` able to override. Do not publish `v1.1.0` or move `v1` in this PR. Document that bootstrap/install against `@v1.1.0` requires that GitHub Release to exist.)*
+- Should this PR add `ADMIN_PASSWORD_HASH`, or only rate-limit login and document the plaintext `ADMIN_PASSWORD` limit? *(Recommended default: add in-memory login rate limiting and document that `ADMIN_PASSWORD` is stored in env as plaintext, so operators must use a long random password. Do not add `ADMIN_PASSWORD_HASH` in this PR.)*
+- What login rate-limit policy should `POST /api/auth/login` use? *(Recommended default: 5 failed attempts per client key in 15 minutes, then HTTP 429 `{ error: "Too many login attempts" }` without checking credentials. Successful login clears that key. Key is the first `x-forwarded-for` hop, else `x-real-ip`, else `"unknown"`. Cap the in-memory map at 1000 keys.)*
+- When `qa_runs` is missing, should the dashboard show a banner, or only empty QA (`—`)? *(Recommended default: no new banner. Treat QA rows as empty so existing `qaStatusDisplay(null)` renders `—`. Log one server warning that `npm run db:push` is required.)*
+
+### Assumptions
+
+- `npm test` runs `tsx --test src/lib/*.test.ts src/components/layout/*.test.ts`. New unit tests live under `src/lib/*.test.ts`. Page and route modules stay thin wrappers around those helpers.
+- Postgres undefined-table is SQLSTATE `42P01`. The helper inspects `error.code`, nested `error.cause`, and Neon/Drizzle wrappers. Other DB errors still throw.
+- Existing exports stay intact: `getDb`, `getRequirementDetail`, `handleQaCompletePost`, `setQaCompleteGetDbForTests`, `verifyAdminCredentials`, `safeEqual`, `getBootstrapTemplates`, `getTier1Templates`, `getTier1ReleaseTemplates`, `generateInstallScript`, `RELEASE_TAG`.
+- `qaStatusDisplay(null)` already returns `verdict`/`attemptLabel`/`security` of `—`. Empty `qaRuns` arrays are enough for the UI.
+- `pinWorkflowRef` currently treats `ref === "v1"` as a no-op and replaces the `@v1` suffix. After the pin bump it must replace the exact current template ref and must not treat `v1` as a prefix of `v1.1.0`.
+- `npx tsx scripts/render-tier1-release.ts` remains the writer of `install.sh` and `release/tier1/*`. Template comment or pin changes require regenerating those assets.
+- `engine/tests/test_tier1_github_only.py` `test_tier1_guide_content` required phrases stay in the guide (`GEMINI_API_KEY`, `GROQ_API_KEY`, `gemini_cli`, `CURSOR_API_KEY`, `GROQ alone` or `GROQ_API_KEY alone`, callback unset names, and the other listed snippets).
+- ADR-0004 still holds: `--placeholder-secret` does not fail install. Workflows fail later in preflight when the secret is empty or starts with `REPLACE_ME_`.
+- Rate limiting is process-local. Vercel Hobby isolates do not share memory. Document that limit. Do not add Redis or another paid store.
+- Protected paths stay unmodified: `.github/workflows/**`, `src/db/schema.ts`, `src/proxy.ts`, root `.agent-factory.yml`.
+
+## 2. Scope and Non-Goals
+
+- **In Scope:**
+  - Catch Postgres `42P01` on `qa_runs` reads in the dashboard page, `getRequirementDetail`, and `GET /api/requirements`; treat QA rows as empty; log one warning that `npm run db:push` is required.
+  - Keep `POST /api/webhooks/qa-complete` on HTTP 500 when `qa_runs` is missing, with JSON error `qa_runs table missing; run npm run db:push`.
+  - Document the post-merge / post-upgrade `npm run db:push` requirement for `qa_runs` in README Tier 2 setup.
+  - Make `.env.example` list every env var read by `src/`, marked required vs optional, and add the missing optional provider keys.
+  - Add basic login rate limiting; document plaintext `ADMIN_PASSWORD` and recommend a strong password.
+  - Unify workflow ref docs/templates on the chosen policy; escape the README table pipe; close the remaining #87 guide gaps, including correcting bootstrap coder comments and regenerating `release/tier1` if those templates change.
+  - Unit tests for missing-table degradation, webhook 500 message, login rate limit, `.env.example` / README table / ref consistency, and updated bootstrap pin assertions.
+
+- **Non-Goals:**
+  - Running `npm run db:push` against production from the PR.
+  - Editing `src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, or `engine/` runtime code.
+  - Publishing GitHub Releases or moving `v1` / `v1.1.0`.
+  - Adding `ADMIN_PASSWORD_HASH`, multi-user auth, or a shared rate-limit store.
+  - Mapping missing QA data to `PASSED`.
+  - Changing webhook HMAC / Bearer verification order.
+
+## 3. Acceptance Criteria
+
+1. **Given** a `qaRuns` select that throws `{ code: "42P01" }` (or the same code on `cause`) and at least one coding task id, **when** the shared QA loader runs, **then** it returns `[]`, logs one warning containing `qa_runs` and `npm run db:push`, and a second missing-table failure in the same process does not log a second warning.
+2. **Given** the same missing-table error, **when** `getRequirementDetail` loads a requirement that has coding tasks, **then** it returns the requirement with `qaRuns: []` and still returns plan, coding, review, and deployment rows.
+3. **Given** a database without `qa_runs` and at least one coding task, **when** `/`, `/requirements/[id]`, `GET /api/requirements`, and `GET /api/requirements/[id]` run, **then** they do not HTTP 500 and they expose no QA run rows (`latestQaRun` null / `qaRuns` empty). Unauthenticated `GET /api/requirements` still returns 401.
+4. **Given** a non-`42P01` database error on the `qaRuns` select, **when** the loader runs, **then** the error is rethrown.
+5. **Given** `POST /api/webhooks/qa-complete` with a valid Bearer secret and a payload that matches a coding task, **when** the `qaRuns` insert throws `42P01`, **then** the response is HTTP 500 and JSON `{ error: "qa_runs table missing; run npm run db:push" }`. Existing 401 / 400 / 404 / unconfigured-secret 500 contracts stay unchanged. The handler does not write `requirements.status` on that failure.
+6. **Given** README Tier 2 setup, **when** Step 3 is read, **then** it tells operators to re-run `npm run db:push` after deploying a revision that includes `qa_runs`, using `DIRECT_DATABASE_URL`.
+7. **Given** `.env.example`, **when** compared with `process.env` reads under `src/` plus `drizzle.config.ts`, **then** every runtime name is listed and marked required or optional: required `DATABASE_URL`, `DIRECT_DATABASE_URL`, `GITHUB_PAT`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `GITHUB_WEBHOOK_SECRET`, `ORCHESTRATOR_CALLBACK_SECRET`, `FACTORY_WEBHOOK_SECRET`; optional `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY`, `CURSOR_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `RENDER_DEPLOY_HOOK_URL`, `FACTORY_CALLBACK_URL`, `ORCHESTRATOR_URL`. Comments state `ADMIN_PASSWORD` is plaintext in env and must be long and random. No `NEXT_PUBLIC_` secret names.
+8. **Given** five failed `POST /api/auth/login` attempts from the same client key inside 15 minutes, **when** a sixth attempt arrives, **then** the status is 429 and the body is `{ error: "Too many login attempts" }`. A successful login before the cap still returns 200 and sets `af_session`. Invalid JSON still returns 400. Wrong credentials still return 401 until the cap. Rate-limit responses do not include the password or `ADMIN_PASSWORD`.
+9. **Given** the chosen `@v1.1.0` pin policy, **when** README, `docs/guides/tier1-github-only.md`, `getBootstrapTemplates()`, default `getTier1Templates()`, and `GET /install?format=json` with no `ref` are inspected, **then** caller `uses:` lines pin `@v1.1.0`, not bare `@v1`. `RELEASE_TAG` stays `"v1.1.0"`. `GET /install?ref=v2` still renders `@v2`.
+10. **Given** `README.md` line 17, **when** the Tier table is parsed as Markdown, **then** the row has three columns and the install example uses an escaped pipe (`\|`).
+11. **Given** the Tier 1 guide, **when** read, **then** `GEMINI_API_KEY` is not labelled only “Recommended”; `PLAN_PROVIDER` is documented as an optional Actions variable used when `stages.plan` is omitted (workflow default `auto`); `--placeholder-secret` is documented as writing `REPLACE_ME_*`, which fails `preflight-secrets` until replaced (`gh secret set`); coder comments no longer claim a ~15 minute budget or that `CUSTOM_CODER_CMD` / `CODER_FALLBACK_TIMEOUT_SEC` / `GEMINI_CLI_TIMEOUT_SEC` are injected by the current reusable coder jobs. Guide samples match `src/lib/bootstrap-templates.ts`. Required `test_tier1_guide_content` phrases remain.
+12. **Given** `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`, **when** run after the change, **then** all four commands exit 0. If guide text changed, `cd engine && uv run pytest tests/test_tier1_github_only.py -q` also exits 0.
+13. **Given** the implementation diff, **when** inspected, **then** it does not edit `src/db/schema.ts`, `src/proxy.ts`, `.github/workflows/**`, run `db:push` against production, publish a release, or move a tag.
+
+## 4. Proposed Implementation Steps
+
+| Step | Files | Change | Notes / invariants |
+| --- | --- | --- | --- |
+| 1 | **New** `src/lib/qa-runs-query.ts` | Export `QA_RUNS_TABLE_MISSING_MESSAGE = "qa_runs table missing; run npm run db:push"`, `isUndefinedTableError(err: unknown): boolean` (true only for SQLSTATE `42P01` on the error or nested cause), `warnQaRunsTableMissingOnce(): void` (one `console.warn` naming `qa_runs` and `npm run db:push`), and `loadQaRunsForCodingTaskIds(db, taskIds): Promise<QaRunRow[]>` that returns `[]` when `taskIds` is empty, otherwise selects from `qaRuns` with `inArray(qaRuns.codingTaskId, taskIds)` ordered by `desc(qaRuns.createdAt)`, and on `42P01` warns once and returns `[]`. Rethrow every other error. | Do not catch missing-table errors for `review_runs` or other tables. Do not invent QA rows. |
+| 2 | `src/db/index.ts` | Keep `getDb` unchanged. In `getRequirementDetail`, replace the inline `schema.qaRuns` select with `loadQaRunsForCodingTaskIds`. Keep the returned shape `{ ..., qaRuns: qaRows, ... }`. | Covers `/requirements/[id]`, `GET /api/requirements/[id]`, and sync. Other missing tables still throw. |
+| 3 | `src/app/(console)/page.tsx`, `src/app/api/requirements/route.ts` | Replace the inline `qaRuns` selects with `loadQaRunsForCodingTaskIds`. Keep auth, limits, `latestQaRun`, POST create, and 401/404/409/502 contracts. | Dashboard still requires `requireAdminSession`. Empty QA maps to `latestQaRun: null`. |
+| 4 | `src/lib/qa-complete.ts`, `src/app/api/webhooks/qa-complete/route.ts` | Around the `qaRuns` insert/`onConflictDoUpdate`, catch `42P01` and return `NextResponse.json({ error: QA_RUNS_TABLE_MISSING_MESSAGE }, { status: 500 })`. Update the route `catch` so a thrown `42P01` uses the same body instead of `"Webhook handler failed"`. Keep Bearer check before JSON parse. Keep `nextRequirementStatus(..., "IN_REVIEW")` only after a successful upsert. | **Preserved invariants:** 401 bad secret, 400 invalid JSON/body, 404 unknown task, 500 unconfigured `ORCHESTRATOR_CALLBACK_SECRET`, idempotent upsert on `qa_runs_task_gh_run_idx`. **Negative cases:** duplicate `ghRunId` still 200 when the table exists; missing table must not return 200 or write status. |
+| 5 | **New** `src/lib/login-rate-limit.ts`, `src/app/api/auth/login/route.ts` | In-memory limiter: 5 failures / 15 minutes / client key, max 1000 keys, 429 body above. Call it after JSON/Zod validation and before `verifyAdminCredentials`. Record failure on 401; clear key on success. Keep Zod, cookie, and `SESSION_SECRET` 500 behavior. | Do not add `/api/auth/login` changes to `src/proxy.ts`. Do not log passwords. Constant-time `safeEqual` stays. |
+| 6 | `src/lib/auth.ts` (comment only if needed), `.env.example`, `README.md` | Document plaintext `ADMIN_PASSWORD`, strong-password guidance, and the new optional/required env inventory. README Tier 2 Step 3: re-run `npm run db:push` after this schema lands. Escape the line 17 pipe. Align remaining `@v1` adopter pins to `@v1.1.0` per the recommended default. Update “Where things live” if login docs mention rate limit. | Do not put real secrets in `.env.example`. `NODE_ENV` is platform-provided; a short comment is enough. |
+| 7 | `src/lib/bootstrap-templates.ts`, `src/app/install/route.ts`, `docs/guides/tier1-github-only.md` | Set `FACTORY_WORKFLOW_REF` to `"v1.1.0"`. Fix `pinWorkflowRef` to replace that exact ref, including when the requested ref is `v1`. Default `getTier1Templates` ref and `templateQuerySchema` `ref` default to `"v1.1.0"`. Correct `CODER_WORKFLOW_HEADER`: reusable coder jobs currently receive `CURSOR_API_KEY` and `GEMINI_API_KEY`; job budgets are 5 minutes (`reusable-trigger-coder.yml`) and 10 minutes (`reusable-code-fix.yml`); do not claim those jobs inject `CUSTOM_CODER_CMD` or timeout override vars. Update guide samples, `GEMINI_API_KEY` requiredness, `PLAN_PROVIDER`, and placeholder-secret/preflight text. Keep XAI/OpenRouter keys already present in planner headers. | Do not edit `.github/workflows/**`. `getTier1ReleaseTemplates` still emits `__AF_WORKFLOW_REF__`. |
+| 8 | `install.sh`, `release/tier1/*` | Run `npx tsx scripts/render-tier1-release.ts` after template changes so on-disk assets and `SHA256SUMS` match. | Installer `PINNED_REF` stays `v1.1.0`. Do not upload release assets. |
+| 9 | Tests: **new** `src/lib/qa-runs-query.test.ts`, `src/lib/login-rate-limit.test.ts`, `src/lib/docs-tier2-safety.test.ts`; update `src/lib/qa-complete-route.test.ts`, `src/lib/auth.test.ts`, `src/lib/bootstrap-templates.test.ts`, `src/lib/install.test.ts` | Cover criteria 1–11. Mock DB objects; no live Neon. Login tests reset limiter state between cases. Bootstrap tests that currently expect `@v1` on `getBootstrapTemplates("python-local")` must expect `@v1.1.0`. Keep `getTier1Templates({ ref: "v2" })` pinning `@v2`. Docs test asserts `.env.example` names, README three-column line 17, and `@v1.1.0` consistency. | `src/lib/tier1-docs-parity.test.ts` provider-table assertions stay valid. |
+
+Protected paths that must not be modified: `.github/workflows/**`, `src/db/schema.ts`, `src/proxy.ts`, root `.agent-factory.yml`.
+
+## 5. Verification, Risks & Rollback
+
+- **Verification:**
+  - `npm test`
+  - `npx tsc --noEmit`
+  - `npm run lint`
+  - `npm run build`
+  - If the Tier 1 guide changed: `cd engine && uv run ruff check . && uv run pytest tests/test_tier1_github_only.py -q`
+  - After template edits: `npx tsx scripts/render-tier1-release.ts` leaves no diff in `install.sh` or `release/tier1/SHA256SUMS`
+  - Manual/read-path check: with `qa_runs` absent, `/`, `/requirements/[id]`, and `GET /api/requirements` render without 500 and show no QA data
+
+- **Risks & Mitigations:**
+  - **Auth / authorization:** Login stays fail-closed. Rate limit runs after body validation and returns 429 without revealing whether the password was correct. Do not add dashboard APIs to `PUBLIC_EXACT_PATHS`. Do not log `ADMIN_PASSWORD`, session tokens, or webhook secrets.
+  - **Schema / migration:** No schema edit. Degradation is a bridge until operators run `npm run db:push`. Document that requirement. Do not auto-create tables from request handlers.
+  - **Backward compatibility:** Existing QA UI already treats missing rows as `—`. Response shapes for `GET /api/requirements` stay the same with `latestQaRun: null`. Webhook success path stays 200. Bootstrap pin change means new Tier 2 bootstrap PRs call `@v1.1.0`; that tag must exist before those callers succeed.
+  - **External timeout / free tier:** No new outbound calls. Rate-limit map is bounded. GitHub fetch timeouts in existing helpers stay unchanged.
+  - **Error swallowing:** Only `42P01` on `qa_runs` is degraded. Connection failures and other SQLSTATEs still surface.
+  - **Serverless rate limit:** Per-isolate memory can reset. Document it; still better than unlimited attempts on a public login route.
+  - **Pin rewrite bug:** `pinWorkflowRef` must not replace a `v1` prefix inside `v1.1.0`.
+
+- **Rollback:** Revert the PR. No production migration is applied by this change. If operators already ran `db:push`, leaving `qa_runs` in place is safe. Redeploy the previous Vercel build to restore prior login and read behavior. Do not drop `qa_runs` as part of rollback.
+
+### Traceability
+
+| Requirement | Implementation steps | Tests / criteria |
+| --- | --- | --- |
+| 1. Missing-table degradation + webhook 500 message | 1–4 | Criteria 1–5 |
+| 2. README `db:push` for `qa_runs` | 6 | Criterion 6 |
+| 3. `.env.example` inventory | 6 | Criterion 7 |
+| 4. `ADMIN_PASSWORD` rate limit + docs | 5–6 | Criteria 7–8 |
+| 5. Ref policy, README pipe, #87 gaps | 6–8 | Criteria 9–11 |
+| 6. Tests for missing-table degradation | 9 | Criteria 1–5, 12 |
+
+```json plan-manifest
+{
+  "tasks": [
+    {
+      "id": "task-tier2-qa-runs-missing-safety",
+      "title": "Make Tier 2 safe when qa_runs is missing",
+      "type": "general",
+      "description": "Degrade qa_runs reads on Postgres 42P01, return a clear webhook 500 when the table is missing, document db:push and env vars, rate-limit login, unify @v1.1.0 docs/templates, escape the README table pipe, and close remaining Tier 1 guide gaps. Do not edit schema, proxy, workflows, run production db:push, or move tags.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/qa-runs-query.ts",
+        "src/lib/qa-runs-query.test.ts",
+        "src/lib/login-rate-limit.ts",
+        "src/lib/login-rate-limit.test.ts",
+        "src/lib/docs-tier2-safety.test.ts",
+        "src/lib/qa-complete.ts",
+        "src/lib/qa-complete-route.test.ts",
+        "src/lib/auth.ts",
+        "src/lib/auth.test.ts",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts",
+        "src/lib/install.test.ts",
+        "src/db/index.ts",
+        "src/app/(console)/page.tsx",
+        "src/app/api/requirements/route.ts",
+        "src/app/api/auth/login/route.ts",
+        "src/app/api/webhooks/qa-complete/route.ts",
+        "src/app/install/route.ts",
+        ".env.example",
+        "README.md",
+        "docs/guides/tier1-github-only.md",
+        "install.sh",
+        "release/tier1/"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Missing qa_runs (42P01) makes dashboard, requirement detail, and GET /api/requirements return empty QA data without HTTP 500.",
+        "POST /api/webhooks/qa-complete returns 500 with error qa_runs table missing; run npm run db:push when the table is absent.",
+        "README Tier 2 documents re-running npm run db:push for qa_runs; line 17 Markdown table has three columns.",
+        ".env.example lists every src/ env var as required or optional, including GITHUB_TOKEN and XAI/OPENROUTER/OPENAI_COMPATIBLE keys.",
+        "POST /api/auth/login returns 429 after 5 failed attempts in 15 minutes; plaintext ADMIN_PASSWORD limitation is documented.",
+        "README, Tier 1 guide, bootstrap templates, and default GET /install pin @v1.1.0; remaining #87 guide gaps are closed.",
+        "npm test, npx tsc --noEmit, npm run lint, and npm run build pass. Schema, proxy, workflows, production db:push, and tags are untouched."
+      ]
+    }
+  ]
+}
+```

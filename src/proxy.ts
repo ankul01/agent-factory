@@ -10,6 +10,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/api/health",
   "/api/webhooks/github",
   "/api/webhooks/deploy",
+  "/api/webhooks/qa-complete",
   "/api/callbacks/workflow",
   "/favicon.ico",
 ]);

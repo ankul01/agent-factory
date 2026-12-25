@@ -7,6 +7,7 @@ import { getSafeCursorUrl } from "@/lib/cursor";
 import { buildLocalTestCommand } from "@/lib/factory-config";
 import { CopyLocalTestCommand, DeployModeBadge } from "./CopyLocalTestCommand";
 import { FailedRequirementCell } from "./FailedRequirementCell";
+import { qaStatusDisplay } from "@/lib/qa-status";
 import { StatusBadge } from "./StatusBadge";
 
 export function SyncRequirementButton({ requirementId }: { requirementId: string }) {
@@ -92,6 +93,17 @@ export interface RequirementListItem {
     p1Count: number;
     commentUrl: string | null;
   } | null;
+  latestQaRun?: {
+    id: string;
+    testStatus: string;
+    securityStatus: string;
+    verdict: string;
+    attempt: number;
+    p0Count: number;
+    p1Count: number;
+    commentUrl: string | null;
+    ghRunUrl?: string | null;
+  } | null;
   latestDeployment: {
     id: string;
     releaseTag: string | null;
@@ -173,6 +185,7 @@ export function RequirementsTable({
             <th className="px-4 py-3">Plan</th>
             <th className="px-4 py-3">Coding (Cursor)</th>
             <th className="px-4 py-3">Review</th>
+            <th className="px-4 py-3">QA</th>
             <th className="px-4 py-3">Deploy</th>
             <th className="px-4 py-3 text-right">Actions</th>
           </tr>
@@ -361,6 +374,47 @@ export function RequirementsTable({
                   ) : (
                     <span className="text-xs text-muted-foreground">—</span>
                   )}
+                </td>
+
+                <td className="px-4 py-3 align-top">
+                  {(() => {
+                    const qa = qaStatusDisplay(req.latestQaRun);
+                    if (qa.verdict === "—") {
+                      return <span className="text-xs text-muted-foreground">—</span>;
+                    }
+                    return (
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge status={qa.verdict} />
+                          <StatusBadge status={qa.security} />
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <span>{qa.attemptLabel}</span>
+                          {qa.escalated ? <span>escalated</span> : null}
+                          {req.latestQaRun?.commentUrl ? (
+                            <a
+                              href={req.latestQaRun.commentUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-medium text-sky-700 hover:underline"
+                            >
+                              Comment
+                            </a>
+                          ) : null}
+                          {req.latestQaRun?.ghRunUrl ? (
+                            <a
+                              href={req.latestQaRun.ghRunUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-muted-foreground hover:underline"
+                            >
+                              Run
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </td>
 
                 <td className="px-4 py-3 align-top">

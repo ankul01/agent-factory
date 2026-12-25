@@ -7,12 +7,14 @@ import {
   deployments,
   planRuns,
   projects,
+  qaRuns,
   requirements,
   reviewRuns,
   type CodingTaskRow,
   type DeploymentRow,
   type PlanRunRow,
   type ProjectRow,
+  type QaRunRow,
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
@@ -101,6 +103,14 @@ export async function GET(request: Request) {
           .where(inArray(reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(reviewRuns.createdAt))
       : [];
+  const qaRows =
+    taskIds.length > 0
+      ? await db
+          .select()
+          .from(qaRuns)
+          .where(inArray(qaRuns.codingTaskId, taskIds))
+          .orderBy(desc(qaRuns.createdAt))
+      : [];
 
   const projectMap = new Map<number, ProjectRow>(projectRows.map((p) => [p.id, p]));
   const deployModeEntries = await Promise.all(
@@ -128,6 +138,13 @@ export async function GET(request: Request) {
   for (const review of reviewRows) {
     if (!latestReviewByTask.has(review.codingTaskId)) {
       latestReviewByTask.set(review.codingTaskId, review);
+    }
+  }
+
+  const latestQaByTask = new Map<string, QaRunRow>();
+  for (const qa of qaRows) {
+    if (!latestQaByTask.has(qa.codingTaskId)) {
+      latestQaByTask.set(qa.codingTaskId, qa);
     }
   }
 
@@ -159,6 +176,7 @@ export async function GET(request: Request) {
       latestPlanRun: plan,
       codingTasks: reqTasks,
       latestReviewRun: primaryTask ? latestReviewByTask.get(primaryTask.id) ?? null : null,
+      latestQaRun: primaryTask ? latestQaByTask.get(primaryTask.id) ?? null : null,
       latestDeployment: latestDeployMap.get(req.id) ?? null,
     };
   });
@@ -264,6 +282,7 @@ export async function POST(request: Request) {
           latestPlanRun: updatedPlan,
           codingTasks: [],
           latestReviewRun: null,
+          latestQaRun: null,
           latestDeployment: null,
         },
       },

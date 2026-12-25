@@ -10,11 +10,13 @@ import {
   planRuns,
   projects,
   requirements,
+  qaRuns,
   reviewRuns,
   type CodingTaskRow,
   type DeploymentRow,
   type PlanRunRow,
   type ProjectRow,
+  type QaRunRow,
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
@@ -76,6 +78,14 @@ export default async function DashboardPage({
           .where(inArray(reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(reviewRuns.createdAt))
       : [];
+  const qaRows =
+    taskIds.length > 0
+      ? await db
+          .select()
+          .from(qaRuns)
+          .where(inArray(qaRuns.codingTaskId, taskIds))
+          .orderBy(desc(qaRuns.createdAt))
+      : [];
 
   const projectMap = new Map<number, ProjectRow>(projectRows.map((p) => [p.id, p]));
   const latestPlanMap = new Map<string, PlanRunRow>();
@@ -96,6 +106,13 @@ export default async function DashboardPage({
   for (const review of reviewRows) {
     if (!latestReviewByTask.has(review.codingTaskId)) {
       latestReviewByTask.set(review.codingTaskId, review);
+    }
+  }
+
+  const latestQaByTask = new Map<string, QaRunRow>();
+  for (const qa of qaRows) {
+    if (!latestQaByTask.has(qa.codingTaskId)) {
+      latestQaByTask.set(qa.codingTaskId, qa);
     }
   }
 
@@ -125,6 +142,7 @@ export default async function DashboardPage({
     const tasks = tasksByReq.get(req.id) ?? [];
     const primaryTask = tasks[0];
     const review = primaryTask ? latestReviewByTask.get(primaryTask.id) ?? null : null;
+    const qa = primaryTask ? latestQaByTask.get(primaryTask.id) ?? null : null;
     const deploy = latestDeployMap.get(req.id) ?? null;
 
     return {
@@ -174,6 +192,19 @@ export default async function DashboardPage({
             p0Count: review.p0Count,
             p1Count: review.p1Count,
             commentUrl: review.commentUrl,
+          }
+        : null,
+      latestQaRun: qa
+        ? {
+            id: qa.id,
+            testStatus: qa.testStatus,
+            securityStatus: qa.securityStatus,
+            verdict: qa.verdict,
+            attempt: qa.attempt,
+            p0Count: qa.p0Count,
+            p1Count: qa.p1Count,
+            commentUrl: qa.commentUrl,
+            ghRunUrl: qa.ghRunUrl,
           }
         : null,
       latestDeployment: deploy

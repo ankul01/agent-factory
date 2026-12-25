@@ -10,6 +10,7 @@ test("isPublicPath allows install routes, health, callbacks, and webhooks", () =
     "/api/callbacks/workflow",
     "/api/webhooks/github",
     "/api/webhooks/deploy",
+    "/api/webhooks/qa-complete",
     "/login",
   ]) {
     assert.equal(isPublicPath(path), true, path);

@@ -66,6 +66,14 @@ export async function getRequirementDetail(id: string) {
           .where(inArray(schema.reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(schema.reviewRuns.createdAt))
       : [];
+  const qaRows =
+    taskIds.length > 0
+      ? await db
+          .select()
+          .from(schema.qaRuns)
+          .where(inArray(schema.qaRuns.codingTaskId, taskIds))
+          .orderBy(desc(schema.qaRuns.createdAt))
+      : [];
 
   return {
     ...req,
@@ -73,6 +81,7 @@ export async function getRequirementDetail(id: string) {
     planRuns: planRows,
     codingTasks: taskRows,
     reviewRuns: reviewRows,
+    qaRuns: qaRows,
     deployments: deploymentRows,
   };
 }

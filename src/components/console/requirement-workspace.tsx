@@ -5,6 +5,7 @@ import { PlanTaskPanel, type CodePrState, type PlanPrState } from "@/components/
 import { CopyLocalTestCommand } from "@/components/CopyLocalTestCommand";
 import { SyncRequirementButton } from "@/components/RequirementsTable";
 import { StatusBadge } from "@/components/StatusBadge";
+import { qaStatusDisplay } from "@/lib/qa-status";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ExternalLink,
@@ -77,6 +78,19 @@ export interface RequirementWorkspaceProps {
     modelUsed: string | null;
     updatedAt: string;
   }>;
+  qaRuns?: Array<{
+    id: string;
+    testStatus: string;
+    securityStatus: string;
+    verdict: string;
+    attempt: number;
+    p0Count: number;
+    p1Count: number;
+    commentUrl: string | null;
+    ghRunUrl: string | null;
+    modelUsed: string | null;
+    updatedAt: string;
+  }>;
   deployments: Array<{
     id: string;
     deployStatus: string | null;
@@ -139,7 +153,10 @@ function FormatWhen({ value }: { value: string | null }) {
   );
 }
 
+const EMPTY_QA_RUNS: NonNullable<RequirementWorkspaceProps["qaRuns"]> = [];
+
 export function RequirementWorkspace(props: RequirementWorkspaceProps) {
+  const qaRuns = props.qaRuns ?? EMPTY_QA_RUNS;
   const index = pipelineIndex(props.status);
   const terminal = props.status === "DEPLOYED" || props.status === "READY_FOR_LOCAL";
   const p0Reviews = props.reviewRuns.filter((run) => run.p0Count > 0);
@@ -167,8 +184,18 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
         at: run.updatedAt,
         detail: `P0 ${run.p0Count} · P1 ${run.p1Count}`,
       })),
+      ...qaRuns.map((run) => {
+        const qa = qaStatusDisplay(run);
+        return {
+          id: run.id,
+          stage: "QA",
+          status: qa.verdict,
+          at: run.updatedAt,
+          detail: `${qa.attemptLabel} · ${qa.security}${qa.escalated ? " · escalated" : ""}`,
+        };
+      }),
     ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-  }, [props.planRuns, props.codingTasks, props.reviewRuns]);
+  }, [props.planRuns, props.codingTasks, props.reviewRuns, qaRuns]);
 
   return (
     <div className="space-y-4">
@@ -328,6 +355,24 @@ export function RequirementWorkspace(props: RequirementWorkspaceProps) {
               </span>,
               <FormatWhen key="u" value={run.updatedAt} />,
             ])}
+          />
+          <RunTable
+            empty="No QA runs recorded."
+            headers={["Tests", "Verdict", "Attempt", "Security", "Links", "Updated"]}
+            rows={qaRuns.map((run) => {
+              const qa = qaStatusDisplay(run);
+              return [
+                <StatusBadge key="t" status={run.testStatus} />,
+                <StatusBadge key="v" status={qa.verdict} />,
+                qa.attemptLabel,
+                <StatusBadge key="s" status={qa.security} />,
+                <span key="l" className="space-x-2">
+                  <ExternalLink href={run.commentUrl}>Comment</ExternalLink>
+                  <ExternalLink href={run.ghRunUrl}>Actions</ExternalLink>
+                </span>,
+                <FormatWhen key="u" value={run.updatedAt} />,
+              ];
+            })}
           />
         </TabsContent>
 

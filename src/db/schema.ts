@@ -94,6 +94,29 @@ export const codingTasks = pgTable(
   ],
 );
 
+export const qaRuns = pgTable(
+  "qa_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    codingTaskId: uuid("coding_task_id")
+      .notNull()
+      .references(() => codingTasks.id, { onDelete: "cascade" }),
+    ghRunId: text("gh_run_id").notNull(),
+    ghRunUrl: text("gh_run_url"),
+    attempt: integer("attempt").notNull().default(1),
+    testStatus: text("test_status").notNull().default("PENDING"),
+    securityStatus: text("security_status").notNull().default("PENDING"),
+    verdict: text("verdict").notNull().default("PENDING"),
+    p0Count: integer("p0_count").notNull().default(0),
+    p1Count: integer("p1_count").notNull().default(0),
+    commentUrl: text("comment_url"),
+    modelUsed: text("model_used"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("qa_runs_task_gh_run_idx").on(table.codingTaskId, table.ghRunId)],
+);
+
 export const reviewRuns = pgTable(
   "review_runs",
   {
@@ -147,4 +170,5 @@ export type RequirementRow = typeof requirements.$inferSelect;
 export type PlanRunRow = typeof planRuns.$inferSelect;
 export type CodingTaskRow = typeof codingTasks.$inferSelect;
 export type ReviewRunRow = typeof reviewRuns.$inferSelect;
+export type QaRunRow = typeof qaRuns.$inferSelect;
 export type DeploymentRow = typeof deployments.$inferSelect;

@@ -1,0 +1,40 @@
+{
+  "plan_id": "20261225-115742-allow-org-owned-repos-to-use-revise-and",
+  "slug": "allow-org-owned-repos-to-use-revise-and",
+  "requirement": "Allow org-owned repositories to run /revise and /fix by replacing github.actor == github.repository_owner with an author_association allowlist, and grant contents: write so gemini_cli/custom_cli fallbacks can push.",
+  "tasks": [
+    {
+      "id": "task-org-revise-fix-auth-and-contents-write",
+      "title": "Allow org MEMBER /revise and /fix and grant coder contents write",
+      "type": "infra",
+      "description": "Replace repository_owner comment guards with the OWNER/MEMBER/COLLABORATOR author_association allowlist, keep workflow_dispatch bypass, grant contents: write on code-fix and trigger-coder reusable jobs and callers, regenerate Tier-1 release assets, and update tests. Optionally relax the control-plane PAT owner check and refresh operator docs per plan defaults.",
+      "depends_on": [],
+      "owned_paths": [
+        ".github/workflows/planner-revise.yml",
+        ".github/workflows/code-fix.yml",
+        ".github/workflows/trigger-coder.yml",
+        ".github/workflows/reusable-code-fix.yml",
+        ".github/workflows/reusable-trigger-coder.yml",
+        "src/lib/bootstrap-templates.ts",
+        "src/lib/bootstrap-templates.test.ts",
+        "src/lib/install.test.ts",
+        "src/lib/install-legacy.test.ts",
+        "src/lib/plan-comment-auth.test.ts",
+        "src/app/api/plans/_github.ts",
+        "src/app/api/plans/actions/route.ts",
+        "release/tier1/",
+        "install.sh",
+        "docs/guides/tier1-github-only.md",
+        "docs/guides/coder-providers-and-fallback.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "planner-revise and code-fix comment guards use author_association OWNER/MEMBER/COLLABORATOR and omit github.actor == github.repository_owner.",
+        "MEMBER association passes the simulated guard; NONE does not; Bots remain blocked; workflow_dispatch still bypasses the comment check.",
+        "reusable-code-fix, reusable-trigger-coder, and their callers grant contents: write; persist-credentials checkout behavior is unchanged.",
+        "npx tsx scripts/render-tier1-release.ts leaves no diff and sha256sum -c release/tier1/SHA256SUMS passes.",
+        "npm test, npx tsc --noEmit, npm run lint, npm run build, and engine ruff + pytest pass."
+      ]
+    }
+  ]
+}

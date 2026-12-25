@@ -83,9 +83,9 @@ Invalid env or config timeout values are ignored. Keep the sum of CLI timeouts w
 | `CoderError` | Stop (protected path violation, custom CLI committed on its own) |
 | Cursor `401` / `403` | Stop (auth failure) |
 
-## Follow-up PR (reusable workflows)
+## Reusable coder workflows
 
-This repo’s `.github/workflows/reusable-trigger-coder.yml` and `reusable-code-fix.yml` still need a separate PR for env mapping (`GEMINI_API_KEY`, `CUSTOM_CODER_CMD`, timeout vars), `timeout-minutes: 15`, `contents: write`, and optional CLI install hooks. Bootstrap templates already document required secrets via `secrets: inherit` header comments.
+`.github/workflows/reusable-trigger-coder.yml` and `reusable-code-fix.yml` grant `contents: write` so `gemini_cli` / `custom_cli` fallbacks can push with `github.token`. Bootstrap templates document required secrets via `secrets: inherit` header comments. Targets still pinned to published `@v1` reusable workflows keep the tag’s `contents: read` intersection until a later release.
 
 ## Rollback
 

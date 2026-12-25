@@ -111,11 +111,72 @@ export async function fetchGithubPatLogin(): Promise<GithubPatLoginResult> {
 }
 
 /**
- * Target workflow issue_comment handlers require github.actor == github.repository_owner.
+ * Personal-repo owners match github.actor == github.repository_owner.
+ * Org-owned repos also allow write-equivalent collaborator permission.
  */
 export function patLoginTriggersPlanCommentWorkflows(
   patLogin: string,
   repositoryOwner: string,
 ): boolean {
   return patLogin.toLowerCase() === repositoryOwner.toLowerCase();
+}
+
+const WRITE_EQUIVALENT_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+
+export function collaboratorPermissionAllowsPlanComments(
+  permission: string,
+): boolean {
+  return WRITE_EQUIVALENT_PERMISSIONS.has(permission);
+}
+
+export interface GithubCollaboratorPermissionResult {
+  permission: string | null;
+  timedOut: boolean;
+  upstreamError?: boolean;
+  notAllowed?: boolean;
+}
+
+interface GithubCollaboratorPermissionResponse {
+  permission?: unknown;
+}
+
+/**
+ * GET /repos/{owner}/{repo}/collaborators/{username}/permission
+ * Fail closed: 401/403/404 and missing permission are not allowed; 5xx/parse errors are upstream.
+ */
+export async function fetchGithubCollaboratorPermission(
+  owner: string,
+  repo: string,
+  username: string,
+): Promise<GithubCollaboratorPermissionResult> {
+  const path =
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` +
+    `/collaborators/${encodeURIComponent(username)}/permission`;
+  const { response, timedOut } = await fetchGithub(path, { method: "GET" });
+  if (timedOut) {
+    return { permission: null, timedOut: true };
+  }
+  if (
+    response.status === 401 ||
+    response.status === 403 ||
+    response.status === 404
+  ) {
+    return { permission: null, timedOut: false, notAllowed: true };
+  }
+  if (!response.ok) {
+    return { permission: null, timedOut: false, upstreamError: true };
+  }
+  try {
+    const data = (await response.json()) as GithubCollaboratorPermissionResponse;
+    const permission =
+      typeof data.permission === "string" && data.permission.trim() !== ""
+        ? data.permission
+        : null;
+    if (!permission) {
+      return { permission: null, timedOut: false, notAllowed: true };
+    }
+    return { permission, timedOut: false };
+  } catch {
+    return { permission: null, timedOut: false, upstreamError: true };
+  }
 }

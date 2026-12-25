@@ -348,10 +348,10 @@ test("tier1 caller workflows grant reusable workflow job permissions at workflow
     );
     const requiredMain = unionJobPermissions(reusableMain.jobs);
     const requiredV1 = unionJobPermissions(reusableV1.jobs);
-    assert.deepEqual(
+    assertPermissionsCover(
       requiredMain,
       requiredV1,
-      `${reusableFile} job permissions differ between main and git tag v1`,
+      `${reusableFile} main job permissions vs git tag v1 (v1 may be a subset)`,
     );
 
     const caller = parseWorkflowYaml(callerYaml);
@@ -374,9 +374,95 @@ test("tier1 caller workflows grant reusable workflow job permissions at workflow
 test("trigger-coder template includes pull-requests write at workflow and job level", () => {
   const content = getTier1Templates()[".github/workflows/trigger-coder.yml"];
   const doc = parseWorkflowYaml(content);
-  assert.equal(doc.permissions.contents, "read");
+  assert.equal(doc.permissions.contents, "write");
   assert.equal(doc.permissions["pull-requests"], "write");
   const jobPerms = normalizePermissions(doc.jobs["launch-cursor-coder"]?.permissions);
-  assert.equal(jobPerms.contents, "read");
+  assert.equal(jobPerms.contents, "write");
   assert.equal(jobPerms["pull-requests"], "write");
+});
+
+const COMMENT_ASSOCIATION_ALLOWLIST =
+  'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)';
+
+const ALLOWED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+function commentGuardPasses(event: {
+  isPullRequest: boolean;
+  senderType: string;
+  authorAssociation: string;
+  body: string;
+  prefix: "/revise" | "/fix";
+}): boolean {
+  return (
+    event.isPullRequest &&
+    event.senderType !== "Bot" &&
+    ALLOWED_ASSOCIATIONS.has(event.authorAssociation) &&
+    event.body.startsWith(event.prefix)
+  );
+}
+
+function assertReviseFixCommentGuards(content: string, prefix: "/revise" | "/fix"): void {
+  assert.ok(content.includes("github.event.sender.type != 'Bot'"));
+  assert.ok(content.includes(COMMENT_ASSOCIATION_ALLOWLIST));
+  assert.ok(content.includes(`startsWith(github.event.comment.body, '${prefix}')`));
+  const ifStart = content.indexOf("if:");
+  const permAfterIf = content.indexOf("permissions:", ifStart);
+  const ifBlock = content.slice(ifStart, permAfterIf === -1 ? undefined : permAfterIf);
+  assert.equal(ifBlock.includes("github.actor == github.repository_owner"), false);
+  assert.equal(ifBlock.includes("repository_owner"), false);
+}
+
+test("planner-revise and code-fix comment guards use association allowlist", () => {
+  const sources: Array<{ label: string; templates: Record<string, string> }> = [
+    { label: "python-local", templates: getBootstrapTemplates("python-local") },
+    { label: "generic-local", templates: getBootstrapTemplates("generic-local") },
+    { label: "tier1", templates: getTier1Templates() },
+  ];
+  for (const { label, templates } of sources) {
+    const revise = templates[".github/workflows/planner-revise.yml"];
+    const fix = templates[".github/workflows/code-fix.yml"];
+    assert.ok(revise, `${label} planner-revise.yml`);
+    assert.ok(fix, `${label} code-fix.yml`);
+    assertReviseFixCommentGuards(revise, "/revise");
+    assertReviseFixCommentGuards(fix, "/fix");
+    assert.ok(fix.includes("workflow_dispatch"));
+    const fixDoc = parseWorkflowYaml(fix);
+    assert.equal(fixDoc.permissions.contents, "write", `${label} code-fix workflow contents`);
+    const fixJob = normalizePermissions(fixDoc.jobs["code-fix"]?.permissions);
+    assert.equal(fixJob.contents, "write", `${label} code-fix job contents`);
+    const coder = templates[".github/workflows/trigger-coder.yml"];
+    const coderDoc = parseWorkflowYaml(coder);
+    assert.equal(coderDoc.permissions.contents, "write", `${label} trigger-coder workflow contents`);
+    const coderJob = normalizePermissions(
+      coderDoc.jobs["launch-cursor-coder"]?.permissions,
+    );
+    assert.equal(coderJob.contents, "write", `${label} trigger-coder job contents`);
+  }
+});
+
+test("simulated org-repo comment guard allows MEMBER and denies NONE/CONTRIBUTOR/Bot", () => {
+  const base = {
+    isPullRequest: true,
+    senderType: "User",
+    body: "/fix please",
+    prefix: "/fix" as const,
+  };
+  assert.equal(commentGuardPasses({ ...base, authorAssociation: "MEMBER" }), true);
+  assert.equal(commentGuardPasses({ ...base, authorAssociation: "OWNER" }), true);
+  assert.equal(commentGuardPasses({ ...base, authorAssociation: "COLLABORATOR" }), true);
+  assert.equal(commentGuardPasses({ ...base, authorAssociation: "NONE" }), false);
+  assert.equal(commentGuardPasses({ ...base, authorAssociation: "CONTRIBUTOR" }), false);
+  assert.equal(
+    commentGuardPasses({ ...base, authorAssociation: "OWNER", senderType: "Bot" }),
+    false,
+  );
+  assert.equal(
+    commentGuardPasses({
+      ...base,
+      authorAssociation: "MEMBER",
+      body: "/revise please",
+      prefix: "/revise",
+    }),
+    true,
+  );
 });

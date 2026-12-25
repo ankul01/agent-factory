@@ -484,3 +484,27 @@ test("release/tier1 on disk matches getTier1ReleaseTemplates and SHA256SUMS", ()
     assert.equal(line, `${digest}  ${name}`);
   }
 });
+
+test("release/tier1 planner-revise and code-fix use association allowlist and contents write", () => {
+  const association =
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)';
+  const revise = readFileSync(join(REPO_ROOT, "release/tier1", "planner-revise.yml"), "utf8");
+  const fix = readFileSync(join(REPO_ROOT, "release/tier1", "code-fix.yml"), "utf8");
+  const trigger = readFileSync(join(REPO_ROOT, "release/tier1", "trigger-coder.yml"), "utf8");
+  for (const [name, content, prefix] of [
+    ["planner-revise.yml", revise, "/revise"],
+    ["code-fix.yml", fix, "/fix"],
+  ] as const) {
+    assert.ok(content.includes("github.event.sender.type != 'Bot'"), name);
+    assert.ok(content.includes(association), name);
+    assert.ok(content.includes(`startsWith(github.event.comment.body, '${prefix}')`), name);
+    const ifStart = content.indexOf("if:");
+    const permAfterIf = content.indexOf("permissions:", ifStart);
+    const ifBlock = content.slice(ifStart, permAfterIf === -1 ? undefined : permAfterIf);
+    assert.equal(ifBlock.includes("repository_owner"), false, name);
+  }
+  assert.ok(fix.includes("workflow_dispatch"));
+  assert.ok(fix.includes("contents: write"));
+  assert.ok(trigger.includes("contents: write"));
+  assert.equal(trigger.includes("contents: read"), false);
+});

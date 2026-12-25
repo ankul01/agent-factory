@@ -219,7 +219,7 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
       startsWith(github.event.comment.body, '/revise')
     permissions:
       contents: write
@@ -255,7 +255,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
   issues: write
 
@@ -265,10 +265,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.issue.pull_request &&
        github.event.sender.type != 'Bot' &&
-       github.actor == github.repository_owner &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
        startsWith(github.event.comment.body, '/fix'))
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       issues: write
     uses: ${FACTORY_REF}/reusable-code-fix.yml@${FACTORY_WORKFLOW_REF}
@@ -289,14 +289,14 @@ on:
       - 'docs/plans/**'
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
   launch-cursor-coder:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     uses: ${FACTORY_REF}/reusable-trigger-coder.yml@${FACTORY_WORKFLOW_REF}
     with:

@@ -38,15 +38,17 @@ on:
         required: false
 
 jobs:
-  qa-test:
+  qa-command:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
-      actions: write
-
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.pr.outputs.skip }}
+      fork: ${{ steps.pr.outputs.fork }}
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+      base_ref: ${{ steps.pr.outputs.base_ref }}
     steps:
       - name: Resolve PR metadata
         id: pr
@@ -84,11 +86,8 @@ jobs:
           echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
           echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
           echo "fork=false" >> "$GITHUB_OUTPUT"
-          {
-            echo "pr_body<<AF_PR_BODY"
-            printf '%s\n' "$PR_BODY"
-            echo "AF_PR_BODY"
-          } >> "$GITHUB_OUTPUT"
+          mkdir -p "${RUNNER_TEMP}/qa-command"
+          printf '%s\n' "$PR_BODY" > "${RUNNER_TEMP}/qa-command/pr_body.txt"
 
       - name: Checkout target PR head
         if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
@@ -96,22 +95,26 @@ jobs:
         with:
           path: target
           ref: ${{ steps.pr.outputs.head_ref }}
+          persist-credentials: false
+          token: ${{ github.token }}
 
-      - name: Checkout agent-factory engine
+      - name: Fetch trusted base ref
         if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: ankul01/agent-factory
-          ref: ${{ inputs.factory_ref }}
-          path: factory
-          sparse-checkout: |
-            engine
-            skills
-            .agent-factory/prompts
-            .github/actions/preflight-llm-secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        shell: bash
+        run: |
+          if [ -z "$BASE_REF" ]; then
+            echo "::notice::BASE_REF empty; trusted config will use origin/main if present."
+            exit 0
+          fi
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -C target -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
 
       - name: Set up Java 21
-        if: steps.pr.outputs.skip != 'true' && inputs.runtime == 'java21'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true' && inputs.runtime == 'java21'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -120,7 +123,7 @@ jobs:
           cache-dependency-path: target/pom.xml
 
       - name: Set up Node 22
-        if: steps.pr.outputs.skip != 'true' && inputs.runtime == 'node22'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true' && inputs.runtime == 'node22'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -128,38 +131,26 @@ jobs:
           cache-dependency-path: target/package-lock.json
 
       - name: Set up uv and Python 3.12
-        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true' && inputs.runtime == 'python312'
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "factory/engine/pyproject.toml"
-
-      - name: Fetch trusted base ref
-        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
-        working-directory: target
-        env:
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
-        shell: bash
-        run: |
-          if [ -z "$BASE_REF" ]; then
-            echo "::notice::BASE_REF empty; trusted config will use origin/main if present."
-            exit 0
-          fi
-          git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          cache-dependency-glob: "target/pyproject.toml"
 
       - name: Run QA command (secretless)
         if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
-        id: qa_cmd
         continue-on-error: true
         timeout-minutes: 10
         working-directory: target
         env:
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          GITHUB_TOKEN: ""
+          GH_TOKEN: ""
         shell: bash
         run: |
           set -euo pipefail
-          OUT_DIR="${RUNNER_TEMP:-/tmp}/qa-test"
+          OUT_DIR="${RUNNER_TEMP}/qa-command"
           mkdir -p "$OUT_DIR"
           OUT_FILE="${OUT_DIR}/output.txt"
           : > "$OUT_FILE"
@@ -172,12 +163,11 @@ jobs:
           fi
           QA_CMD=""
           if [ -n "$RAW_CFG" ]; then
-            QA_CMD=$(printf '%s\n' "$RAW_CFG" | uv run --quiet --project ../factory/engine python -c "import sys, yaml; from factory_engine.config import FactoryConfig; raw = sys.stdin.read().strip(); data = yaml.safe_load(raw) if raw else {}; cfg = FactoryConfig.model_validate(data if isinstance(data, dict) else {}); print('DISABLED' if not cfg.qa.enabled else (cfg.qa.command or cfg.test_command or '').strip())")
+            QA_CMD=$(printf '%s\n' "$RAW_CFG" | python3 -c 'exec("import re,sys\nraw=sys.stdin.read()\ndef unquote(v):\n    v=v.strip()\n    if len(v)>=2 and v[0]==v[-1] and v[0] in chr(39)+chr(34):\n        return v[1:-1]\n    return v\ntest_command=\"\"\nm=re.search(r\"(?m)^test_command:\\s*(.+?)\\s*$\", raw)\nif m:\n    test_command=unquote(m.group(1))\nenabled=True\ncommand=\"\"\nin_qa=False\nfor line in raw.splitlines():\n    if re.match(r\"^qa:\\s*$\", line):\n        in_qa=True\n        continue\n    if in_qa:\n        if line and not line[0].isspace() and not line.startswith(\"#\"):\n            in_qa=False\n            continue\n        em=re.match(r\"^\\s+enabled:\\s*(.+)$\", line)\n        if em:\n            enabled=unquote(em.group(1)).lower() not in (\"false\",\"no\",\"0\",\"off\")\n            continue\n        cm=re.match(r\"^\\s+command:\\s*(.+)$\", line)\n        if cm:\n            command=unquote(cm.group(1))\nprint(\"DISABLED\" if not enabled else (command or test_command).strip())")')
           fi
           if [ "$QA_CMD" = "DISABLED" ] || [ -z "$QA_CMD" ]; then
             echo "::notice::QA command empty or disabled on trusted base ref; tests PENDING"
-            echo "status=PENDING" >> "$GITHUB_OUTPUT"
-            echo "output_file=${OUT_FILE}" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "PENDING" > "${OUT_DIR}/status.txt"
             exit 0
           fi
           set +e
@@ -189,11 +179,88 @@ jobs:
           else
             STATUS="FAILED"
           fi
-          echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
-          echo "output_file=${OUT_FILE}" >> "$GITHUB_OUTPUT"
+          python3 -c 'import pathlib,re,sys; p=pathlib.Path(sys.argv[1]); t=p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""; t=re.sub(r"(?i)(ghp_|github_pat_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{8,}","[redacted]",t); t=re.sub(r"(?i)(authorization|bearer|x-access-token)[:\s]+\\S+","[redacted]",t); p.write_text(t[-8000:], encoding="utf-8")' "$OUT_FILE"
+          printf '%s\n' "$STATUS" > "${OUT_DIR}/status.txt"
+
+      - name: Ensure QA command artifacts
+        if: always() && steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        shell: bash
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/qa-command"
+          mkdir -p "$OUT_DIR"
+          [ -f "${OUT_DIR}/status.txt" ] || printf '%s\n' "PENDING" > "${OUT_DIR}/status.txt"
+          [ -f "${OUT_DIR}/output.txt" ] || : > "${OUT_DIR}/output.txt"
+
+      - name: Upload QA command results
+        if: always() && steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-command-${{ github.run_id }}-${{ inputs.pr_number }}
+          path: ${{ runner.temp }}/qa-command/
+          if-no-files-found: error
+          retention-days: 1
+
+  qa-test:
+    needs: qa-command
+    if: needs.qa-command.outputs.skip != 'true' && needs.qa-command.outputs.fork != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - name: Checkout target PR head
+        uses: actions/checkout@v4
+        with:
+          path: target
+          ref: ${{ needs.qa-command.outputs.head_ref }}
+          persist-credentials: false
+          token: ${{ github.token }}
+
+      - name: Checkout agent-factory engine
+        uses: actions/checkout@v4
+        with:
+          repository: ankul01/agent-factory
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+          token: ${{ github.token }}
+          sparse-checkout: |
+            engine
+            skills
+            .agent-factory/prompts
+            .github/actions/preflight-llm-secrets
+
+      - name: Fetch trusted base ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ needs.qa-command.outputs.base_ref }}
+        shell: bash
+        run: |
+          if [ -z "$BASE_REF" ]; then
+            echo "::notice::BASE_REF empty; trusted config will use origin/main if present."
+            exit 0
+          fi
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -C target -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "factory/engine/pyproject.toml"
+
+      - name: Download QA command results
+        uses: actions/download-artifact@v4
+        with:
+          name: qa-command-${{ github.run_id }}-${{ inputs.pr_number }}
+          path: qa-command-result
 
       - name: Preflight LLM API secrets
-        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
         uses: ./factory/.github/actions/preflight-llm-secrets
         with:
           stage: qa
@@ -210,17 +277,13 @@ jobs:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
 
       - name: Run factory-engine qa-test
-        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
-          PR_BODY: ${{ steps.pr.outputs.pr_body }}
-          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
-          QA_TEST_STATUS: ${{ steps.qa_cmd.outputs.status }}
-          QA_TEST_OUTPUT_FILE: ${{ steps.qa_cmd.outputs.output_file }}
+          HEAD_REF: ${{ needs.qa-command.outputs.head_ref }}
+          BASE_REF: ${{ needs.qa-command.outputs.base_ref }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}
@@ -236,6 +299,22 @@ jobs:
           ORCHESTRATOR_CALLBACK_SECRET: ${{ secrets.ORCHESTRATOR_CALLBACK_SECRET }}
         shell: bash
         run: |
+          set -euo pipefail
+          RESULT_DIR="../qa-command-result"
+          STATUS="PENDING"
+          if [ -f "${RESULT_DIR}/status.txt" ]; then
+            STATUS=$(tr -d '[:space:]' < "${RESULT_DIR}/status.txt")
+          fi
+          OUT_FILE="${RESULT_DIR}/output.txt"
+          if [ ! -f "$OUT_FILE" ]; then
+            : > "$OUT_FILE"
+          fi
+          if [ -f "${RESULT_DIR}/pr_body.txt" ]; then
+            PR_BODY=$(cat "${RESULT_DIR}/pr_body.txt")
+            export PR_BODY
+          fi
+          export QA_TEST_STATUS="$STATUS"
+          export QA_TEST_OUTPUT_FILE="$OUT_FILE"
           uv run --project ../factory/engine factory-engine qa-test \
             --target-dir . \
             --factory-dir ../factory

@@ -312,7 +312,7 @@ test("bootstrap templates include SECURITY.md and generic PR template", () => {
 
 test("qa-test.yml serializes per-PR concurrency and filters open pulls", () => {
   const content = getBootstrapTemplates("python-local")[".github/workflows/qa-test.yml"];
-  assert.ok(content.includes("group: qa-test-${{ github.event.issue.number || github.event.workflow_run.head_branch }}"));
+  assert.ok(content.includes("group: qa-test-pr-${{ needs.resolve.outputs.pr_number }}"));
   assert.ok(content.includes("cancel-in-progress: false"));
   assert.ok(content.includes('[.[] | select(.state == "open")][0].number // empty'));
 });

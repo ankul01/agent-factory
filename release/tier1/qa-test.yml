@@ -12,10 +12,6 @@ on:
   issue_comment:
     types: [created]
 
-concurrency:
-  group: qa-test-${{ github.event.issue.number || github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
   pull-requests: write
@@ -73,6 +69,9 @@ jobs:
   qa-test:
     needs: resolve
     if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.pr_number != ''
+    concurrency:
+      group: qa-test-pr-${{ needs.resolve.outputs.pr_number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write

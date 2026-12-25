@@ -105,14 +105,16 @@ export async function handleQaCompletePost(request: Request): Promise<NextRespon
       .limit(1);
     task = bySlug ?? null;
     if (!task && data.prNumber != null) {
-      const [byPr] = await db
+      const byPr = await db
         .select()
         .from(codingTasks)
         .where(
           and(eq(codingTasks.requirementId, req.id), eq(codingTasks.prNumber, data.prNumber)),
-        )
-        .limit(1);
-      task = byPr ?? null;
+        );
+      if (byPr.length > 1) {
+        return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+      }
+      task = byPr[0] ?? null;
     }
   }
 
@@ -120,27 +122,29 @@ export async function handleQaCompletePost(request: Request): Promise<NextRespon
     if (data.prNumber == null) {
       return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
     }
-    const [byPr] = await db
-      .select()
+    const filters = [
+      eq(codingTasks.prNumber, data.prNumber),
+      eq(projects.repoOwner, data.repoOwner),
+      eq(projects.repoName, data.repoName),
+    ];
+    const scopedRequirementId = data.requirementId ?? req?.id;
+    if (scopedRequirementId) {
+      filters.push(eq(requirements.id, scopedRequirementId));
+    }
+    const matches = await db
+      .select({
+        task: codingTasks,
+        requirement: requirements,
+      })
       .from(codingTasks)
-      .where(eq(codingTasks.prNumber, data.prNumber))
-      .limit(1);
-    if (!byPr) {
+      .innerJoin(requirements, eq(codingTasks.requirementId, requirements.id))
+      .innerJoin(projects, eq(requirements.projectId, projects.id))
+      .where(and(...filters));
+    if (matches.length !== 1) {
       return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
     }
-    const [reqByTask] = await db
-      .select()
-      .from(requirements)
-      .where(eq(requirements.id, byPr.requirementId))
-      .limit(1);
-    if (!reqByTask) {
-      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
-    }
-    if (req && req.id !== reqByTask.id) {
-      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
-    }
-    req = reqByTask;
-    task = byPr;
+    req = matches[0].requirement;
+    task = matches[0].task;
   }
 
   const now = new Date();

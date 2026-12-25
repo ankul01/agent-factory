@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,6 +17,8 @@ from factory_engine.planning.dag import PlanManifest, PlanTask
 from factory_engine.prompts.loader import load_skill
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
+    _file_matches_owned_path,
+    _load_plan_owned_paths_from_sidecar,
     _normalize_test_status,
     extract_changed_files_from_diff,
     extract_plan_reference,
@@ -27,6 +31,25 @@ from factory_engine.stages.pr_review import (
     strip_lockfile_diffs,
     truncate_diff,
 )
+
+
+def _init_git_repo(repo: Path) -> None:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "commit", "-m", "base"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
 
 
 def _reviewer_client() -> LLMClient:
@@ -596,9 +619,17 @@ def test_find_out_of_scope_files_empty_owned_paths_is_noop() -> None:
     assert find_out_of_scope_files(["src/a.ts"], ["", "  "]) == []
 
 
+def test_file_matches_owned_path_single_segment_glob_and_literal_brackets() -> None:
+    assert not _file_matches_owned_path("src/app/secret.ts", "src/*.ts")
+    assert _file_matches_owned_path("src/foo.ts", "src/*.ts")
+    route = "src/app/api/posts/[id]/route.ts"
+    assert _file_matches_owned_path(route, route)
+    assert not _file_matches_owned_path("src/app/api/posts/aid/route.ts", route)
+
+
 def test_resolve_plan_owned_paths_scopes_multi_task_to_dispatched_task() -> None:
     manifest = PlanManifest(
-        plan_id="20261129-panel",
+        plan_id="20261129-040838-panel",
         slug="panel",
         requirement="panel",
         tasks=[
@@ -622,13 +653,90 @@ def test_resolve_plan_owned_paths_scopes_multi_task_to_dispatched_task() -> None
     )
     assert api_paths == ["src/app/api/**"]
 
+    cursor_branch = (
+        "cursor/implement-20261129-040838-add-a-plan-task-action-panel-task-api-c47b"
+    )
+    assert (
+        resolve_plan_owned_paths_for_review(manifest, head_ref=cursor_branch)
+        == ["src/app/api/**"]
+    )
+
     ui_paths = resolve_plan_owned_paths_for_review(
         manifest,
-        pr_body="Implement 20261129-040838-panel [task-ui]",
+        pr_title="Implement 20261129-040838-panel [task-ui]",
     )
     assert ui_paths == ["src/components/**"]
 
-    assert resolve_plan_owned_paths_for_review(manifest, head_ref="feature/20261129-panel") == []
+    assert resolve_plan_owned_paths_for_review(
+        manifest,
+        head_ref="feature/20261129-panel",
+    ) == ["src/app/api/**", "src/components/**"]
+
+
+def test_resolve_plan_owned_paths_prefers_longest_task_id_in_branch() -> None:
+    manifest = PlanManifest(
+        plan_id="20261201-add-task-widget",
+        slug="widget",
+        requirement="x",
+        tasks=[
+            PlanTask(
+                id="task-a",
+                title="A",
+                description="a",
+                owned_paths=["src/a/**"],
+            ),
+            PlanTask(
+                id="task-api",
+                title="API",
+                description="api",
+                owned_paths=["src/api/**"],
+            ),
+        ],
+    )
+    paths = resolve_plan_owned_paths_for_review(
+        manifest,
+        head_ref="feature/20261201-add-task-widget-task-task-api-deadbeef",
+    )
+    assert paths == ["src/api/**"]
+
+
+def test_load_plan_owned_paths_uses_trusted_base_not_pr_head_copy(tmp_path: Path) -> None:
+    import json
+
+    plan_rel = "docs/plans/scope-trust.md"
+    plan_file = tmp_path / plan_rel
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    sidecar = plan_file.with_suffix(".plan.json")
+    narrow = {
+        "plan_id": "scope-trust",
+        "slug": "trust",
+        "requirement": "r",
+        "tasks": [
+            {
+                "id": "only",
+                "title": "Only",
+                "type": "general",
+                "description": "d",
+                "depends_on": [],
+                "owned_paths": ["src/allowed.ts"],
+                "skills": [],
+                "acceptance_criteria": [],
+            }
+        ],
+    }
+    sidecar.write_text(json.dumps(narrow), encoding="utf-8")
+    _init_git_repo(tmp_path)
+
+    wide = {**narrow, "tasks": [{**narrow["tasks"][0], "owned_paths": ["**"]}]}
+    sidecar.write_text(json.dumps(wide), encoding="utf-8")
+
+    owned = _load_plan_owned_paths_from_sidecar(
+        tmp_path,
+        plan_rel,
+        base_ref="main",
+    )
+    assert owned == ["src/allowed.ts"]
 
 
 @respx.mock
@@ -668,6 +776,7 @@ def test_run_pr_review_reports_out_of_scope_files_as_p1_non_blocking(
         ),
         encoding="utf-8",
     )
+    _init_git_repo(tmp_path)
 
     (tmp_path / "skills").mkdir()
     (tmp_path / "skills" / "general.md").write_text("Rules.", encoding="utf-8")
@@ -704,6 +813,7 @@ def test_run_pr_review_reports_out_of_scope_files_as_p1_non_blocking(
         factory_dir=tmp_path,
         pr_number=20,
         pr_body=f"Implements `{plan_rel}`",
+        base_ref="main",
         github_client=gh,
         llm_client=_reviewer_client(),
     )

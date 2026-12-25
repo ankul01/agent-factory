@@ -59,7 +59,7 @@
       "skills": ["fullstack-next"],
       "acceptance_criteria": [
         "QA PASSED applies ready-for-human-review only when review is APPROVED and security_status is PASS with 0 P0/P1.",
-        "QA FAILED on runs 1 and 2 dispatch code-fix.yml (fix attempts 1/2 and 2/2); QA FAILED on run 3 escalates and stops retries.",
+        "QA FAILED on run 1 dispatches code-fix.yml (fix 1/2); QA FAILED on run 2 dispatches code-fix.yml (fix 2/2); QA FAILED on run 3 with default max escalates and stops retries.",
         "Secret findings are P0, redacted, and never read live secret env values.",
         "Omitted stages.qa falls back to the reviewer route.",
         "POST /api/webhooks/qa-complete upserts qa_runs idempotently and returns 401/400/404/500 as specified.",

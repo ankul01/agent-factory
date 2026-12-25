@@ -2,7 +2,7 @@
 plan_id: 20261225-062336-add-native-qa-stage-qa-test-with-capped
 status: draft
 created_at: 2026-12-25T06:23:36Z
-revised_at: 2026-12-25T06:29:00Z
+revised_at: "2026-12-25T06:28:59Z"
 ---
 
 > **Human Review Required:** This plan is a draft. Review the scope, acceptance criteria, and implementation steps, then approve or request another `/revise` before coding starts.
@@ -11,19 +11,21 @@ revised_at: 2026-12-25T06:29:00Z
 
 Add a native QA stage that runs after `pr-review.yml` records `APPROVED`, verifies acceptance criteria and configured tests, enforces secret and security hygiene, dispatches `code-fix.yml` at most twice on failure, and applies `ready-for-human-review` only when both Code Review and QA pass. Humans still merge. This PR does not auto-merge and does not add headless browser E2E.
 
-Protected paths this requirement explicitly allows: `.github/workflows/**`, `src/db/schema.ts`, root `.agent-factory.yml`, and adding `/api/webhooks/qa-complete` to `PUBLIC_EXACT_PATHS` in `src/proxy.ts` with fail-closed constant-time Bearer auth via `ORCHESTRATOR_CALLBACK_SECRET`.
+Protected paths this requirement explicitly allows: `.github/workflows/**`, `src/db/schema.ts`, root `.agent-factory.yml`, and `src/proxy.ts`. The `src/proxy.ts` edit is limited to adding `/api/webhooks/qa-complete` to `PUBLIC_EXACT_PATHS`, with fail-closed constant-time Bearer auth via `ORCHESTRATOR_CALLBACK_SECRET`.
 
 ## 1. Clarifying Questions and Assumptions
 
 ### Clarifying Questions
 
-- How should `qa.max_fix_attempts` (default `2`) map onto QA runs versus `code-fix.yml` dispatches? *(Recommended default, accepted on `/revise`: `qa.max_fix_attempts` is the maximum number of `code-fix.yml` dispatches, not total QA runs. `attempt` remains the 1-based QA run number in `<!-- agent-factory:qa attempt=N verdict=... -->`. With default `2`: QA run 1 `FAILED` → dispatch `code-fix.yml` (fix attempt `1/2`); QA run 2 `FAILED` → dispatch `code-fix.yml` (fix attempt `2/2`); QA run 3 `FAILED` → verdict `ESCALATED`, apply `qa-escalated`, stop auto-retrying, and tag repo owner / PR author.)*
-- Which existing secret should authenticate `POST /api/webhooks/qa-complete`? *(Recommended default: constant-time `Authorization: Bearer` comparison against `ORCHESTRATOR_CALLBACK_SECRET` via `safeEqual`, matching `/api/callbacks/workflow`. Return JSON `404` `{ error: "Requirement not found" }` when the requirement or coding task cannot be matched. The engine treats a JSON 404 as a skip, matching `post_workflow_callback`.)*
-- Should the existing `reusable-pr-review.yml` inline `factory-engine fix-pr --trigger-source auto` stay enabled after QA ships? *(Recommended default: keep review auto-fix unchanged. QA auto-fix is a separate loop with its own comment marker and `qa.max_fix_attempts` cap. Review auto-fix still uses `factory-autofix-attempt` and `max_autofix_retries`.)*
-- When `qa.enabled` is `false`, or when QA fails, should `requirements.status` change? *(Recommended default: `qa.enabled: false` skips the QA job with a notice and does not apply `ready-for-human-review` from QA. QA `FAILED` / `ESCALATED` leave `requirements.status` at `IN_REVIEW` via `nextRequirementStatus` / `transitionRequirementStatus`. Persist outcome only on `qa_runs`. Do not add a new requirement status.)*
+- None
 
 ### Assumptions
 
+- **`qa.max_fix_attempts` (resolved, 2026-12-25T06:28:59Z).** `qa.max_fix_attempts` (default `2`) is the maximum number of `code-fix.yml` dispatches, not the total number of QA runs. `attempt` is the 1-based QA run number stored in `<!-- agent-factory:qa attempt=N verdict=... -->`. On `FAILED`, if the number of `code-fix.yml` dispatches already made for this QA loop is less than `qa.max_fix_attempts`, dispatch `code-fix.yml`. On `FAILED` after `qa.max_fix_attempts` dispatches have already occurred, set `ESCALATED`. With the default that is: QA run 1 `FAILED` → dispatch `code-fix.yml` (fix attempt `1/2`); QA run 2 `FAILED` → dispatch `code-fix.yml` (fix attempt `2/2`); QA run 3 `FAILED` → verdict `ESCALATED`, apply `qa-escalated`, stop auto-retrying, and tag the repository owner and PR author.
+- **QA webhook secret (resolved).** Authenticate `POST /api/webhooks/qa-complete` with a constant-time `Authorization: Bearer` comparison against `ORCHESTRATOR_CALLBACK_SECRET` via `safeEqual`, matching `/api/callbacks/workflow`. Return JSON `404` `{ error: "Requirement not found" }` when the requirement or coding task cannot be matched. The engine treats a JSON 404 as a skip, matching `post_workflow_callback`.
+- **Review auto-fix (resolved).** Keep the existing `reusable-pr-review.yml` inline `factory-engine fix-pr --trigger-source auto` unchanged. QA auto-fix is a separate loop with its own comment marker and `qa.max_fix_attempts` cap. Review auto-fix still uses `factory-autofix-attempt` and `max_autofix_retries`.
+- **Requirement status (resolved).** `qa.enabled: false` skips the QA job with a notice and does not apply `ready-for-human-review` from QA. QA `FAILED` / `ESCALATED` leave `requirements.status` at `IN_REVIEW` via `nextRequirementStatus` / `transitionRequirementStatus`. Persist outcome only on `qa_runs`. Do not add a new requirement status.
+- **Protected paths (resolved).** Human review explicitly approved edits to `.github/workflows/**`, `src/db/schema.ts`, root `.agent-factory.yml`, and `src/proxy.ts`. The `src/proxy.ts` change adds `/api/webhooks/qa-complete` to `PUBLIC_EXACT_PATHS` with fail-closed constant-time Bearer auth via `ORCHESTRATOR_CALLBACK_SECRET`.
 - Control-plane tests use the existing runner `npm test` (`tsx --test src/lib/*.test.ts src/components/layout/*.test.ts`). `package.json` has no Vitest dependency. New route, installer, dashboard-helper, and status tests live under `src/lib/*.test.ts`.
 - Engine tests stay offline: `pytest`, `respx`, `tmp_path`, mocked `GitHubClient` / `LLMClient` / subprocess. No live GitHub, LLM, or shell network.
 - `src/db/schema.ts` currently has no `drizzle/` SQL folder. The schema change is strictly additive (`qaRuns` table + unique index). Operators apply it with `npm run db:push` against Neon, matching current live sync. `npm run db:generate` may emit SQL under `drizzle/` if that command succeeds in the implementation environment; generated SQL must be `CREATE TABLE` / `CREATE UNIQUE INDEX` only.
@@ -40,10 +42,10 @@ Protected paths this requirement explicitly allows: `.github/workflows/**`, `src
 
 - **In Scope:**
   - Engine stage `engine/factory_engine/stages/qa_test.py` and CLI `factory-engine qa-test`.
-  - Config: optional `stages.qa`, `qa.enabled` (default `true`), `qa.max_fix_attempts` (default `2`), `qa.command` (optional; default `test_command`).
+  - Config: optional `stages.qa`, `qa.enabled` (default `true`), `qa.max_fix_attempts` (default `2`, counting `code-fix.yml` dispatches), `qa.command` (optional; default `test_command`).
   - `StageProfileLabel` includes `"qa"`. Reviewer fallback when `stages.qa` is omitted.
   - Principal QA prompt, deterministic secret/security scan, structured PR comment + machine marker, labels `ready-for-human-review` / `qa-failed` / `qa-escalated`.
-  - Auto-dispatch of caller `code-fix.yml` with failing tests, repro steps, and security findings, capped by `qa.max_fix_attempts`.
+  - Auto-dispatch of caller `code-fix.yml` with failing tests, repro steps, and security findings, capped by `qa.max_fix_attempts` dispatches.
   - `.github/workflows/reusable-qa-test.yml` and caller `.github/workflows/qa-test.yml` (auto after approved review + manual `/qa`).
   - Least-privilege permissions; org-safe collaborator checks for `/qa`.
   - Additive `workflow_dispatch` on caller `code-fix.yml` so QA can dispatch it without breaking `/fix`.
@@ -62,8 +64,8 @@ Protected paths this requirement explicitly allows: `.github/workflows/**`, `src
 
 1. **Given** a feature PR whose latest automated review comment verdict is `APPROVED`, **when** `qa-test.yml` runs with `qa.enabled` true (default), **then** `factory-engine qa-test` executes the configured QA command (or `test_command`), scans the diff, posts a QA report, and writes `<!-- agent-factory:qa attempt=N verdict=... -->`.
 2. **Given** QA finds 0 P0, 0 P1, `security_status == PASS`, tests not `FAILED`, diff not truncated, and the latest review verdict is `APPROVED`, **when** the stage finishes, **then** verdict is `PASSED`, label `ready-for-human-review` is applied, and labels `qa-failed` / `qa-escalated` are removed if present.
-3. **Given** QA `FAILED` on run `1` with `qa.max_fix_attempts=2`, **when** the stage finishes, **then** verdict stays `FAILED`, label `qa-failed` is applied, `ready-for-human-review` is absent, and `code-fix.yml` is dispatched as fix attempt `1/2` with failing tests, repro steps, and security findings.
-4. **Given** QA `FAILED` on run `2` with `qa.max_fix_attempts=2`, **when** the stage finishes, **then** verdict stays `FAILED`, `code-fix.yml` is dispatched as fix attempt `2/2`, and the stage does not escalate yet. **Given** QA `FAILED` on run `3` after those two fix dispatches, **when** the stage finishes, **then** verdict is `ESCALATED`, label `qa-escalated` is applied, no further `code-fix.yml` dispatch occurs, and the comment tags the repository owner and PR author.
+3. **Given** QA `FAILED` on QA run 1 with `qa.max_fix_attempts=2` and zero prior `code-fix.yml` dispatches, **when** the stage finishes, **then** verdict stays `FAILED`, label `qa-failed` is applied, `ready-for-human-review` is absent, and `code-fix.yml` is dispatched with failing tests, repro steps, and security findings (fix attempt `1/2`). **Given** QA `FAILED` again on QA run 2 with `qa.max_fix_attempts=2` and one prior `code-fix.yml` dispatch, **when** the stage finishes, **then** verdict stays `FAILED`, label `qa-failed` remains, `ready-for-human-review` is absent, and `code-fix.yml` is dispatched again (fix attempt `2/2`).
+4. **Given** a third QA `FAILED` on QA run 3 with `qa.max_fix_attempts=2` after two `code-fix.yml` dispatches, **when** the stage finishes, **then** verdict is `ESCALATED`, label `qa-escalated` is applied, no further `code-fix.yml` dispatch occurs, and the comment tags the repository owner and PR author.
 5. **Given** a diff or changed file containing a hardcoded secret pattern already detected by `scan_added_diff_lines`, or `NEXT_PUBLIC_*` assignment of a secret-like value, **when** QA runs, **then** `security_status=FLAGGED`, at least one `[P0]` is recorded, the verdict cannot be `PASSED`, and neither logs nor the PR comment contain the raw secret (masked prefix or `[REDACTED:<pattern_name>]` only). The stage never reads process env secret values for the scan.
 6. **Given** `.agent-factory.yml` with `stages.review` set and `stages.qa` omitted, **when** config is loaded and QA resolves its LLM route, **then** the reviewer provider/model chain is used and existing review routing tests still pass.
 7. **Given** `qa.enabled: false`, **when** `qa-test` runs, **then** the stage exits 0 without posting a passing verdict, without applying `ready-for-human-review`, and without dispatching `code-fix.yml`.
@@ -80,12 +82,12 @@ Protected paths this requirement explicitly allows: `.github/workflows/**`, `src
 
 | Step | Files | Work |
 |---|---|---|
-| 1 | `engine/factory_engine/config.py`, `engine/factory_engine/stage_routing.py`, `engine/tests/test_config.py`, `engine/tests/test_stage_routing.py` | Add optional `StagesConfig.qa: StageRouteConfig \| None`. Treat `"qa"` as an LLM stage key alongside `"plan"` and `"review"`. Add `QaConfig` (`enabled: bool = True`, `max_fix_attempts: int = 2`, `command: str \| None = None`) on `FactoryConfig` as nested `qa`. `_normalize_empty_stages` must also consider `stages.qa`. `resolve_llm_stage` accepts `"qa"`: use `stages.qa` when set, else `stages.review`. Extend `StageProfileLabel` to `Literal["planner", "reviewer", "qa"]`. `_default_model_for_provider` for `"qa"` uses the reviewer profile routes when `"qa"` is absent from `DEFAULT_PROFILES_CONFIG`. Keep `extra="ignore"` and language-agnostic defaults. |
+| 1 | `engine/factory_engine/config.py`, `engine/factory_engine/stage_routing.py`, `engine/tests/test_config.py`, `engine/tests/test_stage_routing.py` | Add optional `StagesConfig.qa: StageRouteConfig \| None`. Treat `"qa"` as an LLM stage key alongside `"plan"` and `"review"`. Add `QaConfig` (`enabled: bool = True`, `max_fix_attempts: int = 2`, `command: str \| None = None`) on `FactoryConfig` as nested `qa`. `max_fix_attempts` is the maximum number of `code-fix.yml` dispatches. `_normalize_empty_stages` must also consider `stages.qa`. `resolve_llm_stage` accepts `"qa"`: use `stages.qa` when set, else `stages.review`. Extend `StageProfileLabel` to `Literal["planner", "reviewer", "qa"]`. `_default_model_for_provider` for `"qa"` uses the reviewer profile routes when `"qa"` is absent from `DEFAULT_PROFILES_CONFIG`. Keep `extra="ignore"` and language-agnostic defaults. |
 | 2 | `engine/factory_engine/llm/models.py`, `engine/factory_engine/llm/stage_orchestrator.py`, `engine/factory_engine/preflight_llm_secrets.py`, `engine/factory_engine/cli.py`, `.github/actions/preflight-llm-secrets/action.yml` | Add profile `"qa"` cloned from reviewer timeouts, or map QA onto the reviewer profile. Extend `StageKind` / preflight so `--stage qa` checks the resolved QA/review chain. CLI subcommand `qa-test` with `--pr-number`, `--pr-body`, `--run-url`, `--model-override`, `--dry-run`, `--gh-run-id`, `--requirement-id`, common `--target-dir` / `--factory-dir`. |
 | 3 | `engine/factory_engine/prompts/qa.md`, `engine/factory_engine/prompts/loader.py` (only if a packaged-file helper is required), `engine/factory_engine/prompts/__init__.py` | Principal QA prompt: compare diff + test output to Acceptance Criteria from sibling `.plan.json` or plan markdown referenced in the PR body (`extract_plan_reference` pattern from `pr_review.py`) or the PR description. Require structured verdict `PASSED` \| `FAILED`, `security_status`, P0/P1 with repro steps. |
 | 4 | `engine/factory_engine/github/api.py` | Add bounded helpers: `add_labels`, `remove_label`, `ensure_label` optional, `dispatch_workflow(workflow_file, inputs)`. Keep existing methods. Pagination rules unchanged. |
 | 5 | `engine/factory_engine/security/qa_scan.py` (new) plus reuse `scan_added_diff_lines` / `redact_secret_patterns` / `format_secret_findings_block` | Mandatory deterministic scan of the unified diff and added lines: existing secret patterns; `NEXT_PUBLIC_` keys assigned secret-like values; public webhook handlers missing `timingSafeEqual` / `verifyGitHubWebhookSignature` / `safeEqual`; `eval(`, `exec(`, `os.system`, `subprocess` with `shell=True` on interpolated input; SQL string interpolation. Findings are P0. Never print raw matches. Inspect both `a/` and `b/` rename paths via existing diff header regex. |
-| 6 | `engine/factory_engine/stages/qa_test.py`, `engine/factory_engine/github/callback.py` (additive helper only) | Implement `run_qa_test(...)`. Load trusted config from base ref when possible (same fail-closed fetch pattern as review). Read prior QA attempt from paginated `list_pr_comments`. Run QA command with timeout. Fail closed on skip/truncate/LLM failure (`PENDING`/`FAILED`, never `PASSED`). Post structured comment. Apply/remove labels. Treat `qa.max_fix_attempts` as the max `code-fix.yml` dispatch count: on `FAILED` when QA `attempt <= max_fix_attempts`, dispatch `code-fix.yml` (fix attempt `attempt/max_fix_attempts`); on `FAILED` when QA `attempt > max_fix_attempts`, set `ESCALATED` and comment `@owner` `@pr_author`. With default `2`, runs 1 and 2 dispatch fixes and run 3 escalates. POST QA result to `{ORCHESTRATOR_URL}/api/webhooks/qa-complete` when URL+secret exist; skip on unset URL/secret; treat JSON 404 as skip. All writes stay under `target_dir`. `factory_dir` is read-only. |
+| 6 | `engine/factory_engine/stages/qa_test.py`, `engine/factory_engine/github/callback.py` (additive helper only) | Implement `run_qa_test(...)`. Load trusted config from base ref when possible (same fail-closed fetch pattern as review). Read prior QA attempt from paginated `list_pr_comments`. Count prior `code-fix.yml` dispatches for this QA loop from those comments (or an equivalent persisted dispatch counter). Run QA command with timeout. Fail closed on skip/truncate/LLM failure (`PENDING`/`FAILED`, never `PASSED`). Post structured comment. Apply/remove labels. Dispatch `code-fix.yml` only when `FAILED` and prior dispatch count `< qa.max_fix_attempts`. With default `2`: QA run 1 fail dispatches fix `1/2`; QA run 2 fail dispatches fix `2/2`; QA run 3 fail sets `ESCALATED` and does not dispatch. On escalate, comment `@owner` `@pr_author`. POST QA result to `{ORCHESTRATOR_URL}/api/webhooks/qa-complete` when URL+secret exist; skip on unset URL/secret; treat JSON 404 as skip. All writes stay under `target_dir`. `factory_dir` is read-only. |
 | 7 | `engine/tests/test_qa_test.py` | Offline tests listed in section 5. |
 | 8 | `.github/workflows/reusable-qa-test.yml`, `.github/workflows/qa-test.yml` | Thin YAML. Dual checkout `target` + sparse `factory` (`engine`, `skills`, `.agent-factory/prompts`, `.github/actions/preflight-llm-secrets`). `uv run --project ../factory/engine` with `working-directory: target`. `astral-sh/setup-uv` `cache-dependency-glob: "factory/engine/pyproject.toml"`. Permissions: `contents: read`, `pull-requests: write`, `issues: write`, `actions: write`. Optional `workflow_call` secrets matching review LLM secrets plus `ORCHESTRATOR_CALLBACK_SECRET`. Skip `plan/` heads, drafts, fork PRs for LLM. Caller auto trigger: `workflow_run` of `pr-review.yml` `completed`. Manual: `issue_comment` `/qa` with Bot skip and `author_association` in `OWNER`/`MEMBER`/`COLLABORATOR` (do not require `github.actor == github.repository_owner`). Bind `github.event.*` through `env:`. |
 | 9 | `.github/workflows/code-fix.yml`, `src/lib/bootstrap-templates.ts` (`CODE_FIX_YML`) | Add optional `workflow_dispatch` inputs `pr_number`, `comment_body`, `cursor_model` without removing the `/fix` `issue_comment` path. Job `if` must allow dispatch events. Quote numeric `pr_number` as string. |
@@ -99,10 +101,10 @@ Protected paths this requirement explicitly allows: `.github/workflows/**`, `src
 
 **Protected-path notes**
 
-- `.github/workflows/**`: in scope; keep reusable workflows thin; no inline Python business logic.
-- `src/db/schema.ts`: additive table only.
-- Root `.agent-factory.yml`: optional; fallback must work if unchanged.
-- `src/proxy.ts`: explicitly approved to add `/api/webhooks/qa-complete` to `PUBLIC_EXACT_PATHS`; fail-closed constant-time Bearer auth via `ORCHESTRATOR_CALLBACK_SECRET` before JSON parse.
+- `.github/workflows/**`: explicitly approved; keep reusable workflows thin; no inline Python business logic.
+- `src/db/schema.ts`: explicitly approved; additive table only.
+- Root `.agent-factory.yml`: explicitly approved; optional; fallback must work if unchanged.
+- `src/proxy.ts`: explicitly approved for adding `/api/webhooks/qa-complete` to `PUBLIC_EXACT_PATHS` with fail-closed constant-time Bearer auth via `ORCHESTRATOR_CALLBACK_SECRET`.
 - Do not edit `src/lib/crypto.ts` except to reuse `safeEqual`.
 
 **Preserved invariants**
@@ -123,7 +125,7 @@ Protected paths this requirement explicitly allows: `.github/workflows/**`, `src
 - Unknown requirement → 404 JSON; engine continues (Tier 1 has no orchestrator).
 - `401` bad secret; `400` invalid payload; `500` missing `ORCHESTRATOR_CALLBACK_SECRET`.
 - LLM timeout / empty content → not `PASSED`.
-- `qa.command` timeout or non-zero exit → `testStatus=FAILED`, verdict `FAILED` or `ESCALATED` by attempt.
+- `qa.command` timeout or non-zero exit → `testStatus=FAILED`, verdict `FAILED` while dispatch count is below `qa.max_fix_attempts`, else `ESCALATED`.
 - Comment pagination uses existing `list_pr_comments` (`max_pages=20`, `params is not None` termination).
 - Idempotent re-run of the same GitHub Actions `ghRunId` updates the same `qa_runs` row.
 
@@ -152,9 +154,9 @@ python3 -c 'import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob(".git
   Pytest cases that must exist in `engine/tests/test_qa_test.py` (and config/routing tests):
 
   - pass + `ready-for-human-review` label
-  - retry path at QA attempt 1 dispatches `code-fix.yml` (fix attempt `1/2`)
-  - retry path at QA attempt 2 dispatches `code-fix.yml` (fix attempt `2/2`)
-  - escalation after 2 fixes: QA attempt 3 `FAILED` sets `ESCALATED` and does not dispatch `code-fix.yml`
+  - retry path at QA run 1 `FAILED` dispatches `code-fix.yml` (fix attempt `1/2`)
+  - retry path at QA run 2 `FAILED` dispatches `code-fix.yml` again (fix attempt `2/2`)
+  - escalation after 2 fix dispatches: QA run 3 `FAILED` with default max sets `ESCALATED` and does not dispatch
   - security flag P0 + secret non-access/redaction
   - backward-compatible config fallback when `stages.qa` is omitted
   - `qa.enabled` false is a no-op pass-through
@@ -179,7 +181,7 @@ python3 -c 'import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob(".git
   - **Double fix loops:** Review auto-fix plus QA dispatch. Mitigation: separate markers and caps; document both loops.
   - **`code-fix.yml` dispatch:** Caller today is `issue_comment` only. Mitigation: additive `workflow_dispatch`.
   - **workflow_run classification:** `qa-test.yml` must stay `ignored` so failures cannot mark requirements `FAILED` through the GitHub webhook path.
-  - **Free tier:** One QA job per trigger, `timeout-minutes` bounded (recommend 15), no browser E2E.
+  - **Free tier:** One QA job per trigger, `timeout-minutes` bounded (recommend 15), at most two `code-fix.yml` dispatches plus a third QA run before escalate, no browser E2E.
 
 - **Rollback:**
   - Revert the PR. Existing review/fix callers keep working because `stages.qa` is optional.
@@ -191,7 +193,7 @@ python3 -c 'import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob(".git
 
 | Requirement item | Implementation steps | Tests |
 |---|---|---|
-| 1 Engine stage, CLI, config, prompt, security scan, verdict/auto-fix loop | 1–7 | Pytest pass/retry/escalate/security/fallback; skipped/truncated fail-closed |
+| 1 Engine stage, CLI, config, prompt, security scan, verdict/auto-fix loop | 1–7 | Pytest pass/retry 1/retry 2/escalate after 2 fixes/security/fallback; skipped/truncated fail-closed |
 | 2 Workflows, collaborator checks, least privilege, installer, docs | 8–10, 16 | Workflow YAML parse; installer/SHA256SUMS; docs mention `qa-test.yml` |
 | 3 `qaRuns`, webhook, dashboard | 11–14 | Route tests; UI helper tests; proxy public path |
 | 4 Tests and explicit non-goals | 7, 15; non-goals in §2 | Full verification block; no merge API calls in QA stage |
@@ -258,7 +260,7 @@ python3 -c 'import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob(".git
       "skills": ["fullstack-next"],
       "acceptance_criteria": [
         "QA PASSED applies ready-for-human-review only when review is APPROVED and security_status is PASS with 0 P0/P1.",
-        "QA FAILED on runs 1 and 2 dispatch code-fix.yml (fix attempts 1/2 and 2/2); QA FAILED on run 3 escalates and stops retries.",
+        "QA FAILED on run 1 dispatches code-fix.yml (fix 1/2); QA FAILED on run 2 dispatches code-fix.yml (fix 2/2); QA FAILED on run 3 with default max escalates and stops retries.",
         "Secret findings are P0, redacted, and never read live secret env values.",
         "Omitted stages.qa falls back to the reviewer route.",
         "POST /api/webhooks/qa-complete upserts qa_runs idempotently and returns 401/400/404/500 as specified.",

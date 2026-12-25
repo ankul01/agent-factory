@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from factory_engine.config import ResolvedStageRoute, StageRouteConfig
 from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG, RouteConfig
 
-StageProfileLabel = Literal["planner", "reviewer"]
+StageProfileLabel = Literal["planner", "reviewer", "qa"]
 
 _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-3.8-flash",
@@ -24,7 +24,11 @@ _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
 
 
 def _default_model_for_provider(provider: str, profile_label: StageProfileLabel) -> str:
-    routes = DEFAULT_PROFILES_CONFIG.profiles[profile_label].routes
+    profiles = DEFAULT_PROFILES_CONFIG.profiles
+    lookup = profile_label
+    if lookup not in profiles:
+        lookup = "reviewer" if profile_label == "qa" else "planner"
+    routes = profiles[lookup].routes
     for route in routes:
         if provider == "gemini" and route.adapter == "gemini":
             return route.model
@@ -57,7 +61,7 @@ def llm_provider_to_route(
             model=resolved_model,
             api_key_env="GEMINI_API_KEY",
             max_tokens=8192 if profile_label == "planner" else 8192,
-            timeout_sec=120.0 if profile_label == "planner" else 60.0,
+            timeout_sec=120.0 if profile_label == "planner" else 60.0,  # reviewer + qa
             retries=1,
             backoff_sec=10.0,
         )

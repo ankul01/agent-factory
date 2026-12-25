@@ -5,7 +5,7 @@ description: >
 
 inputs:
   stage:
-    description: "SDLC stage whose configured provider secret to check (plan | review | code | fix)"
+    description: "SDLC stage whose configured provider secret to check (plan | review | qa | code | fix)"
     required: true
   target-dir:
     description: "Path to the target repository checkout (relative to github.workspace)"

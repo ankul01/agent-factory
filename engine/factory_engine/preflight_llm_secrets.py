@@ -72,11 +72,22 @@ def _unique_api_key_envs(env_names: list[str]) -> tuple[str, ...]:
 
 def required_secret_names(config: FactoryConfig, stage: str) -> tuple[str, ...]:
     """Secret env names for the configured primary+fallback chain of ``stage`` only."""
-    if stage in ("plan", "review"):
-        llm_stage: Literal["plan", "review"] = "plan" if stage == "plan" else "review"
+    if stage in ("plan", "review", "qa"):
+        llm_stage: Literal["plan", "review", "qa"]
+        if stage == "plan":
+            llm_stage = "plan"
+        elif stage == "qa":
+            llm_stage = "qa"
+        else:
+            llm_stage = "review"
         routes = resolve_llm_stage(config, llm_stage)
         if not routes:
-            profile_label = "planner" if stage == "plan" else "reviewer"
+            if stage == "plan":
+                profile_label = "planner"
+            elif stage == "qa" and "qa" in DEFAULT_PROFILES_CONFIG.profiles:
+                profile_label = "qa"
+            else:
+                profile_label = "reviewer"
             names = [
                 route.api_key_env
                 for route in DEFAULT_PROFILES_CONFIG.profiles[profile_label].routes

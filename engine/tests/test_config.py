@@ -85,6 +85,21 @@ def test_factory_config_extra_keys_ignored(tmp_path: Path) -> None:
     assert cfg.archetype == "general"
 
 
+def test_qa_config_defaults_and_yaml_override(tmp_path: Path) -> None:
+    cfg = FactoryConfig()
+    assert cfg.qa.enabled is True
+    assert cfg.qa.max_fix_attempts == 2
+    assert cfg.qa.command is None
+    (tmp_path / ".agent-factory.yml").write_text(
+        "qa:\n  enabled: true\n  max_fix_attempts: 2\n  command: pytest -q\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(tmp_path)
+    assert loaded.qa.enabled is True
+    assert loaded.qa.max_fix_attempts == 2
+    assert loaded.qa.command == "pytest -q"
+
+
 def test_setup_command_defaults_to_none_and_loads_from_yaml(tmp_path: Path) -> None:
     assert FactoryConfig().setup_command is None
     (tmp_path / ".agent-factory.yml").write_text(

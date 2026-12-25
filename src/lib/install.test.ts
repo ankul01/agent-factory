@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ import {
   RELEASE_TAG,
   githubReleaseAssetUrl,
 } from "@/lib/install-origin";
-import { listProviderSlugs, resolveModelForProvider } from "@/lib/providers";
+import { getProvider, listProviderSlugs, resolveModelForProvider } from "@/lib/providers";
 import { NextRequest } from "next/server";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
@@ -40,10 +40,10 @@ test("install-origin has no vercel substring and exposes GitHub release URLs", (
   const src = readFileSync(join(REPO_ROOT, "src/lib/install-origin.ts"), "utf8");
   assert.doesNotMatch(src, /vercel/i);
   assert.match(src, /https:\/\/github\.com\/ankul01\/agent-factory\/releases\//);
-  assert.equal(RELEASE_TAG, "v1.0.1");
+  assert.equal(RELEASE_TAG, "v1.1.0");
   assert.equal(
     githubReleaseAssetUrl("planner.yml"),
-    "https://github.com/ankul01/agent-factory/releases/download/v1.0.1/planner.yml",
+    "https://github.com/ankul01/agent-factory/releases/download/v1.1.0/planner.yml",
   );
   assert.throws(() => githubReleaseAssetUrl(".agent-factory.yml"));
   assert.throws(() => githubReleaseAssetUrl("evil/path"));
@@ -56,7 +56,8 @@ test("committed install.sh matches generateInstallScript byte-for-byte", () => {
   assert.ok(onDisk.startsWith("#!/bin/sh"));
   assert.doesNotMatch(onDisk, /vercel\.app/i);
   assert.doesNotMatch(onDisk, /\$ORIGIN/);
-  assert.match(onDisk, /releases\/download\/v1\.0\.1/);
+  assert.match(onDisk, /releases\/download\/v1\.1\.0/);
+  assert.match(onDisk, /PINNED_REF='v1\.1\.0'/);
   assert.ok(onDisk.includes(GITHUB_RELEASES_LATEST_DOWNLOAD));
 });
 
@@ -241,7 +242,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
   });
 });
 
-test("fill_templates pins @v1.0.1 and supports groq runtime python312", () => {
+test("fill_templates pins @v1.1.0 and supports groq runtime python312", () => {
   const tier1 = join(REPO_ROOT, "release/tier1");
   const assets = mkdtempSync(join(tmpdir(), "af-assets-"));
   const out = mkdtempSync(join(tmpdir(), "af-out-"));
@@ -265,12 +266,15 @@ fill_templates "${assets}" "${out}"`;
   const config = readFileSync(join(out, ".agent-factory.yml"), "utf8");
   assert.match(config, /provider: groq/);
   assert.match(config, /openai\/gpt-oss-120b/);
-  assert.doesNotMatch(config, /gemini_cli/);
+  assert.match(config, /gemini_cli/);
+  assert.match(config, /code:/);
+  assert.match(config, /fix:/);
+  assert.doesNotMatch(config, /__AF_CODE_FIX_STAGES__/);
   const prReview = readFileSync(join(out, ".github/workflows/pr-review.yml"), "utf8");
   assert.match(prReview, /runtime: python312/);
   for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(out, ".github/workflows", wf), "utf8");
-    assert.match(content, /@v1\.0\.1/);
+    assert.match(content, /@v1\.1\.0/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
     assert.doesNotMatch(content, /@v1([^0-9.]|$)/);
   }
@@ -333,6 +337,19 @@ test("fill_templates writes gemini_cli block and strips provider/model prefixes"
   assert.match(orConfig, /provider: openrouter/);
   assert.match(orConfig, /model: openai\/gpt-4o/);
   assert.doesNotMatch(orConfig, /model: openrouter\//);
+  assert.match(orConfig, /provider: gemini_cli/);
+});
+
+test("fill_templates writes gemini_cli code/fix for every non-gemini provider", () => {
+  for (const slug of ["openai", "groq", "nvidia", "xai", "openrouter"] as const) {
+    const filled = runFillTemplates(slug, "", "none");
+    const config = readFileSync(join(filled.out, ".agent-factory.yml"), "utf8");
+    assert.match(config, new RegExp(`provider: ${slug}`));
+    assert.match(config, /code:/);
+    assert.match(config, /fix:/);
+    assert.match(config, /provider: gemini_cli/);
+    assert.doesNotMatch(config, /__AF_CODE_FIX_STAGES__/);
+  }
 });
 
 test("validateInstallKeyEnvFlag accepts POSIX env identifiers only", () => {
@@ -360,6 +377,7 @@ test("--help prints GitHub latest install URL", () => {
   assert.match(out, /github\.com\/ankul01\/agent-factory\/releases\/latest\/download\/install\.sh/);
   assert.doesNotMatch(out, /\$ORIGIN/);
   assert.doesNotMatch(out, /vercel\.app/i);
+  assert.doesNotMatch(out, /default: gemini/);
 });
 
 test("--provider validation lists every slug from providers.json", () => {
@@ -372,7 +390,7 @@ test("--provider validation lists every slug from providers.json", () => {
 });
 
 test("install --dry-run --yes without key exits 0 and prints Stage 8 reminder", () => {
-  const out = runInstallSh(["--dry-run", "--yes", "--repo", "octo/demo"]);
+  const out = runInstallSh(["--dry-run", "--yes", "--repo", "octo/demo", "--provider", "gemini"]);
   assert.match(out, /Stage 8/);
   assert.match(out, /Secrets and variables/);
   assert.doesNotMatch(out, /placeholder/);
@@ -386,14 +404,16 @@ test("--placeholder-secret --dry-run --yes logs placeholder and Stage 8", () => 
     "--yes",
     "--repo",
     "octo/demo",
+    "--provider",
+    "gemini",
   ]);
   assert.match(out, /placeholder/i);
   assert.match(out, /Stage 8/);
   assert.match(out, /Secrets and variables/);
 });
 
-test("strict-mode dry-run without --yes in non-tty exits 0 with Stage 8 only", () => {
-  const out = runInstallSh(["--dry-run", "--repo", "octo/demo"]);
+test("strict-mode dry-run without --yes still needs --provider in non-tty", () => {
+  const out = runInstallSh(["--dry-run", "--repo", "octo/demo", "--provider", "gemini"]);
   assert.match(out, /Stage 8/);
   assert.match(out, /Secrets and variables/);
   assert.doesNotMatch(out, /placeholder/i);
@@ -507,4 +527,160 @@ test("release/tier1 planner-revise and code-fix use association allowlist and co
   assert.ok(fix.includes("contents: write"));
   assert.ok(trigger.includes("contents: write"));
   assert.equal(trigger.includes("contents: read"), false);
+});
+
+const PROVIDER_SECRET: Record<string, string> = Object.fromEntries(
+  listProviderSlugs().map((slug) => [slug, getProvider(slug)?.secretEnv ?? ""]),
+);
+
+function runInstallShStatus(args: string[]): { stdout: string; stderr: string; status: number } {
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
+  const result = spawnSync("sh", ["-s", "--", ...args], {
+    input: script,
+    encoding: "utf8",
+    env: { ...process.env, CI: "true", DEBIAN_FRONTEND: "noninteractive" },
+  });
+  return {
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    status: result.status ?? 1,
+  };
+}
+
+test("dry-run --yes --provider matrix logs secret names and qa-test.yml download", () => {
+  for (const slug of listProviderSlugs()) {
+    const out = runInstallSh(["--dry-run", "--yes", "--repo", "octo/demo", "--provider", slug]);
+    assert.match(out, new RegExp(PROVIDER_SECRET[slug]));
+    assert.match(
+      out,
+      /download https:\/\/github\.com\/ankul01\/agent-factory\/releases\/download\/v1\.1\.0\/qa-test\.yml/,
+    );
+  }
+});
+
+test("non-interactive dry-run without --provider lists slugs and skips Stage 3", () => {
+  for (const args of [
+    ["--dry-run", "--yes", "--repo", "octo/demo"],
+    ["--dry-run", "--repo", "octo/demo"],
+  ]) {
+    const { stdout, stderr, status } = runInstallShStatus(args);
+    assert.notEqual(status, 0);
+    for (const slug of listProviderSlugs()) {
+      assert.match(stderr, new RegExp(slug));
+    }
+    assert.doesNotMatch(stdout, /Stage 3\/8/);
+  }
+});
+
+test("non-gemini dry-run prints coder-key note before Stage 3", () => {
+  const out = runInstallSh(["--provider", "openai", "--dry-run", "--yes", "--repo", "octo/demo"]);
+  const noteIdx = out.indexOf("GEMINI_API_KEY or CURSOR_API_KEY");
+  const stage3Idx = out.indexOf("Stage 3/8");
+  assert.ok(noteIdx >= 0);
+  assert.ok(stage3Idx >= 0);
+  assert.ok(noteIdx < stage3Idx);
+});
+
+test("gemini dry-run does not print extra coder-key note before Stage 3", () => {
+  const out = runInstallSh(["--provider", "gemini", "--dry-run", "--yes", "--repo", "octo/demo"]);
+  const beforeStage3 = out.slice(0, out.indexOf("Stage 3/8"));
+  assert.doesNotMatch(beforeStage3, /GEMINI_API_KEY or CURSOR_API_KEY/);
+});
+
+test("generated install.sh names PINNED_REF and qa-test.yml on download failure", () => {
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
+  assert.match(script, /PINNED_REF/);
+  assert.match(script, /missing qa-test\.yml/);
+  assert.match(script, /qa-test\.yml/);
+});
+
+test("pinned-ref consistency: RELEASE_TAG, filled workflows, SHA256SUMS, QA reusable", () => {
+  assert.equal(RELEASE_TAG, "v1.1.0");
+  const script = readFileSync(COMMITTED_INSTALL, "utf8");
+  assert.match(script, /PINNED_REF='v1\.1\.0'/);
+  const filled = runFillTemplates("gemini", "", "none");
+  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
+    const content = readFileSync(join(filled.out, ".github/workflows", wf), "utf8");
+    assert.match(content, /@v1\.1\.0/);
+    assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
+  }
+  const qaCaller = readFileSync(join(filled.out, ".github/workflows/qa-test.yml"), "utf8");
+  assert.match(qaCaller, /reusable-qa-test\.yml@v1\.1\.0/);
+  assert.ok(readFileSync(join(REPO_ROOT, ".github/workflows/reusable-qa-test.yml"), "utf8").length > 0);
+  const sums = readFileSync(join(REPO_ROOT, "release/tier1/SHA256SUMS"), "utf8");
+  assert.match(sums, /  qa-test\.yml$/m);
+  assert.match(sums, /  install\.sh$/m);
+});
+
+test("--key-env not-safe without --provider still reports Invalid --key-env", () => {
+  const { stdout, stderr, status } = runInstallShStatus([
+    "--dry-run",
+    "--yes",
+    "--repo",
+    "octo/demo",
+    "--key-env",
+    "not-safe",
+  ]);
+  assert.notEqual(status, 0);
+  assert.match(stderr, /Invalid --key-env/);
+  assert.doesNotMatch(stderr, /Missing --provider/);
+  assert.doesNotMatch(stdout, /Stage 3\/8/);
+});
+
+function runInstallShPty(args: string[], ttyInput: string): { stdout: string; stderr: string; status: number } {
+  const py = `
+import os, pty, select, sys
+script = sys.argv[1]
+argv = sys.argv[2:]
+incoming = sys.stdin.buffer.read()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", script, *argv])
+sent = False
+chunks = []
+while True:
+    ready, _, _ = select.select([fd], [], [], 20)
+    if not ready:
+        os.kill(pid, 9)
+        break
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        data = b""
+    if not data:
+        break
+    chunks.append(data)
+    if not sent and incoming:
+        os.write(fd, incoming)
+        sent = True
+_, wait_status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(b"".join(chunks))
+raise SystemExit(os.waitstatus_to_exitcode(wait_status))
+`;
+  const result = spawnSync("python3", ["-c", py, COMMITTED_INSTALL, ...args], {
+    input: ttyInput,
+    encoding: "utf8",
+    env: { ...process.env, CI: "true", DEBIAN_FRONTEND: "noninteractive" },
+  });
+  return {
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    status: result.status ?? 1,
+  };
+}
+
+test("PTY prompt accepts groq and rejects empty or invalid provider", () => {
+  const ok = runInstallShPty(
+    ["--dry-run", "--repo", "octo/demo", "--placeholder-secret"],
+    "groq\n",
+  );
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.match(ok.stdout, /provider=groq/);
+
+  for (const typed of ["\n", "grok\n"]) {
+    const bad = runInstallShPty(["--dry-run", "--repo", "octo/demo", "--placeholder-secret"], typed);
+    assert.notEqual(bad.status, 0);
+    assert.doesNotMatch(bad.stdout, /provider=gemini/);
+    assert.doesNotMatch(bad.stdout, /Stage 3\/8/);
+  }
 });

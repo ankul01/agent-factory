@@ -1,6 +1,6 @@
 /** GitHub Release URLs for the Tier 1 `install.sh` installer (tag-pinned assets). */
 
-export const RELEASE_TAG = "v1.0.1";
+export const RELEASE_TAG = "v1.1.0";
 
 /** GitHub Releases API path prefix for this repository. */
 export const GITHUB_RELEASES_BASE = "https://github.com/ankul01/agent-factory/releases/";

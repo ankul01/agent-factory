@@ -12,18 +12,18 @@ Run the full Agent Factory pipeline—plan, revise, code, review, QA, and fix—
 
 ### 2. Install into your repository
 
-Install from the published GitHub Release (`install.sh` always pins caller workflows to `@v1.0.1`, not `@v1`).
+Install from the published GitHub Release (`install.sh` always pins caller workflows to `@v1.1.0`, not `@v1`). Publish GitHub Release `v1.1.0` (including `qa-test.yml`) before promoting this installer; until then the installer fails closed if that asset is missing.
 
 ```bash
-# Interactive (default provider: gemini)
+# Interactive (prompts for --provider when omitted)
 curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO
 
 # Non-interactive + API key from your shell (never pass the key as a CLI flag)
 export GEMINI_API_KEY="…"
-curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --key-env GEMINI_API_KEY
+curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --provider gemini --key-env GEMINI_API_KEY
 
 # Zero-friction: no key at install time (placeholder secret slot + same Stage 8 reminder)
-curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --placeholder-secret
+curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --provider gemini --placeholder-secret
 ```
 
 > **Optional:** Password managers (`pass`, 1Password CLI, etc.) can pipe into `sh -s -- --key-stdin`; this is advanced and not required for Tier 1.
@@ -39,9 +39,9 @@ curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/ins
 | `xai` | `grok-3-mini` | `XAI_API_KEY` |
 | `openrouter` | `openai/gpt-4o` | `OPENROUTER_API_KEY` |
 
-**Single-key full loop:** `--provider gemini` (default) with `GEMINI_API_KEY` covers plan, review, code (`gemini_cli`), and fix.
+**Single-key full loop:** `--provider gemini` with `GEMINI_API_KEY` covers plan, review, code (`gemini_cli`), and fix.
 
-**Non-gemini providers** (`groq`, `openai`, `nvidia`, `xai`, `openrouter`) set the plan/review secret in the table above, but **code and fix** still need `GEMINI_API_KEY` or `CURSOR_API_KEY` for `trigger-coder.yml` and `code-fix.yml`.
+**Non-gemini providers** (`groq`, `openai`, `nvidia`, `xai`, `openrouter`) set the plan/review secret in the table above, but **code and fix** still need `GEMINI_API_KEY` or `CURSOR_API_KEY` for `trigger-coder.yml` and `code-fix.yml`. Newly installed repos write explicit `gemini_cli` code/fix stages for every provider.
 
 Override the model for all plan/review stages: `--model PROVIDER/MODEL` or repository variables such as `PLAN_MODEL` / `CURSOR_MODEL`.
 
@@ -283,7 +283,7 @@ Also add a minimal `.agent-factory.yml` in the repo root (see [README example](.
 
 | Name | Required? | Purpose |
 |------|-----------|---------|
-| `GEMINI_API_KEY` | Recommended for Tier 1 | Default **planner** and **reviewer** routes, plus **code** and **fix** via `gemini_cli` when `CURSOR_API_KEY` is absent (`cursor` is tried first, then skipped). |
+| `GEMINI_API_KEY` | Recommended for Tier 1 | Default **planner** and **reviewer** routes, plus **code** and **fix** via `gemini_cli` on newly installed repos. |
 | `GROQ_API_KEY` | Optional | Extra **fallback chain** for plan/review only (for example `groq-oss`). Does **not** run code/fix by itself. |
 | `CURSOR_API_KEY` | Optional | Preferred when your `stages.code` / `stages.fix` use `cursor`; otherwise `gemini_cli` uses `GEMINI_API_KEY`. |
 
@@ -347,7 +347,9 @@ Local equivalent: `factory-engine fix-pr --pr-number <n> --head-ref <feature-bra
 
 ## Coder key caveat
 
-Default **code/fix runner** order is **`cursor` → `gemini_cli`**. Without `CURSOR_API_KEY`, `cursor` is skipped and **`gemini_cli` uses `GEMINI_API_KEY`**. Planner/reviewer can use a **fallback chain** (Gemini → Groq), but **GROQ alone does not run the default code/fix dispatch**.
+Newly installed repos write explicit `code` / `fix` stages with `provider: gemini_cli`. Those stages use `GEMINI_API_KEY` (edit `.agent-factory.yml` to use `cursor` with `CURSOR_API_KEY` instead). Planner/reviewer can use a **fallback chain** (Gemini → Groq), but **GROQ alone does not run the default code/fix dispatch**.
+
+Configs that **omit** `stages.code` / `stages.fix` still use the engine default order **`cursor` → `gemini_cli`**. Without `CURSOR_API_KEY`, `cursor` is skipped and **`gemini_cli` uses `GEMINI_API_KEY`**.
 
 See [coder-providers-and-fallback.md](./coder-providers-and-fallback.md) for overrides.
 

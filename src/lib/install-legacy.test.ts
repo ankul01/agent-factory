@@ -30,7 +30,7 @@ function parseLegacyArgs(argv: string[]): LegacyArgs {
   let provider = "gemini";
   let model = "";
   let runtime = "none";
-  let refCli = "v1.0.1";
+  let refCli = "v1.1.0";
   let allowUnpinned = false;
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -82,10 +82,10 @@ fill_templates "${assets}" "${out}"`;
   return out;
 }
 
-function assertWorkflowPinsAtV101(repoRoot: string): void {
+function assertWorkflowPinsAtV110(repoRoot: string): void {
   for (const wf of WORKFLOW_FILES) {
     const content = readFileSync(join(repoRoot, ".github/workflows", wf), "utf8");
-    assert.match(content, /@v1\.0\.1/, wf);
+    assert.match(content, /@v1\.1\.0/, wf);
     assert.doesNotMatch(content, /@v1([^0-9.]|$)/, wf);
     assert.doesNotMatch(content, /vercel\.app/i, wf);
   }
@@ -137,10 +137,10 @@ test("--help marks deprecated pin flags", () => {
   assert.match(out, /Deprecated/i);
 });
 
-test("legacy install forms pin @v1.0.1 via verify/fill without vercel.app", () => {
+test("legacy install forms pin @v1.1.0 via verify/fill without vercel.app", () => {
   const forms: string[][] = [
-    ["--repo", "octo/demo", "--yes", "--placeholder-secret"],
-    ["--repo", "octo/demo", "--yes", "--key-env", "GEMINI_API_KEY"],
+    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--provider", "gemini"],
+    ["--repo", "octo/demo", "--yes", "--key-env", "GEMINI_API_KEY", "--provider", "gemini"],
     [
       "--repo",
       "octo/demo",
@@ -153,31 +153,33 @@ test("legacy install forms pin @v1.0.1 via verify/fill without vercel.app", () =
       "--runtime",
       "python312",
     ],
-    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--create"],
-    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--force"],
-    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--ref", "v1.0.1"],
+    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--create", "--provider", "gemini"],
+    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--force", "--provider", "gemini"],
+    ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--ref", "v1.0.1", "--provider", "gemini"],
   ];
   for (const args of forms) {
     const outDir = runStage3Fill(parseLegacyArgs(args));
-    assertWorkflowPinsAtV101(outDir);
+    assertWorkflowPinsAtV110(outDir);
     assertReviseFixGuardsAndCoderWrite(outDir);
     const config = readFileSync(join(outDir, ".agent-factory.yml"), "utf8");
     assert.doesNotMatch(config, /vercel\.app/i);
   }
 });
 
-test("deprecated --ref and --allow-unpinned warn before Stage 1 and still pin @v1.0.1", () => {
+test("deprecated --ref and --allow-unpinned warn before Stage 1 and still pin @v1.1.0", () => {
   const cases: string[][] = [
-    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--ref", "v1"],
-    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--ref", "v1.0.0"],
-    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--ref", "v2"],
-    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--ref", "main"],
+    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "v1"],
+    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "v1.0.0"],
+    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "v2"],
+    ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "main"],
     [
       "--dry-run",
       "--yes",
       "--repo",
       "octo/demo",
       "--placeholder-secret",
+      "--provider",
+      "gemini",
       "--allow-unpinned",
       "--ref",
       "main",
@@ -199,7 +201,7 @@ test("deprecated --ref and --allow-unpinned warn before Stage 1 and still pin @v
 
     const parsed = parseLegacyArgs(extra);
     const outDir = runStage3Fill(parsed);
-    assertWorkflowPinsAtV101(outDir);
+    assertWorkflowPinsAtV110(outDir);
   }
 });
 

@@ -2,8 +2,8 @@
 # Agent Factory Tier 1 installer — generated from providers.json (do not edit in production).
 set -eu
 
-PINNED_REF='v1.0.1'
-RELEASE_DOWNLOAD_BASE='https://github.com/ankul01/agent-factory/releases/download/v1.0.1'
+PINNED_REF='v1.1.0'
+RELEASE_DOWNLOAD_BASE='https://github.com/ankul01/agent-factory/releases/download/v1.1.0'
 LATEST_INSTALL_URL='https://github.com/ankul01/agent-factory/releases/latest/download/install.sh'
 VALID_PROVIDERS='gemini openai groq nvidia xai openrouter'
 DEFAULT_PROVIDER='gemini'
@@ -19,9 +19,9 @@ Usage:
 Options:
   --repo OWNER/REPO       Target repository (default: git remote origin, else prompt)
   --create                Create a new private repository with --repo name
-  --ref TAG               Deprecated: ignored; installer always pins v1.0.1
-  --allow-unpinned        Deprecated: ignored; installer always pins v1.0.1
-  --provider SLUG         LLM provider for plan/review (default: gemini)
+  --ref TAG               Deprecated: ignored; installer always pins v1.1.0
+  --allow-unpinned        Deprecated: ignored; installer always pins v1.1.0
+  --provider SLUG         LLM provider for plan/review (required unless prompted)
   --model PROVIDER/MODEL  Optional model override
   --runtime none|python312  pr-review runtime input (default: none)
   --key-env NAME          Read API key from env var (never pass key as argv)
@@ -90,8 +90,13 @@ digest_file() {
 download_release_asset() {
   asset="$1"
   dest="$2"
-  curl -fsSL --connect-timeout 15 --max-time 60 \
-    "${RELEASE_DOWNLOAD_BASE}/${asset}" -o "$dest"
+  if ! curl -fsSL --connect-timeout 15 --max-time 60 \
+    "${RELEASE_DOWNLOAD_BASE}/${asset}" -o "$dest"; then
+    if [ "$asset" = "qa-test.yml" ]; then
+      die "Pinned release $PINNED_REF is missing qa-test.yml. Publish that asset on the GitHub Release before installing."
+    fi
+    die "Failed to download $asset from ${RELEASE_DOWNLOAD_BASE}/${asset}"
+  fi
 }
 
 verify_assets() {
@@ -183,14 +188,10 @@ fill_templates() {
       fi
       ;;
   esac
-  if [ "$PROVIDER" = "gemini" ]; then
-    AF_CODE_FIX_STAGES='  code:
+  AF_CODE_FIX_STAGES='  code:
     provider: gemini_cli
   fix:
     provider: gemini_cli'
-  else
-    AF_CODE_FIX_STAGES=""
-  fi
   export AF_PROVIDER="$PROVIDER"
   export AF_MODEL="$resolved_model"
   export AF_WORKFLOW_REF="$PINNED_REF"
@@ -343,7 +344,8 @@ stage8_secret_notice() {
 
 REPO_FULL=""
 REF_CLI="$PINNED_REF"
-PROVIDER="$DEFAULT_PROVIDER"
+PROVIDER=""
+PROVIDER_EXPLICIT=false
 MODEL=""
 RUNTIME="none"
 KEY_ENV=""
@@ -377,6 +379,7 @@ while [ $# -gt 0 ]; do
     --provider)
       [ $# -ge 2 ] || die "Missing value for $1"
       PROVIDER=$2
+      PROVIDER_EXPLICIT=true
       shift 2
       ;;
     --model)
@@ -405,12 +408,23 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-validate_provider_or_exit
+if [ "$PROVIDER_EXPLICIT" = true ]; then
+  validate_provider_or_exit
+fi
 validate_ref_or_exit
 validate_model_or_exit
 validate_key_env_or_exit
 validate_runtime_or_exit
 print_deprecated_pin_warnings
+
+if [ -z "$PROVIDER" ]; then
+  if [ "$YES" = true ] || ! have_tty; then
+    die "Missing --provider. Valid providers: $VALID_PROVIDERS. Example: --provider gemini"
+  fi
+  printf 'LLM provider (one of: %s; example: %s): ' "$VALID_PROVIDERS" "$DEFAULT_PROVIDER" >/dev/tty
+  IFS= read -r PROVIDER </dev/tty || PROVIDER=""
+  validate_provider_or_exit
+fi
 
 fi
 
@@ -459,6 +473,8 @@ main() {
   fi
 
   SECRET_NAME=$(provider_secret_env)
+
+  stage8_coder_secret_hint
 
   log "Stage 3/8 — Download and verify templates (tag=$PINNED_REF provider=$PROVIDER)"
   TMPROOT=$(mktemp -d 2>/dev/null || mktemp -d -t af-tier1)

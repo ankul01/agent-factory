@@ -90,25 +90,37 @@ class CoderRouter:
             self._providers = providers
             return
 
-        def _build(name: str, model: str | None, timeout_sec: int | None) -> CoderProvider:
+        def _build(
+            name: str,
+            model: str | None,
+            model_params: list | None,
+            timeout_sec: int | None,
+        ) -> CoderProvider:
             cls = _PROVIDER_REGISTRY.get(name)
             if cls is None:
                 raise ValueError(f"Unknown coder provider: {name}")
+            param_dicts = (
+                [{"id": p.id, "value": p.value} for p in model_params]
+                if model_params
+                else None
+            )
+            if name == "cursor":
+                return cls(model=model, model_params=param_dicts, timeout_sec=timeout_sec)
             return cls(model=model, timeout_sec=timeout_sec)
 
         if routes is not None:
             self._providers = [
-                _build(r.provider, r.model, r.timeout_sec) for r in routes
+                _build(r.provider, r.model, r.model_params, r.timeout_sec) for r in routes
             ]
             return
         if candidates is not None:
-            self._providers = [_build(name, model, None) for name, model in candidates]
+            self._providers = [_build(name, model, None, None) for name, model in candidates]
             return
         if provider_names is not None:
             names = provider_names
         else:
             names = list(DEFAULT_ORDER)
-        self._providers = [_build(name, None, None) for name in names]
+        self._providers = [_build(name, None, None, None) for name in names]
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
@@ -155,7 +167,12 @@ class CoderRouter:
             else:
                 effective_model = None
 
-            ctx_with_model = {**ctx, "model": effective_model}
+            provider_params = getattr(provider, "model_params", None)
+            ctx_with_model = {
+                **ctx,
+                "model": effective_model,
+                "model_params": provider_params,
+            }
             route_timeout = getattr(provider, "route_timeout_sec", None)
             ctx_with_model["route_timeout_sec"] = route_timeout
 
@@ -187,7 +204,8 @@ class CoderRouter:
             if errors:
                 self.fallback_occurred = True
                 self.fallback_from = failed_providers[0] if failed_providers else None
-            return replace(result, model=effective_model)
+            resolved_model = result.model if result.model else effective_model
+            return replace(result, model=resolved_model)
 
         detail = "; ".join(errors) if errors else "no providers configured"
         if last_exc is not None:

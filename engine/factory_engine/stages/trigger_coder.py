@@ -20,6 +20,7 @@ from factory_engine.cursor.client import (
     CursorClient,
     CursorClientError,
 )
+from factory_engine.cursor.model_spec import parse_cursor_model
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
 from factory_engine.planning.dag import PlanManifest, PlanTask, load_plan_manifest_dict
@@ -634,15 +635,20 @@ def _dispatch_coder(
             http_client=http_client,
             base_url=CURSOR_AGENTS_URL,
         )
+        spec = (
+            parse_cursor_model(model.strip(), None)
+            if isinstance(model, str) and model.strip()
+            else None
+        )
         launch = client.launch_feature_agent(
             name=name,
             prompt=prompt,
             repo_url=repo_url,
             starting_ref=starting_ref,
-            model=model,
+            model=spec,
             auto_create_pr=True,
         )
-        legacy_model = model.strip() if isinstance(model, str) and model.strip() else None
+        legacy_model = spec.display_name() if spec else None
         return CoderResult(
             provider="cursor",
             agent_id=launch.agent_id,

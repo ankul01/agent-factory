@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from factory_engine.cursor.model_spec import CursorModelSpec, parse_cursor_model
+
 CURSOR_AGENTS_URL = "https://api.cursor.com/v1/agents"
 
 
@@ -22,6 +24,17 @@ class CursorLaunchResult:
     run_id: str | None
     tracking_url: str | None
     branch_name: str | None
+
+
+def _model_payload(model: str | CursorModelSpec | None) -> dict[str, Any] | None:
+    if model is None:
+        return None
+    if isinstance(model, CursorModelSpec):
+        return model.to_api_payload()
+    if isinstance(model, str) and model.strip():
+        spec = parse_cursor_model(model.strip())
+        return spec.to_api_payload() if spec else None
+    return None
 
 
 class CursorClient:
@@ -45,7 +58,7 @@ class CursorClient:
         prompt: str,
         repo_url: str,
         starting_ref: str,
-        model: str | None = None,
+        model: str | CursorModelSpec | None = None,
         auto_create_pr: bool = True,
     ) -> CursorLaunchResult:
         """Launch a Cursor Cloud Agent to implement a feature from `starting_ref`."""
@@ -56,8 +69,9 @@ class CursorClient:
             "repos": [{"url": repo_url, "startingRef": starting_ref}],
             "autoCreatePR": auto_create_pr,
         }
-        if model and model.strip():
-            payload["model"] = {"id": model.strip()}
+        model_obj = _model_payload(model)
+        if model_obj is not None:
+            payload["model"] = model_obj
         return self._post_agent(payload)
 
     def launch_pr_fix_agent(
@@ -66,7 +80,7 @@ class CursorClient:
         repo_url: str,
         pr_url: str,
         prompt: str,
-        model: str | None = None,
+        model: str | CursorModelSpec | None = None,
     ) -> CursorLaunchResult:
         """Launch a Cursor Cloud Agent targeting an existing PR branch."""
         payload: dict[str, Any] = {
@@ -77,8 +91,9 @@ class CursorClient:
             "workOnCurrentBranch": True,
             "autoCreatePR": False,
         }
-        if model and model.strip():
-            payload["model"] = {"id": model.strip()}
+        model_obj = _model_payload(model)
+        if model_obj is not None:
+            payload["model"] = model_obj
         return self._post_agent(payload)
 
     def _post_agent(self, payload: dict[str, Any]) -> CursorLaunchResult:

@@ -11,19 +11,28 @@ plan_dir: docs/plans
 stages:
   plan:
     provider: cursor
-    model: grok-4.7-medium
+    model: grok-4.7
+    model_params:
+      - id: reasoning_effort
+        value: medium
     fallback:
       - provider: groq
         model: openai/gpt-oss-120b
       - provider: gemini
   code:
     provider: cursor
-    model: grok-4.6-medium
+    model: grok-4.6
+    model_params:
+      - id: effort
+        value: medium
     fallback:
       - gemini_cli
   review:
     provider: cursor
-    model: grok-4.7-medium
+    model: grok-4.7
+    model_params:
+      - id: reasoning_effort
+        value: medium
     fallback:
       - provider: gemini
         model: gemini-4-hydrogen
@@ -33,6 +42,9 @@ stages:
         model: openai/gpt-oss-120b
   fix:
     provider: cursor
-    model: grok-4.6-medium
+    model: grok-4.6
+    model_params:
+      - id: effort
+        value: medium
     fallback:
       - gemini_cli

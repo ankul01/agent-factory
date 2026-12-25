@@ -1,0 +1,33 @@
+{
+  "plan_id": "20261225-124537-stop-silent-gemini-default-warn-non-gemi",
+  "slug": "stop-silent-gemini-default-warn-non-gemi",
+  "requirement": "Stop the silent Gemini installer default, warn non-Gemini users about coder keys before Stage 3, write explicit gemini_cli code/fix stages, and pin a new release tag that contains qa-test.yml and reusable-qa-test.yml.",
+  "tasks": [
+    {
+      "id": "task-installer-provider-and-release-pin",
+      "title": "Stop silent Gemini default and pin v1.1.0 installer assets",
+      "type": "general",
+      "description": "Require an explicit or TTY-prompted --provider in generated install.sh, fail non-interactive installs that omit it, print the non-Gemini coder-key note before Stage 3, write explicit gemini_cli code/fix stages for every provider, bump RELEASE_TAG to v1.1.0, fail closed if the pinned release lacks qa-test.yml, regenerate install.sh and release/tier1 assets, and update installer tests and Tier 1 docs. Do not create releases, move tags, edit workflows, engine, schema, proxy, or Tier 2 dashboard behavior.",
+      "depends_on": [],
+      "owned_paths": [
+        "src/lib/install-origin.ts",
+        "src/lib/generate-install-script.ts",
+        "src/lib/install.test.ts",
+        "src/lib/install-legacy.test.ts",
+        "install.sh",
+        "release/tier1/",
+        "docs/guides/tier1-github-only.md",
+        "README.md"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Committed install.sh matches generateInstallScript(), sh -n install.sh passes, and RELEASE_TAG/PINNED_REF are v1.1.0.",
+        "Dry-run for gemini, openai, groq, nvidia, xai, and openrouter exits 0 and prints the matching secret name.",
+        "Non-interactive install without --provider exits non-zero and lists valid slugs.",
+        "Non-Gemini fills write explicit gemini_cli code/fix stages and print the GEMINI_API_KEY or CURSOR_API_KEY note before Stage 3.",
+        "Filled callers pin @v1.1.0 including reusable-qa-test.yml@v1.1.0; SHA256SUMS lists qa-test.yml; the installer dies clearly if that asset is missing.",
+        "npm test, npx tsc --noEmit, npm run lint, and npm run build pass. The PR does not create releases or move tags."
+      ]
+    }
+  ]
+}

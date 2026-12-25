@@ -92,6 +92,47 @@ def resolve_approved_plan(
 CoderProviderName = Literal["cursor", "gemini_cli", "local_cli"]
 
 
+def _load_companion_plan_manifest(
+    full_plan_path: Path,
+    *,
+    pr_body: str = "",
+) -> PlanManifest | None:
+    """Load companion `<plan_id>.plan.json` when present and valid."""
+    manifest_path = full_plan_path.with_suffix(".plan.json")
+    if not manifest_path.is_file():
+        return None
+    markdown = full_plan_path.read_text(encoding="utf-8")
+    requirement_override = extract_requirement_text(markdown, pr_body)
+    parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("Companion plan manifest must be a JSON object.")
+    plan_id = full_plan_path.stem
+    slug = extract_slug_from_plan_id(plan_id)
+    return load_plan_manifest_dict(
+        parsed,
+        plan_id=plan_id,
+        slug=slug,
+        requirement=requirement_override,
+    )
+
+
+def _single_task_owned_paths_from_manifest(manifest: PlanManifest | None) -> list[str]:
+    if manifest is None or len(manifest.tasks) != 1:
+        return []
+    return [p for p in manifest.tasks[0].owned_paths if p and str(p).strip()]
+
+
+def _format_strict_scope_file_boundary(owned_paths: list[str]) -> str:
+    owned = ", ".join(owned_paths)
+    return (
+        "### Strict Scope & File Boundary\n"
+        f"- **Allowed paths (`owned_paths`):** {owned}\n"
+        "- Keep edits surgical and minimal; implement only what acceptance criteria require.\n"
+        "- Do not modify files outside these `owned_paths` unless strictly required by a "
+        "failing check or import; if you must, explain the exception in the PR description."
+    )
+
+
 def build_coder_prompt(
     plan_id: str,
     plan_path: str,
@@ -102,6 +143,9 @@ def build_coder_prompt(
     task: PlanTask | None = None,
     coder_provider: CoderProviderName = "cursor",
     target_dir: Path | None = None,
+    *,
+    full_plan_path: Path | None = None,
+    pr_body: str = "",
 ) -> str:
     """Construct the Cursor Cloud Agent implementation prompt (single or task-scoped)."""
     bundle = load_prompts(factory_dir, config.archetype, "coder")
@@ -151,14 +195,27 @@ def build_coder_prompt(
     if bundle.archetype_skill:
         parts.append(f"### Archetype Guidelines ({config.archetype})\n{bundle.archetype_skill}")
 
+    single_owned_paths: list[str] = []
+    if task is None and full_plan_path is not None:
+        try:
+            sidecar = _load_companion_plan_manifest(full_plan_path, pr_body=pr_body)
+            single_owned_paths = _single_task_owned_paths_from_manifest(sidecar)
+        except (OSError, ValueError, json.JSONDecodeError):
+            single_owned_paths = []
+
     primitives_block = ""
     if target_dir is not None:
         from factory_engine.primitives import render_primitives_context
 
-        if task is not None and task.owned_paths:
+        owned_for_primitives = (
+            list(task.owned_paths)
+            if task is not None and task.owned_paths
+            else single_owned_paths
+        )
+        if owned_for_primitives:
             primitives_block = render_primitives_context(
                 target_dir,
-                match_paths=list(task.owned_paths),
+                match_paths=owned_for_primitives,
                 match_mode="owned",
             )
         else:
@@ -185,10 +242,15 @@ def build_coder_prompt(
             "Actions without live cloud URLs."
         )
 
+    if task is None and single_owned_paths:
+        parts.append(_format_strict_scope_file_boundary(single_owned_paths))
+
     if task is not None:
         extra_skill_names: list[str] = []
         if task.type == "ui":
             extra_skill_names.append("frontend-ui")
+        if task.type == "engine":
+            extra_skill_names.append("engine-python")
         for skill_name in task.skills:
             if (
                 skill_name
@@ -224,23 +286,8 @@ def _load_plan_manifest_if_multi_task(
     pr_body: str = "",
 ) -> PlanManifest | None:
     """Load companion `<plan_id>.plan.json` if it exists and has > 1 task."""
-    manifest_path = full_plan_path.with_suffix(".plan.json")
-    if not manifest_path.is_file():
-        return None
-    markdown = full_plan_path.read_text(encoding="utf-8")
-    requirement_override = extract_requirement_text(markdown, pr_body)
-    parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(parsed, dict):
-        raise ValueError("Companion plan manifest must be a JSON object.")
-    plan_id = full_plan_path.stem
-    slug = extract_slug_from_plan_id(plan_id)
-    manifest = load_plan_manifest_dict(
-        parsed,
-        plan_id=plan_id,
-        slug=slug,
-        requirement=requirement_override,
-    )
-    if len(manifest.tasks) <= 1:
+    manifest = _load_companion_plan_manifest(full_plan_path, pr_body=pr_body)
+    if manifest is None or len(manifest.tasks) <= 1:
         return None
     return manifest
 
@@ -501,6 +548,8 @@ def run_trigger_coder(
         factory_dir=factory_path,
         coder_provider="cursor",
         target_dir=target_path,
+        full_plan_path=full_plan_path,
+        pr_body=pr_body,
     )
     prompt_text_gemini = build_coder_prompt(
         plan_id=plan_id,
@@ -511,6 +560,8 @@ def run_trigger_coder(
         factory_dir=factory_path,
         coder_provider="gemini_cli",
         target_dir=target_path,
+        full_plan_path=full_plan_path,
+        pr_body=pr_body,
     )
 
     if dry_run:

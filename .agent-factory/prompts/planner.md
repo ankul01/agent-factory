@@ -89,5 +89,6 @@ For multi-part requirements that can be cleanly decomposed into independent or s
 
 Rules for `plan-manifest`:
 - Valid `type` values: `"ui"`, `"api"`, `"db"`, `"engine"`, `"infra"`, `"general"`.
+- For tasks with `type: "engine"` (Python `engine/` work), set `"skills": ["engine-python"]` instead of defaulting to the repo archetype skill (e.g. do not use `fullstack-next` for engine-only tasks).
 - Keep `owned_paths` strictly disjoint across any tasks that can run in parallel (tasks without a dependency between them).
 - Ensure `depends_on` references only valid task `id`s and forms an acyclic DAG.

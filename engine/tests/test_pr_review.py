@@ -11,12 +11,14 @@ import respx
 
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
+from factory_engine.prompts.loader import load_skill
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
     _normalize_test_status,
     extract_changed_files_from_diff,
     extract_plan_reference,
     extract_review_metrics,
+    find_out_of_scope_files,
     find_protected_path_violations,
     format_review_comment,
     run_pr_review,
@@ -567,3 +569,121 @@ def test_run_pr_review_downgrades_empty_changes_requested(
     assert result.p0_count == 0
     assert result.p1_count == 0
     assert "downgraded to `PENDING`" in result.comment_body
+
+
+def test_find_out_of_scope_files_exact_prefix_glob_and_lockfiles() -> None:
+    owned = [
+        "engine/foo.py",
+        "src/components/",
+        "engine/tests/**",
+    ]
+    changed = [
+        "engine/foo.py",
+        "src/components/card.tsx",
+        "src/app/page.tsx",
+        "engine/tests/test_foo.py",
+        "package-lock.json",
+        "engine/uv.lock",
+    ]
+    out = find_out_of_scope_files(changed, owned)
+    assert out == ["src/app/page.tsx"]
+
+
+def test_find_out_of_scope_files_empty_owned_paths_is_noop() -> None:
+    assert find_out_of_scope_files(["src/a.ts"], []) == []
+    assert find_out_of_scope_files(["src/a.ts"], ["", "  "]) == []
+
+
+@respx.mock
+def test_run_pr_review_reports_out_of_scope_files_as_p1_non_blocking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    plan_rel = "docs/plans/20261225-owned.md"
+    plan_file = tmp_path / plan_rel
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\nOne file.", encoding="utf-8")
+    plan_file.with_suffix(".plan.json").write_text(
+        json.dumps(
+            {
+                "plan_id": "20261225-owned",
+                "slug": "owned",
+                "requirement": "Owned paths test",
+                "tasks": [
+                    {
+                        "id": "only",
+                        "title": "Only",
+                        "type": "general",
+                        "description": "Edit one file",
+                        "depends_on": [],
+                        "owned_paths": ["src/allowed.ts"],
+                        "skills": [],
+                        "acceptance_criteria": ["ok"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / "general.md").write_text("Rules.", encoding="utf-8")
+
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.get_pr_diff.return_value = (
+        "diff --git a/src/allowed.ts b/src/allowed.ts\n"
+        "+export const ok = true;\n"
+        "diff --git a/src/extra.ts b/src/extra.ts\n"
+        "+export const nope = true;\n"
+    )
+    gh.get_pull_request.return_value = {"body": f"Plan: `{plan_rel}`"}
+    gh.comment_on_pr.return_value = {
+        "html_url": "https://github.com/ankul01/task-manager/pull/20#issuecomment-1"
+    }
+
+    review_md = (
+        "## Automated Code Review Summary\n"
+        f"- **Approved Plan Checked:** {plan_rel}\n"
+        "- **Verdict:** `APPROVED`\n"
+    )
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": review_md}]}}]},
+        )
+    )
+
+    result = run_pr_review(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=20,
+        pr_body=f"Implements `{plan_rel}`",
+        github_client=gh,
+        llm_client=_reviewer_client(),
+    )
+
+    assert result.verdict == "APPROVED"
+    assert result.p1_count == 1
+    assert result.needs_fix is False
+    assert "### Scope Discipline ([P1] — Non-Blocking)" in result.comment_body
+    assert (
+        "[P1] Out-of-scope file modified outside plan owned_paths: `src/extra.ts`"
+        in result.comment_body
+    )
+
+
+def test_load_skill_engine_python_from_factory_dir() -> None:
+    factory_dir = Path(__file__).resolve().parents[2]
+    skill = load_skill(factory_dir, "engine-python")
+    assert skill is not None
+    assert "uv run ruff check" in skill
+    assert "engine-python" in skill or "Factory Engine" in skill

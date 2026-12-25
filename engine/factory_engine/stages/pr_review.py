@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -182,6 +183,86 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         i += 1
     parts.append("$")
     return re.compile("".join(parts))
+
+
+def _normalize_repo_path(path: str) -> str:
+    return path.replace("\\", "/").removeprefix("./")
+
+
+def _changed_file_is_lockfile(path: str) -> bool:
+    basename = _normalize_repo_path(path).rsplit("/", 1)[-1]
+    return basename in _LOCKFILE_NAMES
+
+
+def _file_matches_owned_path(file_path: str, owned_pattern: str) -> bool:
+    """Return whether `file_path` is allowed under an `owned_paths` entry."""
+    norm_file = _normalize_repo_path(file_path)
+    norm_owned = owned_pattern.strip().replace("\\", "/").removeprefix("./")
+    if not norm_owned:
+        return False
+    if norm_owned.endswith("/"):
+        prefix = norm_owned.rstrip("/")
+        return norm_file == prefix or norm_file.startswith(f"{prefix}/")
+    if "*" in norm_owned or "?" in norm_owned:
+        from factory_engine.primitives import compile_glob
+
+        if compile_glob(norm_owned).match(norm_file):
+            return True
+        return fnmatch.fnmatch(norm_file, norm_owned)
+    return norm_file == norm_owned.rstrip("/")
+
+
+def find_out_of_scope_files(
+    changed_files: list[str],
+    owned_paths: list[str],
+) -> list[str]:
+    """
+    Return changed files not covered by any `owned_paths` entry.
+
+    Supports exact paths, trailing-`/` directory prefixes, and globs (`fnmatch` / `**`).
+    Lockfiles such as `package-lock.json` and `uv.lock` are ignored.
+    """
+    cleaned_owned = [p.strip() for p in owned_paths if p and p.strip()]
+    if not cleaned_owned or not changed_files:
+        return []
+    out_of_scope: list[str] = []
+    seen: set[str] = set()
+    for raw_path in changed_files:
+        norm = _normalize_repo_path(raw_path)
+        if not norm or _changed_file_is_lockfile(norm):
+            continue
+        if any(_file_matches_owned_path(norm, pattern) for pattern in cleaned_owned):
+            continue
+        if norm not in seen:
+            seen.add(norm)
+            out_of_scope.append(norm)
+    return out_of_scope
+
+
+def _load_plan_owned_paths_from_sidecar(
+    target_dir: Path,
+    plan_rel_path: str | None,
+    *,
+    pr_body: str = "",
+) -> list[str]:
+    if not plan_rel_path:
+        return []
+    plan_file = (target_dir / plan_rel_path).resolve()
+    target_root = target_dir.resolve()
+    if not plan_file.is_relative_to(target_root) or not plan_file.is_file():
+        return []
+    from factory_engine.stages.trigger_coder import _load_companion_plan_manifest
+
+    try:
+        manifest = _load_companion_plan_manifest(plan_file, pr_body=pr_body)
+    except (OSError, ValueError):
+        return []
+    if manifest is None:
+        return []
+    owned: list[str] = []
+    for task in manifest.tasks:
+        owned.extend(task.owned_paths)
+    return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
 
 
 def find_protected_path_violations(
@@ -556,6 +637,25 @@ def run_pr_review(
         pr_config=config,
         base_ref=base_ref,
     )
+    plan_owned_paths = _load_plan_owned_paths_from_sidecar(
+        target_path,
+        plan_path,
+        pr_body=pr_body,
+    )
+    out_of_scope = find_out_of_scope_files(changed_files, plan_owned_paths)
+    if out_of_scope:
+        scope_lines = "\n".join(
+            f"- [P1] Out-of-scope file modified outside plan owned_paths: `{path}`"
+            for path in out_of_scope
+        )
+        scope_block = f"### Scope Discipline ([P1] — Non-Blocking)\n{scope_lines}\n\n"
+        comment_body = scope_block + comment_body
+        metrics = ReviewMetrics(
+            verdict=metrics.verdict,
+            p0_count=metrics.p0_count,
+            p1_count=metrics.p1_count + len(out_of_scope),
+        )
+
     violations = find_protected_path_violations(changed_files, trusted_protected_paths)
     if violations:
         violation_lines = "\n".join(f"- `{path}`" for path in violations)

@@ -1,0 +1,28 @@
+{
+  "plan_id": "20261225-105942-fix-plan-review-false-positive-path-find",
+  "slug": "fix-plan-review-false-positive-path-find",
+  "requirement": "Fix deterministic plan-review path parsing so slash-separated prose is not treated as a missing repository path, and record skipped plan-review telemetry as skipped with the skip reason instead of a successful empty LLM run.",
+  "tasks": [
+    {
+      "id": "task-plan-review-path-and-skip-telemetry",
+      "title": "Reject prose path false positives and mark skipped plan-review telemetry",
+      "type": "engine",
+      "description": "Tighten plan_review path extraction so slash prose is not a missing-path P1, keep genuine missing paths as P1, record _skip_result telemetry as skipped with the skip reason, and render skipped footer/step-summary text. Do not change prompts, verdict thresholds, protected-path rules, workflows, schema, proxy, or companion .plan.json validation.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/factory_engine/stages/plan_review.py",
+        "engine/factory_engine/llm/telemetry.py",
+        "engine/factory_engine/llm/client.py",
+        "engine/tests/test_plan_review.py",
+        "engine/tests/test_telemetry.py"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "Reproduction prose lines yield zero absent-from-the-trusted-base-tree findings.",
+        "Missing src/lib/status.ts and docs/plans/x.md still produce P1 findings.",
+        "Skipped plan review telemetry status is skipped and the footer/step summary show skipped with the reason, not none · 0.0s · 0 fallbacks.",
+        "cd engine && uv run ruff check . && uv run pytest -v passes."
+      ]
+    }
+  ]
+}

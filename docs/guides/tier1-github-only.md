@@ -133,7 +133,7 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
       startsWith(github.event.comment.body, '/revise')
     permissions:
       contents: write
@@ -170,14 +170,14 @@ on:
       - 'docs/plans/**'
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
   launch-cursor-coder:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@v1
     with:
@@ -250,7 +250,7 @@ on:
     types: [created]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
   issues: write
 
@@ -259,10 +259,10 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
       startsWith(github.event.comment.body, '/fix')
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       issues: write
     uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@v1
@@ -317,7 +317,7 @@ Local equivalent: `factory-engine plan --requirement "..."`.
 
 ### 2. Revise the draft plan (`/revise`)
 
-On the open **plan/** pull request, add a comment whose body **starts with** `/revise` (for example `/revise clarify error handling`). The comment must come from the **repository owner**, not a Bot account.
+On the open **plan/** pull request, add a comment whose body **starts with** `/revise` (for example `/revise clarify error handling`). The comment must come from an `OWNER`, `MEMBER`, or `COLLABORATOR`, not a Bot account.
 
 Local equivalent: `factory-engine revise --pr-number <n> --head-ref plan/<plan_id> --comment-body "/revise ..."`.
 
@@ -341,7 +341,7 @@ Local equivalent: `factory-engine qa-test --pr-number <n>`.
 
 ### 6. Fix loop (`/fix`)
 
-On the **feature** pull request (not a `plan/` head), add a comment whose body **starts with** `/fix`, from the **repository owner**, not a Bot. `/fix` does **not** run on branches whose head starts with `plan/`.
+On the **feature** pull request (not a `plan/` head), add a comment whose body **starts with** `/fix`, from an `OWNER`, `MEMBER`, or `COLLABORATOR`, not a Bot. `/fix` does **not** run on branches whose head starts with `plan/`.
 
 Local equivalent: `factory-engine fix-pr --pr-number <n> --head-ref <feature-branch>`.
 

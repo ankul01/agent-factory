@@ -10,7 +10,7 @@ jobs:
       github.event.pull_request.merged == true &&
       startsWith(github.event.pull_request.head.ref, 'plan/')
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@main
     with:

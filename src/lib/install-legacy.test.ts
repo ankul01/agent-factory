@@ -91,6 +91,23 @@ function assertWorkflowPinsAtV101(repoRoot: string): void {
   }
 }
 
+function assertReviseFixGuardsAndCoderWrite(repoRoot: string): void {
+  const association =
+    'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)';
+  const revise = readFileSync(join(repoRoot, ".github/workflows/planner-revise.yml"), "utf8");
+  const fix = readFileSync(join(repoRoot, ".github/workflows/code-fix.yml"), "utf8");
+  const trigger = readFileSync(join(repoRoot, ".github/workflows/trigger-coder.yml"), "utf8");
+  for (const content of [revise, fix]) {
+    assert.ok(content.includes(association));
+    const ifStart = content.indexOf("if:");
+    const permAfterIf = content.indexOf("permissions:", ifStart);
+    const ifBlock = content.slice(ifStart, permAfterIf === -1 ? undefined : permAfterIf);
+    assert.equal(ifBlock.includes("repository_owner"), false);
+  }
+  assert.ok(fix.includes("contents: write"));
+  assert.ok(trigger.includes("contents: write"));
+}
+
 function runInstallScript(args: string[]): { stdout: string; stderr: string; status: number } {
   const script = readFileSync(INSTALL, "utf8");
   const result = spawnSync("sh", ["-s", "--", ...args], {
@@ -143,6 +160,7 @@ test("legacy install forms pin @v1.0.1 via verify/fill without vercel.app", () =
   for (const args of forms) {
     const outDir = runStage3Fill(parseLegacyArgs(args));
     assertWorkflowPinsAtV101(outDir);
+    assertReviseFixGuardsAndCoderWrite(outDir);
     const config = readFileSync(join(outDir, ".agent-factory.yml"), "utf8");
     assert.doesNotMatch(config, /vercel\.app/i);
   }

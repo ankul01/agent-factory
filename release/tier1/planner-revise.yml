@@ -18,7 +18,7 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       github.event.sender.type != 'Bot' &&
-      github.actor == github.repository_owner &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
       startsWith(github.event.comment.body, '/revise')
     permissions:
       contents: write

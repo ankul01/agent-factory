@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAuthSession } from "@/lib/auth";
 import {
+  collaboratorPermissionAllowsPlanComments,
   fetchGithub,
+  fetchGithubCollaboratorPermission,
   fetchGithubPatLogin,
   patLoginTriggersPlanCommentWorkflows,
 } from "../_github";
@@ -63,14 +65,49 @@ export async function POST(request: Request) {
           { status: 502 },
         );
       }
-      if (
-        !patLoginResult.login ||
-        !patLoginTriggersPlanCommentWorkflows(patLoginResult.login, owner)
-      ) {
+      if (!patLoginResult.login) {
         return NextResponse.json(
           {
             error:
-              "This repository is not supported for revise/fix actions. The server GitHub token must belong to the repository owner so target workflows accept the issue comment.",
+              "This repository is not supported for revise/fix actions. The server GitHub token must have write, maintain, or admin permission on the repository so target workflows accept the issue comment.",
+          },
+          { status: 422 },
+        );
+      }
+
+      let allowed = patLoginTriggersPlanCommentWorkflows(
+        patLoginResult.login,
+        owner,
+      );
+      if (!allowed) {
+        const permResult = await fetchGithubCollaboratorPermission(
+          owner,
+          repo,
+          patLoginResult.login,
+        );
+        if (permResult.timedOut) {
+          return NextResponse.json(
+            { error: "GitHub request timed out" },
+            { status: 504 },
+          );
+        }
+        if (permResult.upstreamError) {
+          return NextResponse.json(
+            { error: "Failed to verify GitHub credentials" },
+            { status: 502 },
+          );
+        }
+        allowed =
+          !permResult.notAllowed &&
+          permResult.permission !== null &&
+          collaboratorPermissionAllowsPlanComments(permResult.permission);
+      }
+
+      if (!allowed) {
+        return NextResponse.json(
+          {
+            error:
+              "This repository is not supported for revise/fix actions. The server GitHub token must have write, maintain, or admin permission on the repository so target workflows accept the issue comment.",
           },
           { status: 422 },
         );

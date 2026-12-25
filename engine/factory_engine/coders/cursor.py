@@ -56,8 +56,6 @@ class CursorCloudCoder:
         spec: CursorModelSpec | None = None
         if isinstance(raw_model, str) and raw_model.strip():
             spec = parse_cursor_model(raw_model.strip(), model_params)
-        elif model_params:
-            spec = parse_cursor_model(None, model_params)
         attribution = spec.display_name() if spec else None
         mode = str(task_context.get("mode") or "feature")
         if mode == "fix":

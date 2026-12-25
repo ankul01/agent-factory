@@ -43,17 +43,14 @@ class CursorModelSpec:
             return self.id
         if self.id == "grok-4.6" and len(self.params) == 1 and self.params[0].id == "effort":
             return f"grok-4.6-{self.params[0].value}"
-        if self.id == "grok-4.7":
-            parts: list[str] = []
-            for p in self.params:
-                if p.id == "reasoning_effort":
-                    parts.append(p.value)
-                elif p.id == "context":
-                    parts.append(p.value)
-            if len(parts) == 1 and parts[0] in _EFFORT_LEVELS:
-                return f"grok-4.7-{parts[0]}"
-            if parts:
-                return f"{self.id}({','.join(f'{p.id}={p.value}' for p in self.params)})"
+        if self.id == "grok-4.7" and len(self.params) == 1:
+            p = self.params[0]
+            if p.id == "context" and p.value in _CONTEXT_LEVELS:
+                return f"grok-4.7-{p.value}"
+            if p.id == "reasoning_effort" and p.value in _EFFORT_LEVELS:
+                return f"grok-4.7-{p.value}"
+        if len(self.params) > 1:
+            return f"{self.id}({','.join(f'{p.id}={p.value}' for p in self.params)})"
         if len(self.params) == 1:
             p = self.params[0]
             if p.id in ("effort", "reasoning_effort", "context", "fast"):
@@ -113,9 +110,10 @@ def parse_cursor_model(
         return None
     trimmed = str(model).strip()
     explicit = _coerce_params(model_params)
-    if explicit:
-        return CursorModelSpec(trimmed, explicit)
     shorthand = _parse_grok_shorthand(trimmed)
+    base_id = shorthand.id if shorthand is not None else trimmed
+    if explicit:
+        return CursorModelSpec(base_id, explicit)
     if shorthand is not None:
         return shorthand
     return CursorModelSpec(trimmed)
@@ -125,8 +123,18 @@ def cursor_model_for_cli(
     model: str | None,
     model_params: Sequence[Mapping[str, Any]] | None = None,
 ) -> str | None:
-    """Model string for ``agent --model`` (falls back to base id when params are explicit)."""
-    spec = parse_cursor_model(model, model_params)
-    if spec is None:
+    """Model string for ``agent --model`` (never emits ``id(k=v,...)`` syntax)."""
+    if model is None or not str(model).strip():
         return None
-    return spec.display_name()
+    trimmed = str(model).strip()
+    explicit = _coerce_params(model_params)
+    if not explicit:
+        return trimmed
+    spec = parse_cursor_model(trimmed, model_params)
+    if spec is None:
+        return trimmed
+    has_fast_false = any(p.id == "fast" and p.value == "false" for p in spec.params)
+    display = spec.display_name()
+    if "(" in display or has_fast_false or len(spec.params) > 1:
+        return spec.id
+    return display

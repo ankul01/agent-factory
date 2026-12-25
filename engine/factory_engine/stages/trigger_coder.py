@@ -14,7 +14,12 @@ import httpx
 from factory_engine.coders import git_ops
 from factory_engine.coders.base import CoderResult, format_coder_model_used
 from factory_engine.coders.router import CoderRouter
-from factory_engine.config import FactoryConfig, load_config, resolve_coder_routes
+from factory_engine.config import (
+    FactoryConfig,
+    load_config,
+    model_params_as_dicts,
+    resolve_coder_routes,
+)
 from factory_engine.cursor.client import (
     CURSOR_AGENTS_URL,
     CursorClient,
@@ -316,8 +321,11 @@ def run_trigger_coder(
 
     gh_token = github_client.token if github_client is not None else ""
     stage_model = None
-    if config.stages and config.stages.code and config.stages.code.model:
-        stage_model = config.stages.code.model
+    stage_model_params: list[dict[str, str]] | None = None
+    if config.stages and config.stages.code:
+        if config.stages.code.model:
+            stage_model = config.stages.code.model
+        stage_model_params = model_params_as_dicts(config.stages.code.model_params)
     effective_cursor_model = stage_model or (cursor_model.strip() if cursor_model else "") or None
 
     router = coder_router
@@ -393,6 +401,7 @@ def run_trigger_coder(
                     repo_url=repo_url,
                     starting_ref=merge_sha,
                     model=effective_cursor_model,
+                    model_params=stage_model_params,
                     base_branch=base_branch,
                     plan_id=plan_id,
                     plan_path=rel_plan_path,
@@ -527,6 +536,7 @@ def run_trigger_coder(
             repo_url=repo_url,
             starting_ref=merge_sha,
             model=effective_cursor_model,
+            model_params=stage_model_params,
             base_branch=base_branch,
             plan_id=plan_id,
             plan_path=rel_plan_path,
@@ -614,6 +624,7 @@ def _dispatch_coder(
     repo_url: str,
     starting_ref: str,
     model: str | None,
+    model_params: list[dict[str, str]] | None,
     base_branch: str,
     plan_id: str,
     plan_path: str,
@@ -636,7 +647,7 @@ def _dispatch_coder(
             base_url=CURSOR_AGENTS_URL,
         )
         spec = (
-            parse_cursor_model(model.strip(), None)
+            parse_cursor_model(model.strip(), model_params)
             if isinstance(model, str) and model.strip()
             else None
         )

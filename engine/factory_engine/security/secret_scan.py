@@ -70,6 +70,13 @@ _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "http_authorization_header",
+        re.compile(
+            r"(?i)(authorization\s*:\s*(?:bearer|basic|token)\s+\S+"
+            r"|(?:authorization|bearer|x-access-token)[:\s]+\S+)"
+        ),
+    ),
 ]
 
 

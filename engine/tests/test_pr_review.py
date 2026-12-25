@@ -18,6 +18,7 @@ from factory_engine.prompts.loader import load_skill
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
     _file_matches_owned_path,
+    _git_ref_candidates,
     _load_plan_owned_paths_from_sidecar,
     _normalize_test_status,
     extract_changed_files_from_diff,
@@ -737,6 +738,69 @@ def test_load_plan_owned_paths_uses_trusted_base_not_pr_head_copy(tmp_path: Path
         base_ref="main",
     )
     assert owned == ["src/allowed.ts"]
+
+
+def test_git_ref_candidates_never_include_head() -> None:
+    assert "HEAD" not in _git_ref_candidates("main")
+    assert "HEAD" not in _git_ref_candidates(None)
+    assert "HEAD" not in _git_ref_candidates("HEAD")
+    assert "FETCH_HEAD" not in _git_ref_candidates("FETCH_HEAD")
+    assert _git_ref_candidates("main") == ["origin/main", "main"]
+    assert _git_ref_candidates("HEAD") == ["origin/main"]
+    assert _git_ref_candidates(None) == ["origin/main"]
+
+
+def test_load_plan_owned_paths_does_not_fall_back_to_untrusted_head(tmp_path: Path) -> None:
+    """Shallow PR-head checkout without main/origin/main must not read HEAD .plan.json."""
+    import json
+
+    plan_rel = "docs/plans/scope-head.md"
+    plan_file = tmp_path / plan_rel
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    sidecar = plan_file.with_suffix(".plan.json")
+    wide = {
+        "plan_id": "scope-head",
+        "slug": "head",
+        "requirement": "r",
+        "tasks": [
+            {
+                "id": "only",
+                "title": "Only",
+                "type": "general",
+                "description": "d",
+                "depends_on": [],
+                "owned_paths": ["**"],
+                "skills": [],
+                "acceptance_criteria": [],
+            }
+        ],
+    }
+    sidecar.write_text(json.dumps(wide), encoding="utf-8")
+
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-b", "pr-head"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "commit", "-m", "pr head widens owned_paths"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+    owned = _load_plan_owned_paths_from_sidecar(
+        tmp_path,
+        plan_rel,
+        base_ref="main",
+    )
+    assert owned == []
 
 
 @respx.mock

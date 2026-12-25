@@ -338,12 +338,17 @@ def _sanitize_plan_rel_path(plan_rel_path: str) -> str | None:
     return norm
 
 
+_UNTRUSTED_GIT_REFS = frozenset({"HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD"})
+
+
 def _git_ref_candidates(base_ref: str | None) -> list[str]:
+    """Trusted refs only: origin/<base_ref>, <base_ref>, origin/main. Never HEAD."""
     refs: list[str] = []
     if base_ref and base_ref.strip():
         clean = base_ref.strip()
-        refs.extend([f"origin/{clean}", clean])
-    refs.extend(["origin/main", "HEAD"])
+        if clean not in _UNTRUSTED_GIT_REFS and not clean.startswith("-"):
+            refs.extend([f"origin/{clean}", clean])
+    refs.append("origin/main")
     return list(dict.fromkeys(refs))
 
 
@@ -355,6 +360,7 @@ def _git_show_text(target_path: Path, git_spec: str) -> str | None:
             check=True,
             text=True,
             capture_output=True,
+            timeout=15,
         )
     except (subprocess.SubprocessError, OSError):
         return None

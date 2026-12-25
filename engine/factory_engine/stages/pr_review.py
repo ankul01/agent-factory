@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 
@@ -20,6 +21,7 @@ from factory_engine.llm.telemetry import (
     append_pr_telemetry_footer,
     build_stage_telemetry,
 )
+from factory_engine.planning.dag import PlanManifest, load_plan_manifest_dict
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.security.secret_scan import (
     format_secret_findings_block,
@@ -182,6 +184,274 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         i += 1
     parts.append("$")
     return re.compile("".join(parts))
+
+
+def _normalize_repo_path(path: str) -> str:
+    return path.replace("\\", "/").removeprefix("./")
+
+
+def _changed_file_is_lockfile(path: str) -> bool:
+    basename = _normalize_repo_path(path).rsplit("/", 1)[-1]
+    return basename in _LOCKFILE_NAMES
+
+
+def _file_matches_owned_path(file_path: str, owned_pattern: str) -> bool:
+    """Return whether `file_path` is allowed under an `owned_paths` entry."""
+    norm_file = _normalize_repo_path(file_path)
+    norm_owned = owned_pattern.strip().replace("\\", "/").removeprefix("./")
+    if not norm_owned:
+        return False
+    if norm_owned.endswith("/"):
+        prefix = norm_owned.rstrip("/")
+        return norm_file == prefix or norm_file.startswith(f"{prefix}/")
+    if "*" in norm_owned or "?" in norm_owned:
+        from factory_engine.primitives import compile_glob
+
+        return compile_glob(norm_owned).match(norm_file) is not None
+    return norm_file == norm_owned.rstrip("/")
+
+
+def find_out_of_scope_files(
+    changed_files: list[str],
+    owned_paths: list[str],
+) -> list[str]:
+    """
+    Return changed files not covered by any `owned_paths` entry.
+
+    Supports exact paths, trailing-`/` directory prefixes, and POSIX globs (`**`).
+    Lockfiles such as `package-lock.json` and `uv.lock` are ignored.
+    """
+    cleaned_owned = [p.strip() for p in owned_paths if p and p.strip()]
+    if not cleaned_owned or not changed_files:
+        return []
+    out_of_scope: list[str] = []
+    seen: set[str] = set()
+    for raw_path in changed_files:
+        norm = _normalize_repo_path(raw_path)
+        if not norm or _changed_file_is_lockfile(norm):
+            continue
+        if any(_file_matches_owned_path(norm, pattern) for pattern in cleaned_owned):
+            continue
+        if norm not in seen:
+            seen.add(norm)
+            out_of_scope.append(norm)
+    return out_of_scope
+
+
+_TASK_ID_IN_PR_TEXT_RE = re.compile(
+    r"Implement\s+\S+\s+\[([a-z][a-z0-9_-]*)\]",
+    re.IGNORECASE,
+)
+_BRANCH_TASK_HEX_SUFFIX_RE = re.compile(r"-[a-f0-9]{4,}$", re.IGNORECASE)
+
+
+def _union_all_task_owned_paths(manifest: PlanManifest) -> list[str]:
+    owned: list[str] = []
+    for task in manifest.tasks:
+        owned.extend(task.owned_paths)
+    return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
+
+
+def _task_marker_suffix_valid(tail: str, marker_end_index: int) -> bool:
+    rest = tail[marker_end_index:]
+    if not rest:
+        return True
+    return _BRANCH_TASK_HEX_SUFFIX_RE.fullmatch(rest) is not None
+
+
+def _extract_task_id_from_head_ref(
+    head_ref: str,
+    plan_id: str,
+    task_ids: list[str],
+) -> str | None:
+    """
+    Parse dispatched task id from feature/Cursor branch names.
+
+    Matches `<plan_id>-task-<task.id>` or `-task-<task.id>` (longest task id first),
+    optionally followed by a Cursor hex suffix such as `-c47b`.
+    """
+    tail = (head_ref or "").strip().split("/")[-1]
+    if not tail:
+        return None
+    tail_lower = tail.lower()
+    plan_lower = plan_id.strip().lower()
+    candidates = sorted({tid for tid in task_ids if tid}, key=len, reverse=True)
+    for task_id in candidates:
+        tid_lower = task_id.lower()
+        markers = (
+            f"{plan_lower}-task-{tid_lower}",
+            f"-task-{tid_lower}",
+            f"-{tid_lower}",
+        )
+        for marker in markers:
+            pos = tail_lower.rfind(marker)
+            if pos == -1:
+                continue
+            if _task_marker_suffix_valid(tail_lower, pos + len(marker)):
+                return task_id
+    return None
+
+
+def _extract_task_id_from_pr_text(*texts: str) -> str | None:
+    """Parse task id from Cursor dispatch titles like `Implement <plan> [task-ui]`."""
+    for text in texts:
+        match = _TASK_ID_IN_PR_TEXT_RE.search(text or "")
+        if match:
+            return match.group(1)
+    return None
+
+
+def resolve_plan_owned_paths_for_review(
+    manifest: PlanManifest,
+    *,
+    head_ref: str = "",
+    pr_body: str = "",
+    pr_title: str = "",
+) -> list[str]:
+    """
+    Return `owned_paths` for scope review, scoped to the dispatched task when possible.
+
+    Single-task manifests use that task's paths. Multi-task manifests match on branch
+    markers, PR title/body, then fall back to the union of all task `owned_paths`.
+    """
+    if not manifest.tasks:
+        return []
+    if len(manifest.tasks) == 1:
+        return [p.strip() for p in manifest.tasks[0].owned_paths if p and p.strip()]
+    task_ids = [task.id for task in manifest.tasks]
+    task_id = _extract_task_id_from_head_ref(
+        head_ref,
+        manifest.plan_id,
+        task_ids,
+    ) or _extract_task_id_from_pr_text(pr_title, pr_body)
+    if task_id:
+        for task in manifest.tasks:
+            if task.id == task_id:
+                return [p.strip() for p in task.owned_paths if p and p.strip()]
+    return _union_all_task_owned_paths(manifest)
+
+
+def _sanitize_plan_rel_path(plan_rel_path: str) -> str | None:
+    norm = plan_rel_path.replace("\\", "/").removeprefix("./").strip()
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
+        return None
+    return norm
+
+
+_UNTRUSTED_GIT_REFS = frozenset({"HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD"})
+
+
+def _git_ref_candidates(base_ref: str | None) -> list[str]:
+    """Trusted refs only: origin/<base_ref>, <base_ref>, origin/main. Never HEAD."""
+    refs: list[str] = []
+    if base_ref and base_ref.strip():
+        clean = base_ref.strip()
+        if clean not in _UNTRUSTED_GIT_REFS and not clean.startswith("-"):
+            refs.extend([f"origin/{clean}", clean])
+    refs.append("origin/main")
+    return list(dict.fromkeys(refs))
+
+
+def _git_show_text(target_path: Path, git_spec: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "show", git_spec],
+            cwd=target_path,
+            check=True,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return proc.stdout
+
+
+def _load_plan_manifest_from_trusted_ref(
+    target_path: Path,
+    plan_rel_path: str,
+    *,
+    base_ref: str | None,
+    pr_body: str,
+) -> PlanManifest | None:
+    """Load companion `.plan.json` from trusted base refs only (never PR-head working tree)."""
+    rel_md = _sanitize_plan_rel_path(plan_rel_path)
+    if not rel_md:
+        return None
+    rel_json = str(Path(rel_md).with_suffix(".plan.json")).replace("\\", "/")
+    plan_id = Path(rel_md).stem
+
+    parsed: dict[str, Any] | None = None
+    plan_md_text = ""
+    for ref in _git_ref_candidates(base_ref):
+        json_text = _git_show_text(target_path, f"{ref}:{rel_json}")
+        if not json_text:
+            continue
+        try:
+            loaded = json.loads(json_text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(loaded, dict):
+            continue
+        parsed = loaded
+        md_text = _git_show_text(target_path, f"{ref}:{rel_md}")
+        plan_md_text = md_text or ""
+        break
+
+    if parsed is None:
+        return None
+
+    from factory_engine.stages.plan_review import extract_requirement_text
+
+    requirement_override = extract_requirement_text(plan_md_text, pr_body)
+    slug = extract_slug_from_plan_id(plan_id)
+    try:
+        return load_plan_manifest_dict(
+            parsed,
+            plan_id=plan_id,
+            slug=slug,
+            requirement=requirement_override,
+        )
+    except (ValueError, TypeError):
+        return None
+
+
+def _load_plan_owned_paths_from_sidecar(
+    target_dir: Path,
+    plan_rel_path: str | None,
+    *,
+    pr_body: str = "",
+    head_ref: str = "",
+    pr_title: str = "",
+    base_ref: str | None = None,
+) -> list[str]:
+    if not plan_rel_path:
+        return []
+    target_root = target_dir.resolve()
+    rel_md = _sanitize_plan_rel_path(plan_rel_path)
+    if not rel_md:
+        return []
+    resolved_md = (target_root / rel_md).resolve()
+    if not resolved_md.is_relative_to(target_root):
+        return []
+
+    try:
+        manifest = _load_plan_manifest_from_trusted_ref(
+            target_root,
+            rel_md,
+            base_ref=base_ref,
+            pr_body=pr_body,
+        )
+    except OSError:
+        return []
+    if manifest is None:
+        return []
+    return resolve_plan_owned_paths_for_review(
+        manifest,
+        head_ref=head_ref,
+        pr_body=pr_body,
+        pr_title=pr_title,
+    )
 
 
 def find_protected_path_violations(
@@ -425,12 +695,16 @@ def run_pr_review(
             ),
         )
 
-    if not pr_body and gh.repo:
+    pr_title = ""
+    if gh.repo:
         try:
             pr_meta = gh.get_pull_request(pr_number)
-            pr_body = pr_meta.get("body") or ""
+            if not pr_body:
+                pr_body = pr_meta.get("body") or ""
+            pr_title = str(pr_meta.get("title") or "")
         except Exception:  # noqa: BLE001
-            pr_body = ""
+            if not pr_body:
+                pr_body = ""
 
     plan_path, plan_context = extract_plan_reference(
         pr_body=pr_body,
@@ -556,6 +830,28 @@ def run_pr_review(
         pr_config=config,
         base_ref=base_ref,
     )
+    plan_owned_paths = _load_plan_owned_paths_from_sidecar(
+        target_path,
+        plan_path,
+        pr_body=pr_body,
+        head_ref=head_ref,
+        pr_title=pr_title,
+        base_ref=base_ref,
+    )
+    out_of_scope = find_out_of_scope_files(changed_files, plan_owned_paths)
+    if out_of_scope:
+        scope_lines = "\n".join(
+            f"- [P1] Out-of-scope file modified outside plan owned_paths: `{path}`"
+            for path in out_of_scope
+        )
+        scope_block = f"### Scope Discipline ([P1] — Non-Blocking)\n{scope_lines}\n\n"
+        comment_body = scope_block + comment_body
+        metrics = ReviewMetrics(
+            verdict=metrics.verdict,
+            p0_count=metrics.p0_count,
+            p1_count=metrics.p1_count + len(out_of_scope),
+        )
+
     violations = find_protected_path_violations(changed_files, trusted_protected_paths)
     if violations:
         violation_lines = "\n".join(f"- `{path}`" for path in violations)

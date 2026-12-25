@@ -899,6 +899,83 @@ def test_run_trigger_coder_passes_stage_cli_timeout_when_fallback_env_set(
     assert seen["cli_timeout_sec"] == CODER_CLI_TIMEOUT_SEC_TRIGGER == 240
 
 
+def test_build_coder_prompt_injects_single_task_owned_paths_from_plan_json(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from factory_engine.config import FactoryConfig
+    from factory_engine.stages.trigger_coder import build_coder_prompt
+
+    plan_file = tmp_path / "docs" / "plans" / "20261225-scope.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\nImplement scope sample.", encoding="utf-8")
+    sidecar = plan_file.with_suffix(".plan.json")
+    sidecar.write_text(
+        json.dumps(
+            {
+                "plan_id": "20261225-scope",
+                "slug": "scope",
+                "requirement": "Scope sample",
+                "tasks": [
+                    {
+                        "id": "task-engine",
+                        "title": "Engine change",
+                        "type": "engine",
+                        "description": "Touch one module",
+                        "depends_on": [],
+                        "owned_paths": [
+                            "engine/factory_engine/stages/trigger_coder.py",
+                            "engine/tests/**",
+                        ],
+                        "skills": ["engine-python"],
+                        "acceptance_criteria": ["Tests pass"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    prompt = build_coder_prompt(
+        plan_id="20261225-scope",
+        plan_path="docs/plans/20261225-scope.md",
+        merge_commit_sha="cafebabe",
+        base_branch="main",
+        config=FactoryConfig(),
+        factory_dir=tmp_path,
+        target_dir=tmp_path,
+        full_plan_path=plan_file,
+    )
+
+    assert "### Strict Scope & File Boundary" in prompt
+    assert "engine/factory_engine/stages/trigger_coder.py" in prompt
+    assert "engine/tests/**" in prompt
+    assert "failing check or import" in prompt
+
+
+def test_build_coder_prompt_no_owned_paths_without_sidecar(tmp_path: Path) -> None:
+    from factory_engine.config import FactoryConfig
+    from factory_engine.stages.trigger_coder import build_coder_prompt
+
+    plan_file = tmp_path / "docs" / "plans" / "20261225-nosidecar.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\nNo sidecar.", encoding="utf-8")
+
+    prompt = build_coder_prompt(
+        plan_id="20261225-nosidecar",
+        plan_path="docs/plans/20261225-nosidecar.md",
+        merge_commit_sha="deadbeef",
+        base_branch="main",
+        config=FactoryConfig(),
+        factory_dir=tmp_path,
+        target_dir=tmp_path,
+        full_plan_path=plan_file,
+    )
+
+    assert "### Strict Scope & File Boundary" not in prompt
+
+
 def test_build_coder_prompt_preserves_prebound_branch(tmp_path: Path) -> None:
     from factory_engine.config import FactoryConfig
     from factory_engine.stages.trigger_coder import build_coder_prompt

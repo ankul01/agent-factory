@@ -24,7 +24,8 @@
         "Committed install.sh matches generateInstallScript(), sh -n install.sh passes, and RELEASE_TAG/PINNED_REF are v1.1.0.",
         "Dry-run for gemini, openai, groq, nvidia, xai, and openrouter exits 0 and prints the matching secret name.",
         "Non-interactive install without --provider exits non-zero and lists valid slugs.",
-        "Non-Gemini fills write explicit gemini_cli code/fix stages and print the GEMINI_API_KEY or CURSOR_API_KEY note before Stage 3.",
+        "Source-only fills for openai, groq, nvidia, xai, and openrouter write explicit gemini_cli code/fix stages and print the GEMINI_API_KEY or CURSOR_API_KEY note before Stage 3.",
+        "Unsafe --ref and --key-env still fail before any provider prompt; PTY prompt accepts a valid slug and rejects empty or invalid input.",
         "Filled callers pin @v1.1.0 including reusable-qa-test.yml@v1.1.0; SHA256SUMS lists qa-test.yml; the installer dies clearly if that asset is missing.",
         "npm test, npx tsc --noEmit, npm run lint, and npm run build pass. The PR does not create releases or move tags."
       ]

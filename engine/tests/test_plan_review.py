@@ -10,8 +10,15 @@ import httpx
 import pytest
 
 from factory_engine.cli import main
+from factory_engine.llm.telemetry import (
+    format_pr_telemetry_footer,
+    format_step_summary_markdown,
+)
 from factory_engine.stages.plan_review import (
     PLAN_STUB_MARKER,
+    _extract_paths_from_line,
+    _looks_like_repo_path,
+    _skip_result,
     compute_deterministic_findings,
     extract_requirement_text,
     run_plan_review,
@@ -233,6 +240,137 @@ def test_compute_missing_path_affirmative_and_non_goals() -> None:
     assert not any("src/lib/github.ts" in f.message for f in new_findings)
 
 
+def _absent_path_messages(findings: list) -> list[str]:
+    return [
+        f.message
+        for f in findings
+        if f.severity == "P1" and "absent from the trusted base tree" in f.message
+    ]
+
+
+def test_compute_prose_slash_tokens_are_not_missing_paths() -> None:
+    body = (
+        "## Scope\n"
+        "- Update the plan/code/review pipeline\n"
+        "- Support read/write access for the token\n"
+        "- Handle and/or, input/output, and CI/CD\n"
+    )
+    plan = _plan_markdown(extra_body=body)
+    findings = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md"],
+        requirement_text="req",
+    )
+    absent = _absent_path_messages(findings)
+    for token in ("plan/code/review", "read/write", "and/or", "input/output", "CI/CD"):
+        assert not any(token in msg for msg in absent)
+
+
+def test_compute_denylist_backticks_are_not_missing_paths() -> None:
+    body = (
+        "## Scope\n"
+        "Mention `and/or`, `read/write`, `input/output`, `plan/code/review`, and `CI/CD`.\n"
+    )
+    plan = _plan_markdown(extra_body=body)
+    findings = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md", "plan/readme.md"],
+        requirement_text="req",
+    )
+    absent = _absent_path_messages(findings)
+    for token in ("and/or", "read/write", "input/output", "plan/code/review", "CI/CD"):
+        assert not any(token in msg for msg in absent)
+
+
+def test_compute_missing_backticked_status_and_plan_paths() -> None:
+    body = "## Scope\nUpdate `src/lib/status.ts` and `docs/plans/x.md`.\n"
+    plan = _plan_markdown(extra_body=body)
+    missing = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md"],
+        requirement_text="req",
+    )
+    absent = _absent_path_messages(missing)
+    status_msg = "Proposed edit path `src/lib/status.ts` is absent from the trusted base tree."
+    plan_msg = "Proposed edit path `docs/plans/x.md` is absent from the trusted base tree."
+    assert sum(status_msg in m for m in absent) == 1
+    assert sum(plan_msg in m for m in absent) == 1
+
+    present = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md", "src/lib/status.ts", "docs/plans/x.md"],
+        requirement_text="req",
+    )
+    present_absent = _absent_path_messages(present)
+    assert not any("src/lib/status.ts" in m for m in present_absent)
+    assert not any("docs/plans/x.md" in m for m in present_absent)
+
+
+def test_compute_unbackticked_extension_path_still_missing() -> None:
+    body = "## Scope\nUpdate src/lib/github.ts for webhook handling.\n"
+    plan = _plan_markdown(extra_body=body)
+    findings = compute_deterministic_findings(
+        plan_text=plan,
+        changed_files=["docs/plans/20260101-test.md"],
+        plan_dir="docs/plans",
+        owned_paths=["src/app.ts"],
+        base_tree_files=["README.md"],
+        requirement_text="req",
+    )
+    absent = _absent_path_messages(findings)
+    assert sum("src/lib/github.ts" in m for m in absent) == 1
+
+
+def test_looks_like_repo_path_globs_and_agent_factory() -> None:
+    assert _looks_like_repo_path(".agent-factory.yml") is True
+    assert _looks_like_repo_path("src/lib/") is True
+    assert _looks_like_repo_path(".github/workflows/**") is True
+    assert _looks_like_repo_path("engine/tests/*") is True
+    assert _looks_like_repo_path("and/or", from_backticks=True) is False
+    extracted = _extract_paths_from_line(
+        "Touch `.github/workflows/**` and `.agent-factory.yml` plus src/db/schema.ts"
+    )
+    assert ".github/workflows/**" in extracted
+    assert ".agent-factory.yml" in extracted
+    assert "src/db/schema.ts" in extracted
+
+
+def test_skip_result_telemetry_is_skipped_with_reason() -> None:
+    reason = "head ref 'main' does not start with plan/"
+    result = _skip_result(7, reason)
+    assert result.skipped is True
+    assert result.verdict == "PENDING"
+    assert result.comment_body == ""
+    assert result.skip_reason == reason
+    telemetry = result.stage_telemetry
+    assert telemetry is not None
+    assert telemetry.status == "skipped"
+    assert telemetry.skip_reason == reason
+    assert telemetry.attempts == []
+
+    footer = format_pr_telemetry_footer(telemetry)
+    assert f"skipped · {reason}" in footer
+    assert "none · 0.0s · 0 fallbacks" not in footer
+
+    summary = format_step_summary_markdown(telemetry)
+    assert "**Status:** `skipped`" in summary
+    assert f"**Reason:** {reason}" in summary
+    assert "none · 0.0s · 0 fallbacks" not in summary
+    assert "Total latency" not in summary
+
+
 def test_compute_outside_plan_dir_and_companion_json(tmp_path: Path) -> None:
     plan = _plan_markdown()
     findings = compute_deterministic_findings(
@@ -272,6 +410,11 @@ def test_run_plan_review_skips_non_plan_head(head_ref: str, tmp_path: Path) -> N
         dry_run=True,
     )
     assert result.skipped
+    assert result.comment_body == ""
+    assert result.verdict == "PENDING"
+    assert result.stage_telemetry is not None
+    assert result.stage_telemetry.status == "skipped"
+    assert result.stage_telemetry.skip_reason == result.skip_reason
     gh.comment_on_pr.assert_not_called()
 
 

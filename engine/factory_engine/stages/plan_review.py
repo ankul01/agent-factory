@@ -69,6 +69,19 @@ _INLINE_PATH_RE = re.compile(
 )
 _BASE_REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _FENCE_LINE_RE = re.compile(r"^(```|~~~)")
+_KNOWN_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]+$")
+_PROSE_PATH_DENYLIST: frozenset[str] = frozenset(
+    {
+        "and/or",
+        "read/write",
+        "input/output",
+        "plan/code/review",
+        "ci/cd",
+        "on/off",
+        "yes/no",
+        "client/server",
+    }
+)
 
 _DEFAULT_PLAN_REVIEW_SYSTEM_PROMPT = """You are a staff software engineer reviewing a draft \
 implementation plan for an automated software factory.
@@ -382,7 +395,33 @@ def _normalize_repo_path_candidate(candidate: str) -> str:
     return candidate.strip().strip("*").rstrip(".,:").replace("\\", "/").removeprefix("./")
 
 
-def _looks_like_repo_path(candidate: str) -> bool:
+def _has_known_file_extension(path: str) -> bool:
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    return bool(_KNOWN_EXTENSION_RE.search(last))
+
+
+def _first_posix_segment(path: str) -> str:
+    norm = path.replace("\\", "/").removeprefix("./").strip("/")
+    if not norm:
+        return ""
+    return norm.split("/", 1)[0]
+
+
+def _top_level_names_from_tree(base_tree_files: list[str]) -> set[str]:
+    names: set[str] = set()
+    for path in base_tree_files:
+        segment = _first_posix_segment(path)
+        if segment:
+            names.add(segment)
+    return names
+
+
+def _looks_like_repo_path(
+    candidate: str,
+    *,
+    from_backticks: bool = False,
+    top_level_names: set[str] | None = None,
+) -> bool:
     cleaned = candidate.strip().strip("*").rstrip(".,;:")
     if not cleaned or "://" in cleaned or cleaned.startswith("http"):
         return False
@@ -393,9 +432,20 @@ def _looks_like_repo_path(candidate: str) -> bool:
         return True
     if "/" not in cleaned:
         return False
-    if cleaned.endswith("/**") or cleaned.endswith("/*"):
-        return True
-    return bool(re.match(r"^[a-zA-Z0-9._-]+/", cleaned))
+    if norm.casefold() in _PROSE_PATH_DENYLIST:
+        return False
+    if not re.match(r"^[a-zA-Z0-9._-]+/", cleaned):
+        return False
+    first_segment = _first_posix_segment(norm)
+    in_tree = bool(top_level_names) and first_segment in top_level_names
+    return (
+        from_backticks
+        or _has_known_file_extension(norm)
+        or cleaned.endswith("/")
+        or cleaned.endswith("/**")
+        or cleaned.endswith("/*")
+        or in_tree
+    )
 
 
 def _advance_fence_state(line: str, in_fence: bool) -> tuple[bool, bool]:
@@ -405,17 +455,31 @@ def _advance_fence_state(line: str, in_fence: bool) -> tuple[bool, bool]:
     return in_fence, False
 
 
-def _extract_paths_from_line(line: str) -> list[str]:
+def _extract_paths_from_line(
+    line: str,
+    *,
+    top_level_names: set[str] | None = None,
+) -> list[str]:
     paths: list[str] = []
     seen: set[str] = set()
     for match in _BACKTICK_PATH_RE.finditer(line):
         candidate = match.group(1).strip()
-        if _looks_like_repo_path(candidate) and candidate not in seen:
+        if (
+            _looks_like_repo_path(
+                candidate, from_backticks=True, top_level_names=top_level_names
+            )
+            and candidate not in seen
+        ):
             seen.add(candidate)
             paths.append(candidate.replace("\\", "/").removeprefix("./"))
     for match in _INLINE_PATH_RE.finditer(line):
         candidate = match.group(1).strip()
-        if _looks_like_repo_path(candidate) and candidate not in seen:
+        if (
+            _looks_like_repo_path(
+                candidate, from_backticks=False, top_level_names=top_level_names
+            )
+            and candidate not in seen
+        ):
             seen.add(candidate)
             paths.append(candidate.replace("\\", "/").removeprefix("./"))
     return paths
@@ -520,9 +584,10 @@ def compute_deterministic_findings(
             )
 
     base_set = {p.replace("\\", "/").removeprefix("./") for p in base_tree_files}
+    top_level_names = _top_level_names_from_tree(base_tree_files)
     for line in _in_scope_lines(plan_text):
         is_new = bool(_NEW_FILE_RE.search(line))
-        for path in _extract_paths_from_line(line):
+        for path in _extract_paths_from_line(line, top_level_names=top_level_names):
             prot_hits = find_protected_path_violations([path], protected_list)
             for violation in prot_hits:
                 findings.append(
@@ -535,7 +600,7 @@ def compute_deterministic_findings(
                 continue
             if path.endswith("/**") or path.endswith("/*"):
                 continue
-            if path not in base_set and _looks_like_repo_path(path):
+            if path not in base_set:
                 if not find_protected_path_violations([path], protected_list):
                     findings.append(
                         DeterministicFinding(
@@ -687,7 +752,11 @@ def _skip_result(pr_number: int, reason: str) -> PlanReviewResult:
         model_used=None,
         route_name=None,
         stage_telemetry=build_stage_telemetry(
-            "plan_review", [], wall_clock_ms=0, status_override="success"
+            "plan_review",
+            [],
+            wall_clock_ms=0,
+            status_override="skipped",
+            skip_reason=reason,
         ),
     )
 

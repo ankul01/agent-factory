@@ -136,6 +136,54 @@ def test_format_pr_telemetry_footer_labels() -> None:
     failed = telemetry.model_copy(update={"winning_model": None, "status": "failed"})
     assert "⚡ none ·" in format_pr_telemetry_footer(failed)
 
+    skipped = build_stage_telemetry(
+        "plan_review",
+        [],
+        wall_clock_ms=0,
+        status_override="skipped",
+        skip_reason="head ref 'main' does not start with plan/",
+    )
+    skipped_footer = format_pr_telemetry_footer(skipped)
+    assert "skipped · head ref 'main' does not start with plan/" in skipped_footer
+    assert "none · 0.0s · 0 fallbacks" not in skipped_footer
+    skipped_summary = format_step_summary_markdown(skipped)
+    assert "**Status:** `skipped`" in skipped_summary
+    assert "**Reason:** head ref 'main' does not start with plan/" in skipped_summary
+    assert "Total latency" not in skipped_summary
+
+    blank_skip = build_stage_telemetry(
+        "plan_review", [], wall_clock_ms=0, status_override="skipped"
+    )
+    assert "skipped · plan review skipped" in format_pr_telemetry_footer(blank_skip)
+
+
+def test_append_pr_telemetry_footer_detects_skipped_summary() -> None:
+    skipped = build_stage_telemetry(
+        "plan_review",
+        [],
+        wall_clock_ms=0,
+        status_override="skipped",
+        skip_reason="pull request diff is empty",
+    )
+    once = append_pr_telemetry_footer("body", skipped)
+    twice = append_pr_telemetry_footer(once, skipped)
+    assert once.count("<details>") == 1
+    assert twice == once
+
+
+def test_stage_telemetry_json_roundtrip_default_skip_reason() -> None:
+    stage = StageTelemetry(
+        stage="planner",
+        winning_model="m",
+        total_latency_ms=1,
+        fallback_count=0,
+        status="success",
+        attempts=[],
+    )
+    loaded = StageTelemetry.model_validate(stage.model_dump(mode="json"))
+    assert loaded.skip_reason is None
+    assert loaded.status == "success"
+
 
 def test_append_pr_telemetry_footer_idempotent() -> None:
     telemetry = build_stage_telemetry(

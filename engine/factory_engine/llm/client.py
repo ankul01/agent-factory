@@ -10,7 +10,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 
@@ -23,6 +23,7 @@ from factory_engine.llm.models import (
 )
 from factory_engine.llm.telemetry import (
     AttemptTrace,
+    StageStatus,
     StageTelemetry,
     build_stage_telemetry,
     sanitize_error_type,
@@ -345,7 +346,7 @@ class LLMClient:
         stage: str,
         *,
         schema_valid: bool | None = None,
-        status_override: Literal["success", "failed"] | None = None,
+        status_override: StageStatus | None = None,
     ) -> StageTelemetry:
         """Build ``StageTelemetry`` from the most recent ``generate`` invocation."""
         wall_ms: int | None = None

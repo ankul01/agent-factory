@@ -1,0 +1,74 @@
+name: QA Test
+
+on:
+  workflow_run:
+    workflows:
+      - "PR Tests and AI Code Review"
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/qa'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.meta.outputs.pr_number }}
+      skip: ${{ steps.meta.outputs.skip }}
+    steps:
+      - name: Resolve pull request number
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          SKIP=false
+          PR_NUMBER=""
+          if [ "$EVENT_NAME" = "issue_comment" ]; then
+            PR_NUMBER="$ISSUE_NUMBER"
+          else
+            if [[ "$WR_HEAD_BRANCH" == plan/* ]]; then
+              SKIP=true
+            fi
+            if [ -n "$WR_HEAD_SHA" ]; then
+              PR_NUMBER=$(gh api "repos/${GH_REPO}/commits/${WR_HEAD_SHA}/pulls" --jq '[.[] | select(.state == "open")][0].number // empty' || true)
+            fi
+          fi
+          if [ -z "$PR_NUMBER" ]; then
+            SKIP=true
+          fi
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+
+  qa-test:
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.pr_number != ''
+    concurrency:
+      group: qa-test-pr-${{ needs.resolve.outputs.pr_number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-qa-test.yml@main
+    with:
+      pr_number: "${{ needs.resolve.outputs.pr_number }}"
+      runtime: node22
+    secrets: inherit

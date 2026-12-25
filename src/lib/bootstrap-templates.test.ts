@@ -177,7 +177,7 @@ function assertNoGithubExpressionInRunBlocks(content: string, label: string): vo
 
 test("getBootstrapTemplates python-local returns twelve files including Python scaffold", () => {
   const templates = getBootstrapTemplates("python-local");
-  assert.equal(Object.keys(templates).length, 12);
+  assert.equal(Object.keys(templates).length, 13);
   assert.ok(templates[".agent-factory.yml"].includes("deploy_mode: local"));
   assert.ok(templates[".github/workflows/ci.yml"].includes("astral-sh/setup-uv"));
   assert.ok(templates[".github/workflows/ci.yml"].includes("uv sync --group dev"));
@@ -188,7 +188,7 @@ test("getBootstrapTemplates python-local returns twelve files including Python s
 
 test("getBootstrapTemplates generic-local returns nine files without ci.yml", () => {
   const templates = getBootstrapTemplates("generic-local");
-  assert.equal(Object.keys(templates).length, 9);
+  assert.equal(Object.keys(templates).length, 10);
   assert.equal(templates[".github/workflows/ci.yml"], undefined);
 });
 
@@ -308,6 +308,13 @@ test("bootstrap templates include SECURITY.md and generic PR template", () => {
     assert.equal(prTpl.includes("src/db/schema.ts"), false);
     assert.equal(prTpl.includes("engine/"), false);
   }
+});
+
+test("qa-test.yml serializes per-PR concurrency and filters open pulls", () => {
+  const content = getBootstrapTemplates("python-local")[".github/workflows/qa-test.yml"];
+  assert.ok(content.includes("group: qa-test-pr-${{ needs.resolve.outputs.pr_number }}"));
+  assert.ok(content.includes("cancel-in-progress: false"));
+  assert.ok(content.includes('[.[] | select(.state == "open")][0].number // empty'));
 });
 
 test("pr-review.yml triggers and python ci.yml is pull_request-only", () => {

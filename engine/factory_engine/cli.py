@@ -90,6 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("revise", "Revise an existing draft plan from PR feedback."),
         ("trigger-coder", "Trigger coding agent on an approved plan."),
         ("review", "Run automated AI code review on a pull request."),
+        ("qa-test", "Run native QA tests and security checks on a pull request."),
         ("review-plan", "Run automated AI review on a plan pull request."),
         ("fix-pr", "Dispatch Cursor Cloud Agent to fix an open pull request."),
         ("check-primitives", "Validate optional primitives.yaml and ADR numbering."),
@@ -103,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--stage",
                 required=True,
-                choices=("plan", "review", "code", "fix"),
+                choices=("plan", "review", "qa", "code", "fix"),
                 help="SDLC stage whose configured provider secret to validate.",
             )
             continue
@@ -236,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Use legacy Cursor client only (skip pluggable CoderRouter).",
             )
             _add_run_id_args(sub)
-        elif name in ("review", "review-plan"):
+        elif name in ("review", "review-plan", "qa-test"):
             sub.add_argument(
                 "--pr-number",
                 type=int,
@@ -273,9 +274,13 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--dry-run",
                 action="store_true",
-                help="Run review without posting PR comments or callbacks.",
+                help=(
+                    "Run QA without posting PR comments, labels, dispatch, or callbacks."
+                    if name == "qa-test"
+                    else "Run review without posting PR comments or callbacks."
+                ),
             )
-            if name == "review-plan":
+            if name in ("review-plan", "qa-test"):
                 sub.add_argument(
                     "--head-ref",
                     default=None,
@@ -285,6 +290,24 @@ def build_parser() -> argparse.ArgumentParser:
                     "--base-ref",
                     default=None,
                     help="PR base branch (defaults to BASE_REF env var).",
+                )
+            if name == "qa-test":
+                sub.add_argument(
+                    "--test-status",
+                    default=None,
+                    help=(
+                        "Precomputed QA command status from a secretless workflow step "
+                        "(PASSED, FAILED, PENDING). Defaults to QA_TEST_STATUS."
+                    ),
+                )
+                sub.add_argument(
+                    "--test-output-file",
+                    type=Path,
+                    default=None,
+                    help=(
+                        "Path to redacted QA command output written by a secretless "
+                        "workflow step (defaults to QA_TEST_OUTPUT_FILE)."
+                    ),
                 )
             _add_run_id_args(sub, include_requirement_id=True)
         elif name == "fix-pr":
@@ -537,6 +560,63 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             f"[factory-engine] review complete: pr=#{result.pr_number} "
             f"has_diff={result.has_diff} verdict={result.verdict} needs_fix={result.needs_fix}"
+        )
+        return 0
+
+    if args.command == "qa-test":
+        from factory_engine.stages.qa_test import (
+            QaTestResult,
+            _normalize_test_status,
+            _read_test_output_file,
+            run_qa_test,
+        )
+
+        raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
+        if not raw_pr:
+            parser.error(
+                "--pr-number or PR_NUMBER environment variable is required for 'qa-test'."
+            )
+        telemetry_holder: list[StageTelemetry] = []
+        result: QaTestResult | None = None
+        try:
+            output_path = args.test_output_file or os.environ.get("QA_TEST_OUTPUT_FILE")
+            result = run_qa_test(
+                target_dir=target_dir,
+                factory_dir=factory_dir,
+                pr_number=int(raw_pr),
+                pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
+                run_url=args.run_url or os.environ.get("RUN_URL", ""),
+                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                head_ref=(
+                    args.head_ref
+                    if args.head_ref is not None
+                    else os.environ.get("HEAD_REF", "")
+                ),
+                gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
+                requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
+                dry_run=args.dry_run,
+                base_ref=(
+                    args.base_ref
+                    if args.base_ref is not None
+                    else (os.environ.get("BASE_REF") or None)
+                ),
+                telemetry_holder=telemetry_holder,
+                precomputed_test_status=_normalize_test_status(
+                    args.test_status
+                    if args.test_status is not None
+                    else os.environ.get("QA_TEST_STATUS")
+                ),
+                precomputed_test_output=_read_test_output_file(output_path),
+            )
+        finally:
+            _publish_stage_telemetry(
+                result.stage_telemetry if result is not None else None,
+                telemetry_holder,
+            )
+        print(
+            f"[factory-engine] qa-test complete: pr=#{result.pr_number} "
+            f"verdict={result.verdict} attempt={result.attempt} "
+            f"security={result.security_status} skipped={result.skipped}"
         )
         return 0
 

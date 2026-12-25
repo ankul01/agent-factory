@@ -23,7 +23,7 @@ from factory_engine.llm.telemetry import AttemptTrace, StageTelemetry, build_sta
 
 logger = logging.getLogger(__name__)
 
-StageKind = Literal["plan", "review"]
+StageKind = Literal["plan", "review", "qa"]
 
 
 @dataclass
@@ -45,7 +45,12 @@ class StageLLMOutcome:
 
 
 def _profile_global_timeout(stage: StageKind) -> float:
-    key = "planner" if stage == "plan" else "reviewer"
+    if stage == "plan":
+        key = "planner"
+    elif stage == "qa":
+        key = "qa" if "qa" in DEFAULT_PROFILES_CONFIG.profiles else "reviewer"
+    else:
+        key = "reviewer"
     profile = DEFAULT_PROFILES_CONFIG.profiles[key]
     return profile.global_timeout_sec or DEFAULT_PROFILES_CONFIG.global_timeout_sec
 
@@ -190,7 +195,7 @@ def run_configured_llm_stage(
                         fallback_from=fallback_from,
                     )
                 )
-                if stage == "review" and tier + 1 < len(chain):
+                if stage in ("review", "qa") and tier + 1 < len(chain):
                     logger.warning(
                         "Cursor CLI auth failed on review stage; failing over to next route."
                     )

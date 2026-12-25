@@ -1,19 +1,20 @@
 # Agent Factory
 
-Agent Factory is a single-admin **control plane** (Next.js 16, Drizzle ORM, Neon Postgres, Tailwind v4) plus a Python **`factory-engine`** that drives plan → code → review → fix loops through reusable GitHub Actions workflows. A typical requirement flows: **Plan → Human Approve → Code → AI Review → Auto-Fix → Deploy** (or **Local** when the target repo uses `deploy_mode: local`).
+Agent Factory is a single-admin **control plane** (Next.js 16, Drizzle ORM, Neon Postgres, Tailwind v4) plus a Python **`factory-engine`** that drives plan → code → review → QA → fix loops through reusable GitHub Actions workflows. A typical requirement flows: **Plan → Human Approve → Code → AI Review → QA → Auto-Fix → Deploy** (or **Local** when the target repo uses `deploy_mode: local`). Humans always merge.
 
 ```mermaid
 flowchart LR
   Plan --> Approve[Human Approve]
   Approve --> Code
   Code --> Review[AI Review]
-  Review --> Fix[Auto-Fix]
+  Review --> QA
+  QA --> Fix[Auto-Fix]
   Fix --> Deploy
 ```
 
 | Tier | What you get | Time & cost |
 | --- | --- | --- |
-| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, and fix loop from GitHub Actions only; no Vercel app and no database. One-command install via `curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO` ([Tier 1 guide](docs/guides/tier1-github-only.md), [ADR-0004](docs/decisions/0004-no-fail-install-without-api-key.md)). | ~5 minutes. |
+| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, QA, and fix loop from GitHub Actions only; no Vercel app and no database. One-command install via `curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO` ([Tier 1 guide](docs/guides/tier1-github-only.md), [ADR-0004](docs/decisions/0004-no-fail-install-without-api-key.md)). | ~5 minutes. |
 | **Tier 2 — Control plane, $0** | Vercel Hobby dashboard, Neon free tier, same GitHub Actions engine. Secrets match [.env.example](.env.example). | ~10 minutes. |
 
 ## Prerequisites

@@ -14,7 +14,6 @@ from typing import Any
 
 from factory_engine.coders.base import CoderError
 from factory_engine.github.api import GitHubClient
-from factory_engine.stages.pr_review import find_protected_path_violations
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +172,8 @@ def enforce_protected_paths(
     *,
     provider: str,
 ) -> None:
+    from factory_engine.stages.pr_review import find_protected_path_violations  # noqa: PLC0415
+
     merged = list(dict.fromkeys([*protected_paths, *IMMUTABLE_PROTECTED]))
     violations = find_protected_path_violations(files, merged)
     if violations:

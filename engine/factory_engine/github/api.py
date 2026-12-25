@@ -6,6 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -112,6 +113,59 @@ class GitHubClient:
                 else:
                     break
         return comments
+
+    def add_labels(self, pr_number: int, labels: list[str]) -> dict[str, Any] | list[Any]:
+        """Add labels to a pull request (creates the association; labels must exist)."""
+        url = f"{self.base_url}/repos/{self.repo}/issues/{pr_number}/labels"
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
+            resp = client.post(url, json={"labels": labels}, headers=self._headers())
+            resp.raise_for_status()
+            return resp.json()
+
+    def remove_label(self, pr_number: int, label: str) -> None:
+        """Remove a label from a pull request. Missing labels are ignored (HTTP 404)."""
+        encoded = quote(label, safe="")
+        url = f"{self.base_url}/repos/{self.repo}/issues/{pr_number}/labels/{encoded}"
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
+            resp = client.delete(url, headers=self._headers())
+            if resp.status_code == 404:
+                return
+            resp.raise_for_status()
+
+    def ensure_label(
+        self,
+        name: str,
+        color: str = "ededed",
+        description: str = "",
+    ) -> None:
+        """Create a repository label if it does not already exist."""
+        url = f"{self.base_url}/repos/{self.repo}/labels"
+        payload = {"name": name, "color": color.lstrip("#"), "description": description}
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
+            resp = client.post(url, json=payload, headers=self._headers())
+            if resp.status_code in (409, 422):
+                return
+            resp.raise_for_status()
+
+    def dispatch_workflow(
+        self,
+        workflow_file: str,
+        inputs: dict[str, str] | None = None,
+        ref: str = "main",
+    ) -> None:
+        """Dispatch a workflow_dispatch event for ``workflow_file``."""
+        clean_file = workflow_file.strip().lstrip("/")
+        if not clean_file or "/" in clean_file.replace(".github/workflows/", "", 1):
+            if ".." in clean_file or clean_file.startswith("/"):
+                raise ValueError("Invalid workflow file name")
+        workflow_path = quote(clean_file, safe="._-")
+        url = f"{self.base_url}/repos/{self.repo}/actions/workflows/{workflow_path}/dispatches"
+        payload: dict[str, Any] = {"ref": ref}
+        if inputs:
+            payload["inputs"] = {str(k): str(v) for k, v in inputs.items()}
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_sec)) as client:
+            resp = client.post(url, json=payload, headers=self._headers())
+            resp.raise_for_status()
 
     def run_gh(
         self,

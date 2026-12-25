@@ -88,6 +88,50 @@ def _send_callback_request(
     return resp.json()
 
 
+def _resolve_qa_complete_url(callback_url: str | None) -> str:
+    url = (callback_url or os.environ.get("FACTORY_QA_CALLBACK_URL", "")).strip()
+    if url:
+        return url
+    orchestrator_url = os.environ.get("ORCHESTRATOR_URL", "").strip().rstrip("/")
+    if not orchestrator_url:
+        return ""
+    if orchestrator_url.endswith("/api/webhooks/qa-complete"):
+        return orchestrator_url
+    return f"{orchestrator_url}/api/webhooks/qa-complete"
+
+
+def post_qa_complete(
+    payload: dict[str, Any],
+    callback_url: str | None = None,
+    secret: str | None = None,
+    timeout_sec: float = 15.0,
+    http_client: httpx.Client | None = None,
+) -> dict[str, Any] | None:
+    """
+    POST QA results to ``/api/webhooks/qa-complete``.
+
+    Skips when URL or secret is unset. Treats JSON 404 as a skip (Tier 1).
+    """
+    url = _resolve_qa_complete_url(callback_url)
+    token = (secret or os.environ.get("ORCHESTRATOR_CALLBACK_SECRET", "")).strip()
+    if not url:
+        logger.info("qa-complete callback skipped: ORCHESTRATOR_URL is unset")
+        return None
+    if not token:
+        logger.info("qa-complete callback skipped: ORCHESTRATOR_CALLBACK_SECRET is unset")
+        return None
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+    }
+    if http_client is not None:
+        return _send_callback_request(http_client, url, payload, headers, timeout_sec)
+
+    with httpx.Client(timeout=httpx.Timeout(timeout_sec)) as client:
+        return _send_callback_request(client, url, payload, headers, timeout_sec)
+
+
 def post_workflow_callback(
     payload: CallbackPayload,
     callback_url: str | None = None,

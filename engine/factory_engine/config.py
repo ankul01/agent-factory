@@ -28,7 +28,7 @@ StageProviderLLM = Literal[
 ]
 StageProviderCoder = Literal["cursor", "gemini_cli", "custom_cli"]
 
-_LLM_STAGE_KEYS = frozenset({"plan", "review"})
+_LLM_STAGE_KEYS = frozenset({"plan", "review", "qa"})
 _CODER_STAGE_KEYS = frozenset({"code", "fix"})
 
 
@@ -109,6 +109,7 @@ class StagesConfig(BaseModel):
     code: StageRouteConfig | None = None
     review: StageRouteConfig | None = None
     fix: StageRouteConfig | None = None
+    qa: StageRouteConfig | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -119,7 +120,7 @@ class StagesConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_providers(self) -> StagesConfig:
-        for key in ("plan", "code", "review", "fix"):
+        for key in ("plan", "code", "review", "fix", "qa"):
             route = getattr(self, key, None)
             if route is None:
                 continue
@@ -138,6 +139,27 @@ class ResolvedStageRoute(BaseModel):
     http_route: RouteConfig | None = None
 
 
+class QaConfig(BaseModel):
+    """Optional QA stage knobs (``qa.*`` in ``.agent-factory.yml``)."""
+
+    enabled: bool = True
+    max_fix_attempts: int = 2
+    command: str | None = None
+
+    @field_validator("max_fix_attempts", mode="before")
+    @classmethod
+    def _coerce_max_fix_attempts(cls, value: object) -> object:
+        if isinstance(value, bool):
+            return 2
+        if isinstance(value, int):
+            return value if value >= 0 else 2
+        try:
+            parsed = int(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 2
+        return parsed if parsed >= 0 else 2
+
+
 class FactoryConfig(BaseModel):
     """Schema for `.agent-factory.yml` with safe defaults."""
 
@@ -152,6 +174,7 @@ class FactoryConfig(BaseModel):
     protected_paths: list[str] = Field(default_factory=lambda: [".github/workflows/**"])
     plan_dir: str = "docs/plans"
     stages: StagesConfig | None = None
+    qa: QaConfig = Field(default_factory=QaConfig)
 
     @model_validator(mode="after")
     def _normalize_empty_stages(self) -> FactoryConfig:
@@ -162,6 +185,7 @@ class FactoryConfig(BaseModel):
             and self.stages.code is None
             and self.stages.review is None
             and self.stages.fix is None
+            and self.stages.qa is None
         ):
             return self.model_copy(update={"stages": None})
         return self
@@ -186,17 +210,24 @@ def _validate_stage_provider(stage_key: str, provider: str) -> None:
 
 def resolve_llm_stage(
     config: FactoryConfig,
-    stage: Literal["plan", "review"],
+    stage: Literal["plan", "review", "qa"],
 ) -> list[ResolvedStageRoute]:
     """Return expanded LLM stage routes, or an empty list when ``stages`` is unset."""
     if config.stages is None:
         return []
-    stage_route = config.stages.plan if stage == "plan" else config.stages.review
+    if stage == "plan":
+        stage_route = config.stages.plan
+        profile_label: Literal["planner", "reviewer", "qa"] = "planner"
+    elif stage == "qa":
+        stage_route = config.stages.qa or config.stages.review
+        profile_label = "qa"
+    else:
+        stage_route = config.stages.review
+        profile_label = "reviewer"
     if stage_route is None:
         return []
     from factory_engine.stage_routing import expand_llm_stage_chain
 
-    profile_label = "planner" if stage == "plan" else "reviewer"
     return expand_llm_stage_chain(stage_route, profile_label=profile_label)
 
 

@@ -127,7 +127,7 @@ verify_assets() {
     die "sha256sum or shasum is required"
   fi
   [ -f "\$sums_path" ] || die "Missing SHA256SUMS file"
-  for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+  for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
     expected=""
     while IFS= read -r line || [ -n "\$line" ]; do
       hex=\$(printf '%s' "\$line" | awk '{print \$1}')
@@ -228,6 +228,7 @@ fill_templates() {
   fill_one_file "\${assets_dir}/planner-revise.yml" "\${out_root}/.github/workflows/planner-revise.yml"
   fill_one_file "\${assets_dir}/trigger-coder.yml" "\${out_root}/.github/workflows/trigger-coder.yml"
   fill_one_file "\${assets_dir}/pr-review.yml" "\${out_root}/.github/workflows/pr-review.yml"
+  fill_one_file "\${assets_dir}/qa-test.yml" "\${out_root}/.github/workflows/qa-test.yml"
   fill_one_file "\${assets_dir}/code-fix.yml" "\${out_root}/.github/workflows/code-fix.yml"
 }
 
@@ -483,16 +484,16 @@ main() {
 
   if [ "\$DRY_RUN" = true ]; then
     log "[dry-run] download \${RELEASE_DOWNLOAD_BASE}/SHA256SUMS"
-    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
       log "[dry-run] download \${RELEASE_DOWNLOAD_BASE}/\${asset}"
     done
-    for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
+    for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/qa-test.yml .github/workflows/code-fix.yml; do
       printf '' > "\$TMPROOT/\$rel"
     done
   else
     have_sha256_tool || die "sha256sum or shasum is required"
     download_release_asset "SHA256SUMS" "\$ASSET_DIR/SHA256SUMS"
-    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml trigger-coder.yml; do
+    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
       download_release_asset "\$asset" "\$ASSET_DIR/\$asset"
     done
     verify_assets "\$ASSET_DIR" "\$ASSET_DIR/SHA256SUMS"
@@ -525,7 +526,7 @@ main() {
     if [ "\$DRY_RUN" != true ]; then
       (cd "\$TARGET" && git checkout -B main)
     fi
-    for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
+    for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/qa-test.yml .github/workflows/code-fix.yml; do
       dest="\$TARGET/\$rel"
       mkdir -p "\$(dirname "\$dest")"
       if [ "\$DRY_RUN" = true ]; then
@@ -544,7 +545,7 @@ main() {
       log "[dry-run] create branch \$BRANCH and open PR"
     else
       (cd "\$TARGET" && git checkout -B "\$BRANCH")
-      for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/code-fix.yml; do
+      for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/qa-test.yml .github/workflows/code-fix.yml; do
         dest="\$TARGET/\$rel"
         if [ -f "\$dest" ] && [ "\$FORCE" != true ]; then
           log "skip existing \$rel (use --force to overwrite)"

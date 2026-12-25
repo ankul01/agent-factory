@@ -225,6 +225,36 @@ def test_redact_secret_patterns_replaces_matches() -> None:
     _assert_no_raw_secret(out, token)
 
 
+def test_redact_secret_patterns_redacts_authorization_headers() -> None:
+    bearer_tok = "super_secret_token_999"
+    standalone_tok = "another_secret_123"
+    x_access_tok = "tok_abc123"
+    basic_tok = "YmFzaWM5OTk="
+    token_scheme_tok = "legacy_token_abc"
+    raw_auth_tok = "naked_auth_tok"
+    blob = "\n".join(
+        [
+            f"Authorization: Bearer {bearer_tok}",
+            f"Bearer {standalone_tok}",
+            f"x-access-token: {x_access_tok}",
+            f"Authorization: Basic {basic_tok}",
+            f"Authorization: Token {token_scheme_tok}",
+            f"Authorization: {raw_auth_tok}",
+        ]
+    )
+    out = redact_secret_patterns(blob)
+    assert "[REDACTED:http_authorization_header]" in out
+    for secret in (
+        bearer_tok,
+        standalone_tok,
+        x_access_tok,
+        basic_tok,
+        token_scheme_tok,
+        raw_auth_tok,
+    ):
+        _assert_no_raw_secret(out, secret)
+
+
 @respx.mock
 def test_run_pr_review_blocks_leaked_credential_skips_llm(
     tmp_path: Path,

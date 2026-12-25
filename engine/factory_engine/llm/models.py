@@ -148,21 +148,24 @@ def _default_routes(
     ]
 
 
+_REVIEWER_PROFILE = ProfileRoutes(
+    routes=_default_routes(
+        8192,
+        gemini_timeout_sec=60.0,
+        gemini_retries=0,
+        gemini_flash_timeout_sec=45.0,
+        gemini_flash_retries=1,
+        gemini_flash_backoff_sec=5.0,
+    ),
+    global_timeout_sec=300.0,
+)
+
 DEFAULT_PROFILES_CONFIG = LLMProfilesConfig(
     global_timeout_sec=540.0,
     profiles={
         "planner": ProfileRoutes(routes=_default_routes(8192)),
-        "reviewer": ProfileRoutes(
-            routes=_default_routes(
-                8192,
-                gemini_timeout_sec=60.0,
-                gemini_retries=0,
-                gemini_flash_timeout_sec=45.0,
-                gemini_flash_retries=1,
-                gemini_flash_backoff_sec=5.0,
-            ),
-            global_timeout_sec=300.0,
-        ),
+        "reviewer": _REVIEWER_PROFILE,
+        "qa": _REVIEWER_PROFILE.model_copy(deep=True),
         "default": ProfileRoutes(routes=_default_routes(8192)),
     },
 )

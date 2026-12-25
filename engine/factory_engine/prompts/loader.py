@@ -32,7 +32,13 @@ def load_prompts(
     """
     base = Path(factory_dir)
     skill_text = _read_optional(base / "skills" / f"{archetype}.md")
-    stage_text = _read_optional(base / ".agent-factory" / "prompts" / f"{stage}.md")
+    override = _read_optional(base / ".agent-factory" / "prompts" / f"{stage}.md")
+    packaged = _read_optional(Path(__file__).resolve().parent / f"{stage}.md")
+    if not packaged:
+        packaged = _read_optional(
+            base / "engine" / "factory_engine" / "prompts" / f"{stage}.md"
+        )
+    stage_text = override or packaged
     return PromptBundle(archetype_skill=skill_text, stage_prompt=stage_text)
 
 

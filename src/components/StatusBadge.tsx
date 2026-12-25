@@ -23,6 +23,9 @@ const STATUS_STYLES: Record<string, string> = {
   PASSED: "bg-emerald-100 text-emerald-800 ring-emerald-300",
   CHANGES_REQUESTED: "bg-orange-100 text-orange-800 ring-orange-300",
   FAILED: "bg-rose-100 text-rose-800 ring-rose-300",
+  PASS: "bg-emerald-100 text-emerald-800 ring-emerald-300",
+  FLAGGED: "bg-amber-100 text-amber-800 ring-amber-300",
+  ESCALATED: "bg-rose-100 text-rose-800 ring-rose-300",
 };
 
 export function StatusBadge({ status, size = "sm" }: StatusBadgeProps) {

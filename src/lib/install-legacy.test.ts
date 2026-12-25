@@ -14,6 +14,7 @@ const WORKFLOW_FILES = [
   "planner-revise.yml",
   "trigger-coder.yml",
   "pr-review.yml",
+  "qa-test.yml",
   "code-fix.yml",
 ] as const;
 
@@ -55,6 +56,7 @@ function copyTier1AssetsTo(dir: string): void {
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
+    "qa-test.yml",
     "trigger-coder.yml",
     "SHA256SUMS",
   ]) {

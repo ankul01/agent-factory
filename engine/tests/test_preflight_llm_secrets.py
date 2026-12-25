@@ -23,6 +23,7 @@ REUSABLE_WITH_PREFLIGHT = (
     "reusable-planner-revise.yml",
     "reusable-plan-review.yml",
     "reusable-pr-review.yml",
+    "reusable-qa-test.yml",
     "reusable-trigger-coder.yml",
     "reusable-code-fix.yml",
 )

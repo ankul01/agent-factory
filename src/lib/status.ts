@@ -118,6 +118,15 @@ export function classifyWorkflowStage(workflowPath: string): WorkflowStage {
   }
 
   if (
+    filename === "qa-test.yml" ||
+    filename === "qa-test.yaml" ||
+    filename === "reusable-qa-test.yml" ||
+    filename === "reusable-qa-test.yaml"
+  ) {
+    return "ignored";
+  }
+
+  if (
     filename === "plan-review.yml" ||
     filename === "plan-review.yaml" ||
     filename === "reusable-plan-review.yml" ||

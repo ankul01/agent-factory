@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger(__name__)
 
 AttemptStatus = Literal["success", "error", "timeout", "rate_limited", "schema_error"]
-StageStatus = Literal["success", "failed"]
+StageStatus = Literal["success", "failed", "skipped"]
 StageName = Literal["planner", "planner_revise", "pr_review", "code_fix"]
 
 
@@ -40,6 +40,7 @@ class StageTelemetry(BaseModel):
     status: StageStatus
     attempts: list[AttemptTrace] = Field(default_factory=list)
     schema_valid: bool | None = None
+    skip_reason: str | None = None
 
 
 def sanitize_error_type(
@@ -68,6 +69,7 @@ def build_stage_telemetry(
     schema_valid: bool | None = None,
     status_override: StageStatus | None = None,
     wall_clock_ms: int | None = None,
+    skip_reason: str | None = None,
 ) -> StageTelemetry:
     """Aggregate per-attempt traces into stage-level telemetry."""
     if wall_clock_ms is not None:
@@ -96,11 +98,24 @@ def build_stage_telemetry(
         status=stage_status,
         attempts=list(attempts),
         schema_valid=schema_valid,
+        skip_reason=skip_reason,
     )
 
 
 def format_step_summary_markdown(telemetry: StageTelemetry) -> str:
     """Render a compact Markdown section for GitHub Actions step summary."""
+    if telemetry.status == "skipped":
+        reason = (telemetry.skip_reason or "").strip() or "plan review skipped"
+        return "\n".join(
+            [
+                f"## LLM Telemetry — `{telemetry.stage}`",
+                "",
+                "**Status:** `skipped`",
+                "",
+                f"**Reason:** {reason}",
+                "",
+            ]
+        )
     lines = [
         f"## LLM Telemetry — `{telemetry.stage}`",
         "",
@@ -158,10 +173,14 @@ def _fallback_label(count: int) -> str:
 
 def format_pr_telemetry_footer(telemetry: StageTelemetry) -> str:
     """Render a single collapsible HTML footer for PR / plan comments."""
-    model_label = telemetry.winning_model or "none"
-    seconds = telemetry.total_latency_ms / 1000.0
-    fb = _fallback_label(telemetry.fallback_count)
-    summary_line = f"⚡ {model_label} · {seconds:.1f}s · {fb}"
+    if telemetry.status == "skipped":
+        reason = (telemetry.skip_reason or "").strip() or "plan review skipped"
+        summary_line = f"skipped · {reason}"
+    else:
+        model_label = telemetry.winning_model or "none"
+        seconds = telemetry.total_latency_ms / 1000.0
+        fb = _fallback_label(telemetry.fallback_count)
+        summary_line = f"⚡ {model_label} · {seconds:.1f}s · {fb}"
     detail_rows: list[str] = []
     for attempt in telemetry.attempts:
         tok_in = str(attempt.tokens_in) if attempt.tokens_in is not None else "-"
@@ -182,7 +201,7 @@ def format_pr_telemetry_footer(telemetry: StageTelemetry) -> str:
     )
 
 
-_TELEMETRY_FOOTER_MARKER = "<details>\n<summary>⚡"
+_TELEMETRY_FOOTER_MARKER = "<details>\n<summary>"
 
 
 def append_pr_telemetry_footer(body: str, telemetry: StageTelemetry | None) -> str:

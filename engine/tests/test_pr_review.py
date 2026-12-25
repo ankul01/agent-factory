@@ -11,6 +11,7 @@ import respx
 
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
+from factory_engine.planning.dag import PlanManifest, PlanTask
 from factory_engine.prompts.loader import load_skill
 from factory_engine.stages.pr_review import (
     MAX_DIFF_CHARS,
@@ -21,6 +22,7 @@ from factory_engine.stages.pr_review import (
     find_out_of_scope_files,
     find_protected_path_violations,
     format_review_comment,
+    resolve_plan_owned_paths_for_review,
     run_pr_review,
     strip_lockfile_diffs,
     truncate_diff,
@@ -592,6 +594,41 @@ def test_find_out_of_scope_files_exact_prefix_glob_and_lockfiles() -> None:
 def test_find_out_of_scope_files_empty_owned_paths_is_noop() -> None:
     assert find_out_of_scope_files(["src/a.ts"], []) == []
     assert find_out_of_scope_files(["src/a.ts"], ["", "  "]) == []
+
+
+def test_resolve_plan_owned_paths_scopes_multi_task_to_dispatched_task() -> None:
+    manifest = PlanManifest(
+        plan_id="20261129-panel",
+        slug="panel",
+        requirement="panel",
+        tasks=[
+            PlanTask(
+                id="task-api",
+                title="API",
+                description="api",
+                owned_paths=["src/app/api/**"],
+            ),
+            PlanTask(
+                id="task-ui",
+                title="UI",
+                description="ui",
+                owned_paths=["src/components/**"],
+            ),
+        ],
+    )
+    api_paths = resolve_plan_owned_paths_for_review(
+        manifest,
+        head_ref="feature/20261129-040838-panel-task-task-api",
+    )
+    assert api_paths == ["src/app/api/**"]
+
+    ui_paths = resolve_plan_owned_paths_for_review(
+        manifest,
+        pr_body="Implement 20261129-040838-panel [task-ui]",
+    )
+    assert ui_paths == ["src/components/**"]
+
+    assert resolve_plan_owned_paths_for_review(manifest, head_ref="feature/20261129-panel") == []
 
 
 @respx.mock

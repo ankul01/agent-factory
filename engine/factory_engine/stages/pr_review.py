@@ -21,6 +21,7 @@ from factory_engine.llm.telemetry import (
     append_pr_telemetry_footer,
     build_stage_telemetry,
 )
+from factory_engine.planning.dag import PlanManifest
 from factory_engine.prompts.loader import load_prompts
 from factory_engine.security.secret_scan import (
     format_secret_findings_block,
@@ -239,11 +240,61 @@ def find_out_of_scope_files(
     return out_of_scope
 
 
+_TASK_BRANCH_TASK_ID_RE = re.compile(r"-task-([a-z0-9_-]+)$", re.IGNORECASE)
+_TASK_ID_IN_PR_BODY_RE = re.compile(
+    r"Implement\s+\S+\s+\[([a-z][a-z0-9_-]*)\]",
+    re.IGNORECASE,
+)
+
+
+def _extract_task_id_from_head_ref(head_ref: str) -> str | None:
+    """Parse task id from `feature/<plan_id>-task-<task_id>` branch names."""
+    tail = (head_ref or "").strip().split("/")[-1]
+    if not tail:
+        return None
+    match = _TASK_BRANCH_TASK_ID_RE.search(tail)
+    return match.group(1) if match else None
+
+
+def _extract_task_id_from_pr_text(pr_body: str) -> str | None:
+    """Parse task id from Cursor dispatch titles like `Implement <plan> [task-ui]`."""
+    match = _TASK_ID_IN_PR_BODY_RE.search(pr_body or "")
+    return match.group(1) if match else None
+
+
+def resolve_plan_owned_paths_for_review(
+    manifest: PlanManifest,
+    *,
+    head_ref: str = "",
+    pr_body: str = "",
+) -> list[str]:
+    """
+    Return `owned_paths` for scope review, scoped to the dispatched task when possible.
+
+    Single-task manifests use that task's paths. Multi-task manifests match on branch
+    suffix (`-task-<id>`) or PR title/body markers before falling back to no paths.
+    """
+    if not manifest.tasks:
+        return []
+    if len(manifest.tasks) == 1:
+        return [p.strip() for p in manifest.tasks[0].owned_paths if p and p.strip()]
+    task_id = _extract_task_id_from_head_ref(head_ref) or _extract_task_id_from_pr_text(
+        pr_body
+    )
+    if not task_id:
+        return []
+    for task in manifest.tasks:
+        if task.id == task_id:
+            return [p.strip() for p in task.owned_paths if p and p.strip()]
+    return []
+
+
 def _load_plan_owned_paths_from_sidecar(
     target_dir: Path,
     plan_rel_path: str | None,
     *,
     pr_body: str = "",
+    head_ref: str = "",
 ) -> list[str]:
     if not plan_rel_path:
         return []
@@ -259,10 +310,11 @@ def _load_plan_owned_paths_from_sidecar(
         return []
     if manifest is None:
         return []
-    owned: list[str] = []
-    for task in manifest.tasks:
-        owned.extend(task.owned_paths)
-    return list(dict.fromkeys(p.strip() for p in owned if p and p.strip()))
+    return resolve_plan_owned_paths_for_review(
+        manifest,
+        head_ref=head_ref,
+        pr_body=pr_body,
+    )
 
 
 def find_protected_path_violations(
@@ -641,6 +693,7 @@ def run_pr_review(
         target_path,
         plan_path,
         pr_body=pr_body,
+        head_ref=head_ref,
     )
     out_of_scope = find_out_of_scope_files(changed_files, plan_owned_paths)
     if out_of_scope:

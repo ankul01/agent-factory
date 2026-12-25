@@ -280,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
                     else "Run review without posting PR comments or callbacks."
                 ),
             )
-            if name == "review-plan":
+            if name in ("review-plan", "qa-test"):
                 sub.add_argument(
                     "--head-ref",
                     default=None,
@@ -290,6 +290,24 @@ def build_parser() -> argparse.ArgumentParser:
                     "--base-ref",
                     default=None,
                     help="PR base branch (defaults to BASE_REF env var).",
+                )
+            if name == "qa-test":
+                sub.add_argument(
+                    "--test-status",
+                    default=None,
+                    help=(
+                        "Precomputed QA command status from a secretless workflow step "
+                        "(PASSED, FAILED, PENDING). Defaults to QA_TEST_STATUS."
+                    ),
+                )
+                sub.add_argument(
+                    "--test-output-file",
+                    type=Path,
+                    default=None,
+                    help=(
+                        "Path to redacted QA command output written by a secretless "
+                        "workflow step (defaults to QA_TEST_OUTPUT_FILE)."
+                    ),
                 )
             _add_run_id_args(sub, include_requirement_id=True)
         elif name == "fix-pr":
@@ -546,7 +564,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "qa-test":
-        from factory_engine.stages.qa_test import QaTestResult, run_qa_test
+        from factory_engine.stages.qa_test import (
+            QaTestResult,
+            _normalize_test_status,
+            _read_test_output_file,
+            run_qa_test,
+        )
 
         raw_pr = args.pr_number or os.environ.get("PR_NUMBER", "").strip()
         if not raw_pr:
@@ -556,6 +579,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         telemetry_holder: list[StageTelemetry] = []
         result: QaTestResult | None = None
         try:
+            output_path = args.test_output_file or os.environ.get("QA_TEST_OUTPUT_FILE")
             result = run_qa_test(
                 target_dir=target_dir,
                 factory_dir=factory_dir,
@@ -563,11 +587,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pr_body=args.pr_body if args.pr_body is not None else os.environ.get("PR_BODY", ""),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
                 model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
-                head_ref=os.environ.get("HEAD_REF", ""),
+                head_ref=(
+                    args.head_ref
+                    if args.head_ref is not None
+                    else os.environ.get("HEAD_REF", "")
+                ),
                 gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
                 dry_run=args.dry_run,
+                base_ref=(
+                    args.base_ref
+                    if args.base_ref is not None
+                    else (os.environ.get("BASE_REF") or None)
+                ),
                 telemetry_holder=telemetry_holder,
+                precomputed_test_status=_normalize_test_status(
+                    args.test_status
+                    if args.test_status is not None
+                    else os.environ.get("QA_TEST_STATUS")
+                ),
+                precomputed_test_output=_read_test_output_file(output_path),
             )
         finally:
             _publish_stage_telemetry(

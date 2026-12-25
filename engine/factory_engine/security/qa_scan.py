@@ -27,7 +27,7 @@ _NEXT_PUBLIC_SECRET_RE = re.compile(
 )
 
 _EVAL_RE = re.compile(r"\beval\s*\(")
-_EXEC_RE = re.compile(r"\bexec\s*\(")
+_EXEC_RE = re.compile(r"(?:^|[^.\w])exec\s*\(")
 _OS_SYSTEM_RE = re.compile(r"\bos\.system\s*\(")
 _SUBPROCESS_SHELL_RE = re.compile(
     r"subprocess\.(?:run|Popen|call|check_call|check_output)\s*\([^)]*shell\s*=\s*True",

@@ -8,6 +8,7 @@ import { buildLocalTestCommand } from "@/lib/factory-config";
 import { CopyLocalTestCommand, DeployModeBadge } from "./CopyLocalTestCommand";
 import { FailedRequirementCell } from "./FailedRequirementCell";
 import { qaStatusDisplay } from "@/lib/qa-status";
+import { safeHttpUrl } from "@/components/console/presentation";
 import { StatusBadge } from "./StatusBadge";
 
 export function SyncRequirementButton({ requirementId }: { requirementId: string }) {
@@ -382,6 +383,8 @@ export function RequirementsTable({
                     if (qa.verdict === "—") {
                       return <span className="text-xs text-muted-foreground">—</span>;
                     }
+                    const qaCommentUrl = safeHttpUrl(req.latestQaRun?.commentUrl);
+                    const qaRunUrl = safeHttpUrl(req.latestQaRun?.ghRunUrl);
                     return (
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-1">
@@ -391,9 +394,9 @@ export function RequirementsTable({
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">
                           <span>{qa.attemptLabel}</span>
                           {qa.escalated ? <span>escalated</span> : null}
-                          {req.latestQaRun?.commentUrl ? (
+                          {qaCommentUrl ? (
                             <a
-                              href={req.latestQaRun.commentUrl}
+                              href={qaCommentUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="font-medium text-sky-700 hover:underline"
@@ -401,9 +404,9 @@ export function RequirementsTable({
                               Comment
                             </a>
                           ) : null}
-                          {req.latestQaRun?.ghRunUrl ? (
+                          {qaRunUrl ? (
                             <a
-                              href={req.latestQaRun.ghRunUrl}
+                              href={qaRunUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-muted-foreground hover:underline"

@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import yaml
 
-from factory_engine.config import FactoryConfig, QaConfig, load_config
+from factory_engine.config import FactoryConfig, QaConfig
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import post_qa_complete
 from factory_engine.llm.client import LLMClient, LLMError
@@ -30,6 +30,18 @@ from factory_engine.stages.pr_review import (
     extract_review_metrics,
     strip_lockfile_diffs,
     truncate_diff,
+)
+
+_BASE_REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+_NON_CREDENTIAL_FINDINGS = frozenset(
+    {
+        "eval_call",
+        "exec_call",
+        "os_system",
+        "subprocess_shell_true",
+        "sql_interpolation",
+        "webhook_auth_missing",
+    }
 )
 
 QaVerdict = Literal["PENDING", "PASSED", "FAILED", "ESCALATED"]
@@ -79,19 +91,26 @@ class QaTestResult:
     stage_telemetry: StageTelemetry | None = None
 
 
-def _load_trusted_config(
-    target_path: Path,
-    pr_config: FactoryConfig,
-    base_ref: str | None,
-) -> FactoryConfig:
-    refs_to_try: list[str] = []
+def _origin_config_specs(base_ref: str | None) -> list[str]:
+    specs: list[str] = []
     if base_ref and base_ref.strip():
         clean_ref = base_ref.strip()
-        refs_to_try.extend(
-            [f"origin/{clean_ref}:.agent-factory.yml", f"{clean_ref}:.agent-factory.yml"]
-        )
-    refs_to_try.extend(["origin/main:.agent-factory.yml", "HEAD:.agent-factory.yml"])
-    for git_spec in refs_to_try:
+        if _BASE_REF_RE.fullmatch(clean_ref):
+            origin_ref = clean_ref if clean_ref.startswith("origin/") else f"origin/{clean_ref}"
+            specs.append(f"{origin_ref}:.agent-factory.yml")
+    main_spec = "origin/main:.agent-factory.yml"
+    if main_spec not in specs:
+        specs.append(main_spec)
+    return specs
+
+
+def _load_trusted_config(target_path: Path, base_ref: str | None) -> FactoryConfig:
+    """Load `.agent-factory.yml` from origin/<base_ref> or origin/main only.
+
+    Never falls back to ``HEAD`` or the PR working tree. Missing config yields
+    language-agnostic ``FactoryConfig()`` defaults.
+    """
+    for git_spec in _origin_config_specs(base_ref):
         try:
             proc = subprocess.run(
                 ["git", "show", git_spec],
@@ -104,9 +123,30 @@ def _load_trusted_config(
             data = yaml.safe_load(proc.stdout)
             if isinstance(data, dict):
                 return FactoryConfig.model_validate(data)
-        except (subprocess.SubprocessError, ValueError, OSError):
+        except (subprocess.SubprocessError, ValueError, OSError, yaml.YAMLError):
             continue
-    return pr_config
+    return FactoryConfig()
+
+
+def _normalize_test_status(raw: str | None) -> QaTestStatus | None:
+    if raw is None:
+        return None
+    token = str(raw).strip().upper()
+    if not token:
+        return None
+    if token in ("PASSED", "FAILED", "PENDING"):
+        return token  # type: ignore[return-value]
+    return "PENDING"
+
+
+def _read_test_output_file(path: Path | str | None) -> str:
+    if path is None or str(path).strip() == "":
+        return ""
+    try:
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return redact_secret_patterns(raw[-8000:])
 
 
 def _run_qa_command(
@@ -277,12 +317,14 @@ def run_qa_test(
     base_ref: str | None = None,
     telemetry_holder: list[StageTelemetry] | None = None,
     command_runner: Any = None,
+    trusted_config: FactoryConfig | None = None,
+    precomputed_test_status: QaTestStatus | None = None,
+    precomputed_test_output: str | None = None,
 ) -> QaTestResult:
     """Execute the native QA stage for ``pr_number``."""
     target_path = Path(target_dir).resolve()
     factory_path = Path(factory_dir).resolve()
-    pr_config = load_config(target_path)
-    config = _load_trusted_config(target_path, pr_config, base_ref)
+    config = trusted_config or _load_trusted_config(target_path, base_ref)
     qa_cfg: QaConfig = config.qa
     gh = github_client or GitHubClient()
     llm = llm_client or LLMClient()
@@ -310,9 +352,11 @@ def run_qa_test(
         return result
 
     comments: list[dict[str, Any]] = []
+    history_unavailable = False
     try:
         comments = gh.list_pr_comments(pr_number)
     except Exception as exc:  # noqa: BLE001
+        history_unavailable = True
         print(f"[qa-test] Warning: list_pr_comments failed: {exc}")
 
     attempt, prior_dispatches = _qa_history(comments)
@@ -331,20 +375,33 @@ def run_qa_test(
         head_ref = str(pr_meta.get("head", {}).get("ref") or "")
 
     command = (qa_cfg.command or config.test_command or "").strip()
-    if command_runner is not None:
+    if precomputed_test_status is not None:
+        test_status = precomputed_test_status
+        test_output = redact_secret_patterns((precomputed_test_output or "")[-8000:])
+    elif command_runner is not None:
         test_status, test_output = command_runner(command, target_path, QA_COMMAND_TIMEOUT_SEC)
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
+        print(
+            "::notice::QA command was not provided by the secretless workflow step; "
+            "tests PENDING"
+        )
+        test_status, test_output = "PENDING", ""
     else:
         test_status, test_output = _run_qa_command(command, target_path)
 
     diff_text = ""
+    diff_unavailable = False
     try:
         diff_text = gh.get_pr_diff(pr_number)
     except Exception as exc:  # noqa: BLE001
+        diff_unavailable = True
         print(f"[qa-test] Warning: get_pr_diff failed: {exc}")
 
-    truncated = len(diff_text) > MAX_DIFF_CHARS
-    security_findings = scan_qa_security(diff_text)
-    security_status: QaSecurityStatus = "FLAGGED" if security_findings else "PASS"
+    truncated = bool(diff_text) and len(diff_text) > MAX_DIFF_CHARS
+    security_findings = scan_qa_security(diff_text) if not diff_unavailable else []
+    security_status: QaSecurityStatus = (
+        "PENDING" if diff_unavailable else ("FLAGGED" if security_findings else "PASS")
+    )
     security_p0 = len(security_findings)
 
     plan_path, plan_context = extract_plan_reference(
@@ -363,13 +420,19 @@ def run_qa_test(
         )
 
     cleaned_diff = strip_lockfile_diffs(diff_text)
-    diff_for_llm = truncate_diff(cleaned_diff or "(empty diff)")
+    diff_for_llm = redact_qa_text(truncate_diff(cleaned_diff or "(empty diff)"))
+    plan_context_llm = redact_qa_text(plan_context)
+    plan_json_llm = redact_qa_text(plan_json)
+    test_output_llm = redact_qa_text(test_output)
     user_prompt = (
-        f"{plan_context}\n\n"
-        f"{plan_json and ('### Plan JSON\n' + plan_json + chr(10)) or ''}"
+        f"{plan_context_llm}\n\n"
+        f"{plan_json_llm and ('### Plan JSON\n' + plan_json_llm + chr(10)) or ''}"
         f"### Test status\n`{test_status}`\n\n"
-        f"### Test output\n```\n{test_output or '(no output)'}\n```\n\n"
+        f"### Test output\n```\n{test_output_llm or '(no output)'}\n```\n\n"
         f"### Pull Request Diff\n```diff\n{diff_for_llm}\n```\n"
+    )
+    skip_llm = diff_unavailable or any(
+        finding.pattern_name not in _NON_CREDENTIAL_FINDINGS for finding in security_findings
     )
 
     review_text: str | None = None
@@ -380,40 +443,46 @@ def run_qa_test(
     llm_p0 = 0
     llm_p1 = 0
 
-    try:
-        from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
-
-        staged = run_configured_llm_stage(
-            config=config,
-            stage="qa",
-            llm=llm,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            telemetry_stage_name="qa_test",
-            model_override=model_override or None,
+    if skip_llm:
+        print(
+            "[qa-test] Skipping external LLM "
+            "(credential findings present or pull-request diff unavailable)"
         )
-        if staged is not None:
-            review_text = staged.text
-            model_used = staged.model
-            route_name = staged.route_name
-            telemetry = staged.stage_telemetry
-        else:
-            response = llm.generate(
-                profile="qa",
+    else:
+        try:
+            from factory_engine.llm.stage_orchestrator import run_configured_llm_stage
+
+            staged = run_configured_llm_stage(
+                config=config,
+                stage="qa",
+                llm=llm,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
+                telemetry_stage_name="qa_test",
                 model_override=model_override or None,
             )
-            review_text = response.text
-            model_used = response.model
-            route_name = response.route_name
-            telemetry = llm.build_stage_telemetry("qa_test")
-        if review_text:
-            llm_verdict, llm_security, llm_p0, llm_p1 = _parse_qa_llm_verdict(review_text)
-    except LLMError as exc:
-        telemetry = llm.build_stage_telemetry("qa_test", status_override="failed")
-        print(f"[qa-test] LLM waterfall failed; fail-closed: {exc}")
-        llm_verdict = "PENDING"
+            if staged is not None:
+                review_text = staged.text
+                model_used = staged.model
+                route_name = staged.route_name
+                telemetry = staged.stage_telemetry
+            else:
+                response = llm.generate(
+                    profile="qa",
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    model_override=model_override or None,
+                )
+                review_text = response.text
+                model_used = response.model
+                route_name = response.route_name
+                telemetry = llm.build_stage_telemetry("qa_test")
+            if review_text:
+                llm_verdict, llm_security, llm_p0, llm_p1 = _parse_qa_llm_verdict(review_text)
+        except LLMError as exc:
+            telemetry = llm.build_stage_telemetry("qa_test", status_override="failed")
+            print(f"[qa-test] LLM waterfall failed; fail-closed: {exc}")
+            llm_verdict = "PENDING"
 
     if telemetry_holder is not None:
         telemetry_holder.append(telemetry)
@@ -434,17 +503,26 @@ def run_qa_test(
     if truncated and verdict == "PASSED":
         verdict = "PENDING"
     if p0_count > 0 or p1_count > 0 or security_status == "FLAGGED":
-        if verdict == "PASSED":
+        if verdict in ("PASSED", "PENDING"):
             verdict = "FAILED"
     if review_verdict != "APPROVED" and verdict == "PASSED":
         verdict = "PENDING"
     if not review_text and verdict == "PASSED":
         verdict = "PENDING"
+    if history_unavailable or diff_unavailable:
+        verdict = "PENDING"
+        if diff_unavailable:
+            security_status = "PENDING"
 
     dispatched_fix = False
     dispatch_marker = ""
     escalate_note = ""
-    if verdict == "FAILED" and prior_dispatches >= max_fixes:
+    can_dispatch = (
+        verdict == "FAILED"
+        and not history_unavailable
+        and not diff_unavailable
+    )
+    if can_dispatch and prior_dispatches >= max_fixes:
         verdict = "ESCALATED"
         owner = gh.repo.split("/", 1)[0] if "/" in gh.repo else "owner"
         author = str((pr_meta.get("user") or {}).get("login") or "author")
@@ -452,9 +530,8 @@ def run_qa_test(
             f"\n\nQA auto-fix exhausted ({prior_dispatches}/{max_fixes} `code-fix.yml` "
             f"dispatches). Tagging @{owner} @{author} for human review.\n"
         )
-    elif verdict == "FAILED" and prior_dispatches < max_fixes:
+    elif can_dispatch and prior_dispatches < max_fixes:
         fix_n = prior_dispatches + 1
-        dispatch_marker = f"<!-- agent-factory:qa-fix-dispatch attempt={fix_n}/{max_fixes} -->\n"
         if not dry_run:
             feedback = redact_qa_text(
                 "QA FAILED. Failing tests / repro / security findings:\n\n"
@@ -473,10 +550,16 @@ def run_qa_test(
                     ref=resolved_base or "main",
                 )
                 dispatched_fix = True
+                dispatch_marker = (
+                    f"<!-- agent-factory:qa-fix-dispatch attempt={fix_n}/{max_fixes} -->\n"
+                )
             except Exception as exc:  # noqa: BLE001
                 print(f"[qa-test] Warning: dispatch_workflow failed: {exc}")
         else:
             dispatched_fix = True
+            dispatch_marker = (
+                f"<!-- agent-factory:qa-fix-dispatch attempt={fix_n}/{max_fixes} -->\n"
+            )
 
     marker = f"<!-- agent-factory:qa attempt={attempt} verdict={verdict} -->"
     effective_run_url = run_url or _default_run_url()
@@ -568,11 +651,10 @@ def _send_qa_callback(
 ) -> None:
     if "/" not in gh.repo:
         return
-    from factory_engine.stages.planner_revise import extract_slug_from_plan_id
+    from factory_engine.stages.code_fix import slug_from_fix_head_ref
 
     owner, repo_name = gh.repo.split("/", 1)
-    raw_tail = head_ref.split("/", 1)[-1]
-    slug = extract_slug_from_plan_id(raw_tail) if raw_tail else f"pr-{pr_number}"
+    slug = slug_from_fix_head_ref(head_ref, pr_number) if head_ref.strip() else f"pr-{pr_number}"
     run_id = (gh_run_id or "").strip()
     if not run_id:
         return

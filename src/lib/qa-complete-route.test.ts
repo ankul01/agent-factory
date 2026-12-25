@@ -165,3 +165,69 @@ test("POST /api/webhooks/qa-complete upserts once for duplicate ghRunId and 404s
     setQaCompleteGetDbForTests(null);
   }
 });
+
+test("POST /api/webhooks/qa-complete matches coding task by prNumber when slug mismatches", async () => {
+  process.env.ORCHESTRATOR_CALLBACK_SECRET = SECRET;
+  let phase = 0;
+  const inserts: unknown[] = [];
+  const db = {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => {
+            phase += 1;
+            if (phase === 1) {
+              return [{ id: REQ_ID, projectId: 1, slug: "add-native-qa", status: "IN_REVIEW" }];
+            }
+            if (phase === 2) {
+              return [];
+            }
+            if (phase === 3) {
+              return [
+                {
+                  id: TASK_ID,
+                  requirementId: REQ_ID,
+                  featureSlug: "add-native-qa",
+                  prNumber: 9,
+                },
+              ];
+            }
+            return [];
+          },
+          orderBy: () => ({
+            limit: async () => [{ id: REQ_ID, projectId: 1, slug: "add-native-qa", status: "IN_REVIEW" }],
+          }),
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: (values: unknown) => {
+        inserts.push(values);
+        return {
+          onConflictDoUpdate: async () => undefined,
+        };
+      },
+    }),
+    update: () => ({
+      set: () => ({
+        where: async () => undefined,
+      }),
+    }),
+  };
+  setQaCompleteGetDbForTests(() => db as never);
+  try {
+    const res = await handleQaCompletePost(
+      new Request("http://localhost/api/webhooks/qa-complete", {
+        method: "POST",
+        headers: { authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify(
+          payload({ requirementId: REQ_ID, slug: "wrong-from-head-ref", prNumber: 9 }),
+        ),
+      }),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(inserts.length, 1);
+  } finally {
+    setQaCompleteGetDbForTests(null);
+  }
+});

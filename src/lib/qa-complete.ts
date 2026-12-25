@@ -94,20 +94,53 @@ export async function handleQaCompletePost(request: Request): Promise<NextRespon
     }
   }
 
-  if (!req) {
-    return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+  let task: typeof codingTasks.$inferSelect | null = null;
+  if (req) {
+    const [bySlug] = await db
+      .select()
+      .from(codingTasks)
+      .where(
+        and(eq(codingTasks.requirementId, req.id), eq(codingTasks.featureSlug, data.slug)),
+      )
+      .limit(1);
+    task = bySlug ?? null;
+    if (!task && data.prNumber != null) {
+      const [byPr] = await db
+        .select()
+        .from(codingTasks)
+        .where(
+          and(eq(codingTasks.requirementId, req.id), eq(codingTasks.prNumber, data.prNumber)),
+        )
+        .limit(1);
+      task = byPr ?? null;
+    }
   }
 
-  const [task] = await db
-    .select()
-    .from(codingTasks)
-    .where(
-      and(eq(codingTasks.requirementId, req.id), eq(codingTasks.featureSlug, data.slug)),
-    )
-    .limit(1);
-
-  if (!task) {
-    return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+  if (!req || !task) {
+    if (data.prNumber == null) {
+      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+    }
+    const [byPr] = await db
+      .select()
+      .from(codingTasks)
+      .where(eq(codingTasks.prNumber, data.prNumber))
+      .limit(1);
+    if (!byPr) {
+      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+    }
+    const [reqByTask] = await db
+      .select()
+      .from(requirements)
+      .where(eq(requirements.id, byPr.requirementId))
+      .limit(1);
+    if (!reqByTask) {
+      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+    }
+    if (req && req.id !== reqByTask.id) {
+      return NextResponse.json({ error: "Requirement not found" }, { status: 404 });
+    }
+    req = reqByTask;
+    task = byPr;
   }
 
   const now = new Date();

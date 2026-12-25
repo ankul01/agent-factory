@@ -106,7 +106,7 @@ Protected paths that must not be modified: `.github/workflows/**`, `src/db/schem
   - Manual/read-path check: with `qa_runs` absent, `/`, `/requirements/[id]`, and `GET /api/requirements` render without 500 and show no QA data
 
 - **Risks & Mitigations:**
-  - **Authentication and authorization:** Login stays fail-closed. Rate limit runs after body validation and returns 429 without revealing whether the password was correct. Do not add dashboard APIs to `PUBLIC_EXACT_PATHS`. Do not log `ADMIN_PASSWORD`, session tokens, or webhook secrets.
+  - **Login and access control:** Login stays fail-closed. Rate limit runs after body validation and returns 429 without revealing whether the password was correct. Do not add dashboard APIs to `PUBLIC_EXACT_PATHS`. Do not log `ADMIN_PASSWORD`, session tokens, or webhook secrets.
   - **Schema / migration:** No schema edit. Degradation is a bridge until operators run `npm run db:push`. Document that requirement. Do not auto-create tables from request handlers.
   - **Backward compatibility:** Existing QA UI already treats missing rows as `—`. Response shapes for `GET /api/requirements` stay the same with `latestQaRun: null`. Webhook success path stays 200. Bootstrap pin change means new Tier 2 bootstrap PRs call `@v1.1.0`; that tag must exist before those callers succeed.
   - **External timeout / free tier:** No new outbound calls. Rate-limit map is bounded. GitHub fetch timeouts in existing helpers stay unchanged.

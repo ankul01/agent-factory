@@ -64,18 +64,26 @@ jobs:
           HEAD_REPO=$(echo "$PR_JSON" | jq -r '"\(.headRepositoryOwner.login)/\(.headRepository.name)"')
           if [[ "$HEAD_REF" == plan/* ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "fork=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Skipping QA on plan/ pull request head."
             exit 0
           fi
           if [ "$IS_DRAFT" = "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "fork=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Skipping QA on draft pull request."
+            exit 0
+          fi
+          if [ "$HEAD_REPO" != "$GH_REPO" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "fork=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping QA on fork pull request."
             exit 0
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
           echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
-          echo "fork=$( [ "$HEAD_REPO" != "$GH_REPO" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "fork=false" >> "$GITHUB_OUTPUT"
           {
             echo "pr_body<<AF_PR_BODY"
             printf '%s\n' "$PR_BODY"
@@ -83,14 +91,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout target PR head
-        if: steps.pr.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
         uses: actions/checkout@v4
         with:
           path: target
           ref: ${{ steps.pr.outputs.head_ref }}
 
       - name: Checkout agent-factory engine
-        if: steps.pr.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
         uses: actions/checkout@v4
         with:
           repository: ankul01/agent-factory
@@ -120,18 +128,69 @@ jobs:
           cache-dependency-path: target/package-lock.json
 
       - name: Set up uv and Python 3.12
-        if: steps.pr.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
 
-      - name: Notice — skip LLM QA on fork PR
-        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork == 'true'
+      - name: Fetch trusted base ref
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        working-directory: target
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
         shell: bash
         run: |
-          echo "::notice::Fork pull request: skipping LLM QA (repository secrets are not available)."
+          if [ -z "$BASE_REF" ]; then
+            echo "::notice::BASE_REF empty; trusted config will use origin/main if present."
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+      - name: Run QA command (secretless)
+        if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
+        id: qa_cmd
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: target
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP:-/tmp}/qa-test"
+          mkdir -p "$OUT_DIR"
+          OUT_FILE="${OUT_DIR}/output.txt"
+          : > "$OUT_FILE"
+          STATUS="PENDING"
+          RAW_CFG=""
+          if [ -n "${BASE_REF}" ] && git cat-file -e "origin/${BASE_REF}:.agent-factory.yml" 2>/dev/null; then
+            RAW_CFG=$(git show "origin/${BASE_REF}:.agent-factory.yml")
+          elif git cat-file -e "origin/main:.agent-factory.yml" 2>/dev/null; then
+            RAW_CFG=$(git show "origin/main:.agent-factory.yml")
+          fi
+          QA_CMD=""
+          if [ -n "$RAW_CFG" ]; then
+            QA_CMD=$(printf '%s\n' "$RAW_CFG" | uv run --quiet --project ../factory/engine python -c "import sys, yaml; from factory_engine.config import FactoryConfig; raw = sys.stdin.read().strip(); data = yaml.safe_load(raw) if raw else {}; cfg = FactoryConfig.model_validate(data if isinstance(data, dict) else {}); print('DISABLED' if not cfg.qa.enabled else (cfg.qa.command or cfg.test_command or '').strip())")
+          fi
+          if [ "$QA_CMD" = "DISABLED" ] || [ -z "$QA_CMD" ]; then
+            echo "::notice::QA command empty or disabled on trusted base ref; tests PENDING"
+            echo "status=PENDING" >> "$GITHUB_OUTPUT"
+            echo "output_file=${OUT_FILE}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set +e
+          bash -lc "$QA_CMD" > "$OUT_FILE" 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            STATUS="PASSED"
+          else
+            STATUS="FAILED"
+          fi
+          echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
+          echo "output_file=${OUT_FILE}" >> "$GITHUB_OUTPUT"
 
       - name: Preflight LLM API secrets
         if: steps.pr.outputs.skip != 'true' && steps.pr.outputs.fork != 'true'
@@ -160,6 +219,8 @@ jobs:
           PR_BODY: ${{ steps.pr.outputs.pr_body }}
           HEAD_REF: ${{ steps.pr.outputs.head_ref }}
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          QA_TEST_STATUS: ${{ steps.qa_cmd.outputs.status }}
+          QA_TEST_OUTPUT_FILE: ${{ steps.qa_cmd.outputs.output_file }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}

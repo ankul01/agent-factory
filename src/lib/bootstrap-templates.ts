@@ -320,6 +320,10 @@ on:
   issue_comment:
     types: [created]
 
+concurrency:
+  group: qa-test-\${{ github.event.issue.number || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   pull-requests: write
@@ -365,7 +369,7 @@ jobs:
               SKIP=true
             fi
             if [ -n "\$WR_HEAD_SHA" ]; then
-              PR_NUMBER=\$(gh api "repos/\${GH_REPO}/commits/\${WR_HEAD_SHA}/pulls" --jq '.[0].number // empty' || true)
+              PR_NUMBER=\$(gh api "repos/\${GH_REPO}/commits/\${WR_HEAD_SHA}/pulls" --jq '[.[] | select(.state == "open")][0].number // empty' || true)
             fi
           fi
           if [ -z "\$PR_NUMBER" ]; then

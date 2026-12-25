@@ -310,6 +310,13 @@ test("bootstrap templates include SECURITY.md and generic PR template", () => {
   }
 });
 
+test("qa-test.yml serializes per-PR concurrency and filters open pulls", () => {
+  const content = getBootstrapTemplates("python-local")[".github/workflows/qa-test.yml"];
+  assert.ok(content.includes("group: qa-test-${{ github.event.issue.number || github.event.workflow_run.head_branch }}"));
+  assert.ok(content.includes("cancel-in-progress: false"));
+  assert.ok(content.includes('[.[] | select(.state == "open")][0].number // empty'));
+});
+
 test("pr-review.yml triggers and python ci.yml is pull_request-only", () => {
   const prReview = getBootstrapTemplates("python-local")[".github/workflows/pr-review.yml"];
   assert.ok(prReview.includes("ready_for_review"));

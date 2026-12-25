@@ -41,7 +41,7 @@
       "acceptance_criteria": [
         "Missing qa_runs (42P01) makes dashboard, requirement detail, GET /api/requirements, and GET /api/requirements/[id] return empty QA data without HTTP 500.",
         "POST /api/webhooks/qa-complete returns 500 with error qa_runs table missing; run npm run db:push when the table is absent.",
-        "README Tier 2 documents re-running npm run db:push for qa_runs; line 17 Markdown table has three columns.",
+        "README Tier 2 documents re-running npm run db:push for qa_runs, states the login limiter is process-local on Vercel, and line 17 Markdown table has three columns.",
         ".env.example lists every control-plane env var as required or optional, including GITHUB_TOKEN, NODE_ENV comment, and XAI/OPENROUTER/OPENAI_COMPATIBLE keys.",
         "POST /api/auth/login returns 429 after 5 failed attempts in a fixed 15-minute window; plaintext ADMIN_PASSWORD and process-local limiter limits are documented.",
         "README, Tier 1 guide, bootstrap templates, and default GET /install pin @v1.1.0; remaining #87 guide gaps are closed.",

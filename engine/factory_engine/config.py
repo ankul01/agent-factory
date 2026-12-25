@@ -53,11 +53,19 @@ def _coerce_optional_timeout(value: object) -> int | None:
     return parsed
 
 
+class CursorModelParamEntry(BaseModel):
+    """One Cursor Cloud Agents model param (``stages.*.model_params``)."""
+
+    id: str
+    value: str
+
+
 class StageFallbackEntry(BaseModel):
     """One fallback provider entry in a stage route chain."""
 
     provider: str
     model: str | None = None
+    model_params: list[CursorModelParamEntry] | None = None
     timeout_sec: int | None = None
 
     @field_validator("timeout_sec", mode="before")
@@ -71,6 +79,7 @@ class StageRouteConfig(BaseModel):
 
     provider: str
     model: str | None = None
+    model_params: list[CursorModelParamEntry] | None = None
     timeout_sec: int | None = None
     fallback: list[StageFallbackEntry] = Field(default_factory=list)
 
@@ -125,6 +134,7 @@ class ResolvedStageRoute(BaseModel):
 
     provider: str
     model: str | None = None
+    model_params: list[CursorModelParamEntry] | None = None
     http_route: RouteConfig | None = None
 
 
@@ -195,6 +205,7 @@ class ResolvedCoderRoute(BaseModel):
 
     provider: str
     model: str | None = None
+    model_params: list[CursorModelParamEntry] | None = None
     timeout_sec: int | None = None
 
 
@@ -227,6 +238,7 @@ def resolve_coder_routes(
         ResolvedCoderRoute(
             provider=stage_route.provider,
             model=stage_route.model,
+            model_params=stage_route.model_params,
             timeout_sec=stage_route.timeout_sec,
         )
     ]
@@ -235,6 +247,7 @@ def resolve_coder_routes(
             ResolvedCoderRoute(
                 provider=fb.provider,
                 model=fb.model,
+                model_params=fb.model_params,
                 timeout_sec=fb.timeout_sec,
             )
         )
@@ -247,6 +260,15 @@ def resolve_coder_stage(
 ) -> list[tuple[str, str | None]]:
     """Resolve coder provider chain; ``fix`` inherits ``code`` when omitted."""
     return [(r.provider, r.model) for r in resolve_coder_routes(config, stage)]
+
+
+def model_params_as_dicts(
+    model_params: list[CursorModelParamEntry] | None,
+) -> list[dict[str, str]] | None:
+    """Serialize ``model_params`` for coder task context and Cursor API resolution."""
+    if not model_params:
+        return None
+    return [{"id": p.id, "value": p.value} for p in model_params]
 
 
 def load_config(target_dir: Path | str) -> FactoryConfig:

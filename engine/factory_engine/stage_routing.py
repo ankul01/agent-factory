@@ -6,7 +6,7 @@ import os
 from typing import Literal
 from urllib.parse import urlparse
 
-from factory_engine.config import ResolvedStageRoute, StageRouteConfig
+from factory_engine.config import CursorModelParamEntry, ResolvedStageRoute, StageRouteConfig
 from factory_engine.llm.models import DEFAULT_PROFILES_CONFIG, RouteConfig
 
 StageProfileLabel = Literal["planner", "reviewer"]
@@ -148,18 +148,23 @@ def expand_llm_stage_chain(
     profile_label: StageProfileLabel = "planner",
 ) -> list[ResolvedStageRoute]:
     """Expand primary + fallback entries into ordered resolved routes."""
-    entries: list[tuple[str, str | None, int | None]] = [
-        (stage_route.provider, stage_route.model, stage_route.timeout_sec)
+    entries: list[tuple[str, str | None, list[CursorModelParamEntry] | None, int | None]] = [
+        (stage_route.provider, stage_route.model, stage_route.model_params, stage_route.timeout_sec)
     ]
     for fb in stage_route.fallback or []:
-        entries.append((fb.provider, fb.model, fb.timeout_sec))
+        entries.append((fb.provider, fb.model, fb.model_params, fb.timeout_sec))
 
     resolved: list[ResolvedStageRoute] = []
-    for provider, model, timeout_sec in entries:
+    for provider, model, model_params, timeout_sec in entries:
         http_route = llm_provider_to_route(provider, model, profile_label=profile_label)
         if http_route is not None and timeout_sec is not None:
             http_route = http_route.model_copy(update={"timeout_sec": float(timeout_sec)})
         resolved.append(
-            ResolvedStageRoute(provider=provider, model=model, http_route=http_route)
+            ResolvedStageRoute(
+                provider=provider,
+                model=model,
+                model_params=model_params,
+                http_route=http_route,
+            )
         )
     return resolved

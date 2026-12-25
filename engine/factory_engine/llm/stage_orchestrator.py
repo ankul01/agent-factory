@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from factory_engine.coders.router import _auth_fatal_status, _is_fallback_error
-from factory_engine.config import FactoryConfig, resolve_llm_stage
+from factory_engine.config import FactoryConfig, model_params_as_dicts, resolve_llm_stage
+from factory_engine.cursor.model_spec import cursor_model_for_cli, parse_cursor_model
 from factory_engine.llm.client import LLMClient, LLMError
 from factory_engine.llm.cursor_cli import (
     CursorCliAuthError,
@@ -83,6 +84,10 @@ def run_configured_llm_stage(
     for tier, entry in enumerate(chain):
         provider = entry.provider
         model = entry.model or model_override
+        param_dicts = model_params_as_dicts(entry.model_params)
+        cli_model = cursor_model_for_cli(model, param_dicts)
+        resolved_spec = parse_cursor_model(model, param_dicts)
+        display_model = resolved_spec.display_name() if resolved_spec else (model or "cursor")
         route_started = time.monotonic()
 
         if provider == "cursor":
@@ -90,7 +95,7 @@ def run_configured_llm_stage(
                 text = invoke_cursor_cli_plan_review(
                     mode=cli_mode,
                     prompt=combined_prompt,
-                    model=model,
+                    model=cli_model,
                     timeout_sec=cli_timeout,
                 )
             except CursorCliUnavailable:
@@ -101,7 +106,7 @@ def run_configured_llm_stage(
                         attempts.append(
                             AttemptTrace(
                                 route="cursor-cloud",
-                                model=model or "cursor",
+                                model=display_model,
                                 latency_ms=latency,
                                 status="success",
                                 provider="cursor",
@@ -117,7 +122,7 @@ def run_configured_llm_stage(
                         )
                         return StageLLMOutcome(
                             text=text,
-                            model=model or "cursor",
+                            model=display_model,
                             route_name="cursor-cloud",
                             provider="cursor",
                             stage_telemetry=telemetry,

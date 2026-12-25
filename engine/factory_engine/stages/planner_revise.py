@@ -265,7 +265,14 @@ def run_revise(
                 f"{server_url}/{gh.repo}" if gh.repo else ""
             )
             pr_url = f"{repo_url.rstrip('/')}/pull/{pr_number}" if repo_url else ""
-            coder = cursor_coder or CursorCloudCoder(model=effective_model)
+            from factory_engine.config import model_params_as_dicts
+
+            plan_params = model_params_as_dicts(
+                stages_plan_cfg.model_params if stages_plan_cfg else None
+            )
+            coder = cursor_coder or CursorCloudCoder(
+                model=effective_model, model_params=plan_params
+            )
             launch = coder.dispatch(
                 {
                     "mode": "fix",
@@ -275,6 +282,7 @@ def run_revise(
                     "pr_url": pr_url,
                     "starting_ref": head_ref,
                     "model": effective_model,
+                    "model_params": plan_params,
                     "cursor_api_key": cursor_key,
                 }
             )
@@ -402,7 +410,12 @@ def run_revise(
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo_url = os.environ.get("REPO_URL") or (f"{server_url}/{gh.repo}" if gh.repo else "")
         pr_url = f"{repo_url.rstrip('/')}/pull/{pr_number}" if repo_url else ""
-        coder = cursor_coder or CursorCloudCoder(model=plan_model)
+        from factory_engine.config import model_params_as_dicts
+
+        plan_params = model_params_as_dicts(
+            stages_plan_cfg.model_params if stages_plan_cfg else None
+        )
+        coder = cursor_coder or CursorCloudCoder(model=plan_model, model_params=plan_params)
         try:
             launch = coder.dispatch(
                 {
@@ -413,6 +426,7 @@ def run_revise(
                     "pr_url": pr_url,
                     "starting_ref": head_ref,
                     "model": plan_model,
+                    "model_params": plan_params,
                     "cursor_api_key": cursor_key,
                 }
             )

@@ -439,7 +439,14 @@ def run_plan(
                 seeded_pr_number = created_pr.get("number")
                 seeded_pr_url = created_pr.get("html_url")
 
-            coder = cursor_coder or CursorCloudCoder(model=effective_model)
+            from factory_engine.config import model_params_as_dicts
+
+            plan_params = model_params_as_dicts(
+                stages_plan_cfg.model_params if stages_plan_cfg else None
+            )
+            coder = cursor_coder or CursorCloudCoder(
+                model=effective_model, model_params=plan_params
+            )
             launch = coder.dispatch(
                 {
                     "mode": "fix",
@@ -449,6 +456,7 @@ def run_plan(
                     "pr_url": seeded_pr_url or "",
                     "starting_ref": branch_name,
                     "model": effective_model,
+                    "model_params": plan_params,
                     "cursor_api_key": cursor_key,
                 }
             )
@@ -619,7 +627,12 @@ def run_plan(
         seeded_pr_number = created_pr.get("number")
         seeded_pr_url = created_pr.get("html_url")
 
-        coder = cursor_coder or CursorCloudCoder(model=plan_model)
+        from factory_engine.config import model_params_as_dicts
+
+        plan_params = model_params_as_dicts(
+            stages_plan_cfg.model_params if stages_plan_cfg else None
+        )
+        coder = cursor_coder or CursorCloudCoder(model=plan_model, model_params=plan_params)
         try:
             launch = coder.dispatch(
                 {
@@ -630,6 +643,7 @@ def run_plan(
                     "pr_url": seeded_pr_url or "",
                     "starting_ref": branch_name,
                     "model": plan_model,
+                    "model_params": plan_params,
                     "cursor_api_key": cursor_key,
                 }
             )

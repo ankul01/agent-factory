@@ -55,7 +55,7 @@ The control plane still encodes the old owner-login contract: `patLoginTriggersP
   - If the recommended docs default is accepted: refresh the cited guide snippets.
 - **Non-Goals:**
   - Allowing bots, `CONTRIBUTOR`, `NONE`, or other untrusted commenters to trigger `/fix` or `/revise`.
-  - Changing QA `workflow_dispatch` semantics, the auto-fix cap, or `/qa` authorization.
+  - Changing QA `workflow_dispatch` semantics, the auto-fix cap, or `/qa` access control.
   - Changing `/review-plan` in `.github/workflows/plan-review.yml` (still has the owner-login conjunct; out of this requirement’s file list).
   - Editing `engine/` coder, git, or timeout logic.
   - Adding `FACTORY_MAINTAINERS` unless a `/revise` overrides the recommended default.
@@ -151,8 +151,8 @@ The control plane still encodes the old owner-login contract: `patLoginTriggersP
   - Static guard check: MEMBER/OWNER/COLLABORATOR allow, NONE/CONTRIBUTOR/Bot deny, as in AC 3.
   - Permission check: code-fix and trigger-coder reusable jobs and callers include `contents: write`.
 - **Risks & Mitigations:**
-  - **Authorization widening:** dropping the owner-login check lets org `MEMBER`s and repo `COLLABORATOR`s trigger `/revise` and `/fix`. Mitigation: keep Bot skip; allowlist only `OWNER`/`MEMBER`/`COLLABORATOR`; deny `CONTRIBUTOR`/`NONE`; do not change dispatch beyond the existing bypass.
-  - **Authorization on public repos:** any collaborator with write can now `/fix`. That matches `/qa` and the requirement. Mitigation: association is assigned by GitHub, not by comment body.
+  - **Access-control widening:** dropping the owner-login check lets org `MEMBER`s and repo `COLLABORATOR`s trigger `/revise` and `/fix`. Mitigation: keep Bot skip; allowlist only `OWNER`/`MEMBER`/`COLLABORATOR`; deny `CONTRIBUTOR`/`NONE`; do not change dispatch beyond the existing bypass.
+  - **Public-repo comment access:** any collaborator with write can now `/fix`. That matches `/qa` and the requirement. Mitigation: association is assigned by GitHub, not by comment body.
   - **`contents: write` token:** coder jobs can push. Mitigation: keep least privilege elsewhere; do not add `contents: write` to review/QA; keep protected-path enforcement in the engine; do not change `persist-credentials`.
   - **Tag skew:** published `v1` reusable workflows still have `contents: read` until a later release. Mitigation: do not move tags in this PR; callers may grant write early; document that fallback push on pinned `@v1` targets waits for the release sequence.
   - **Permission coverage test vs tag `v1`:** current `deepEqual(requiredMain, requiredV1)` will fail after the reusable permission bump. Mitigation: step 10 updates that assertion without moving the tag.

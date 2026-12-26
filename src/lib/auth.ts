@@ -89,6 +89,7 @@ export function verifySessionToken(
 
 /**
  * Verifies admin username and password against environment variables in constant time.
+ * ADMIN_PASSWORD is stored in env as plaintext; operators must use a long random password.
  */
 export function verifyAdminCredentials(username: string, password: string): boolean {
   const expectedUser = process.env.ADMIN_USERNAME;

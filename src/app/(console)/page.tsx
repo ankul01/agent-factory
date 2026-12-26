@@ -10,7 +10,6 @@ import {
   planRuns,
   projects,
   requirements,
-  qaRuns,
   reviewRuns,
   type CodingTaskRow,
   type DeploymentRow,
@@ -20,6 +19,7 @@ import {
   type ReviewRunRow,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { loadQaRunsForCodingTaskIds } from "@/lib/qa-runs-query";
 import { getSafePlanTrackingUrl } from "@/lib/cursor";
 import { resolveDeployMode } from "@/lib/factory-config";
 
@@ -78,14 +78,7 @@ export default async function DashboardPage({
           .where(inArray(reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(reviewRuns.createdAt))
       : [];
-  const qaRows =
-    taskIds.length > 0
-      ? await db
-          .select()
-          .from(qaRuns)
-          .where(inArray(qaRuns.codingTaskId, taskIds))
-          .orderBy(desc(qaRuns.createdAt))
-      : [];
+  const qaRows = await loadQaRunsForCodingTaskIds(taskIds, db);
 
   const projectMap = new Map<number, ProjectRow>(projectRows.map((p) => [p.id, p]));
   const latestPlanMap = new Map<string, PlanRunRow>();

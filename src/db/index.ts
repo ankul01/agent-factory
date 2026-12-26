@@ -1,11 +1,18 @@
 import { neon } from "@neondatabase/serverless";
 import { desc, eq, inArray } from "drizzle-orm";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { loadQaRunsForCodingTaskIds } from "@/lib/qa-runs-query";
 import * as schema from "./schema";
 
 export type AppDb = NeonHttpDatabase<typeof schema>;
 
 let cachedDb: AppDb | null = null;
+let getDbForRequirementDetailTests: (() => AppDb) | null = null;
+
+/** Test-only override so getRequirementDetail never opens live Neon. */
+export function setRequirementDetailGetDbForTests(fn: (() => AppDb) | null): void {
+  getDbForRequirementDetailTests = fn;
+}
 
 /**
  * Lazily initializes and caches the Neon HTTP Drizzle client so build-time
@@ -27,7 +34,7 @@ export function getDb(): AppDb {
 }
 
 export async function getRequirementDetail(id: string) {
-  const db = getDb();
+  const db = (getDbForRequirementDetailTests ?? getDb)();
   const [req] = await db
     .select()
     .from(schema.requirements)
@@ -66,14 +73,7 @@ export async function getRequirementDetail(id: string) {
           .where(inArray(schema.reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(schema.reviewRuns.createdAt))
       : [];
-  const qaRows =
-    taskIds.length > 0
-      ? await db
-          .select()
-          .from(schema.qaRuns)
-          .where(inArray(schema.qaRuns.codingTaskId, taskIds))
-          .orderBy(desc(schema.qaRuns.createdAt))
-      : [];
+  const qaRows = await loadQaRunsForCodingTaskIds(taskIds, db);
 
   return {
     ...req,

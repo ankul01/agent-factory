@@ -29,7 +29,7 @@ function blankToUndefined(value: unknown): unknown {
 }
 
 const templateQuerySchema = z.object({
-  ref: z.preprocess(blankToUndefined, z.string().default("v1")),
+  ref: z.preprocess(blankToUndefined, z.string().default("v1.1.0")),
   provider: z.preprocess(blankToUndefined, z.string().default("gemini")),
   model: z.preprocess(blankToUndefined, z.string().optional()),
   runtime: z.preprocess(blankToUndefined, z.enum(RUNTIME_VALUES).default("none")),

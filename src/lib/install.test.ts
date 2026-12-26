@@ -474,10 +474,15 @@ test("GET /install?format=json&provider=invalid returns HTTP 400", async () => {
 test("getTier1Templates pins workflow ref and does not change bootstrap presets", () => {
   const tier1 = getTier1Templates({ ref: "v2", provider: "groq" });
   assert.equal(Object.keys(tier1).length, 7);
-  assert.match(tier1[".github/workflows/planner.yml"], /@v2/);
-  assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1/);
+  assert.match(tier1[".github/workflows/planner.yml"], /@v2(?:\s|$)/);
+  assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v2\.1\.0/);
+  assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
+  const asV1 = getTier1Templates({ ref: "v1", provider: "groq" });
+  assert.match(asV1[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
+  assert.doesNotMatch(asV1[".github/workflows/planner.yml"], /@v1\.1\.0/);
   const python = getBootstrapTemplates("python-local");
-  assert.match(python[".github/workflows/planner.yml"], /@v1/);
+  assert.match(python[".github/workflows/planner.yml"], /@v1\.1\.0(?:\s|$)/);
+  assert.doesNotMatch(python[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
 });
 
 test("release/tier1 on disk matches getTier1ReleaseTemplates and SHA256SUMS", () => {

@@ -29,12 +29,22 @@ const TIER1_TEMPLATE_PATHS = [
   ".github/workflows/code-fix.yml",
 ] as const;
 
+const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
+const FACTORY_WORKFLOW_REF = "v1.1.0";
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function pinWorkflowRef(content: string, ref: string): string {
-  if (ref === "v1") {
+  if (ref === FACTORY_WORKFLOW_REF) {
     return content;
   }
   return content.replace(
-    /(uses: ankul01\/agent-factory\/\.github\/workflows\/[\w-]+\.yml@)v1/g,
+    new RegExp(
+      `(uses: ankul01\\/agent-factory\\/\\.github\\/workflows\\/[\\w-]+\\.yml@)${escapeRegExp(FACTORY_WORKFLOW_REF)}`,
+      "g",
+    ),
     `$1${ref}`,
   );
 }
@@ -68,7 +78,7 @@ export function tier1AgentFactoryYaml(provider: ProviderSlug, model: string): st
 
 /** Five caller workflows plus minimal `.agent-factory.yml` (Tier 1 GitHub-only). */
 export function getTier1Templates(options: Tier1TemplateOptions = {}): Record<string, string> {
-  const workflowRef = (options.ref ?? "v1").trim() || "v1";
+  const workflowRef = (options.ref ?? FACTORY_WORKFLOW_REF).trim() || FACTORY_WORKFLOW_REF;
   const provider = assertProviderSlug((options.provider ?? "gemini").trim() || "gemini");
   const model = resolveModelForProvider(provider, options.model);
   const runtime: Tier1Runtime = options.runtime ?? "none";
@@ -129,9 +139,6 @@ export function getTier1ReleaseTemplates(): Record<string, string> {
   };
 }
 
-const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
-const FACTORY_WORKFLOW_REF = "v1";
-
 const PROTECTED_PATHS_BLOCK = `protected_paths:
   - ".github/workflows/**"
   - ".agent-factory.yml"`;
@@ -158,14 +165,20 @@ const PLANNER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. W
 # XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
 `;
 
-const CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml (cursor → CURSOR_API_KEY;
-# gemini_cli → GEMINI_API_KEY; custom_cli → CUSTOM_CODER_CMD plus keys your CLI
-# reads, e.g. OPENAI_API_KEY). Also: GROQ_API_KEY, NVIDIA_API_KEY.
-# The called reusable workflow enforces a ~15 minute job budget (timeout-minutes
-# cannot be set on a job that uses: a reusable workflow). Override CLI subprocess
-# timeout with repository variable CODER_FALLBACK_TIMEOUT_SEC (alias GEMINI_CLI_TIMEOUT_SEC);
-# use 600 or less so the sum of fallback CLI attempts stays within the job budget.
+const TRIGGER_CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
+# stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
+# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
+# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
+# inherited but not mapped by that job. The reusable trigger-coder job budget is 5 minutes
+# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
+`;
+
+const CODE_FIX_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
+# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml maps
+# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
+# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
+# inherited but not mapped by that job. The reusable code-fix job budget is 10 minutes
+# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 `;
 
 const PLANNER_YML = `${PLANNER_WORKFLOW_HEADER}name: Plan a requirement
@@ -232,7 +245,7 @@ jobs:
     secrets: inherit
 `;
 
-const CODE_FIX_YML = `${CODER_WORKFLOW_HEADER}name: Fix PR from /fix Comment
+const CODE_FIX_YML = `${CODE_FIX_WORKFLOW_HEADER}name: Fix PR from /fix Comment
 
 on:
   issue_comment:
@@ -279,7 +292,7 @@ jobs:
     secrets: inherit
 `;
 
-const TRIGGER_CODER_YML = `${CODER_WORKFLOW_HEADER}name: Trigger Cursor Coding Agent on Approved Plan
+const TRIGGER_CODER_YML = `${TRIGGER_CODER_WORKFLOW_HEADER}name: Trigger Cursor Coding Agent on Approved Plan
 
 on:
   pull_request:

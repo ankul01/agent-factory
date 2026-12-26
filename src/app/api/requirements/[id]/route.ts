@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRequirementDetail } from "@/db";
 import { requireAdminSession } from "@/lib/auth";
+import { resolveRequireAdminSession } from "@/lib/requirements-route-deps";
 
 const uuidSchema = z.string().uuid();
 
@@ -9,7 +10,7 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireAdminSession();
+  const session = await resolveRequireAdminSession(requireAdminSession);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

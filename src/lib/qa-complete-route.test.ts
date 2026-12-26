@@ -3,6 +3,7 @@ import test from "node:test";
 import { POST } from "@/app/api/webhooks/qa-complete/route";
 import { codingTasks, projects, requirements } from "@/db/schema";
 import { handleQaCompletePost, setQaCompleteGetDbForTests } from "./qa-complete";
+import { QA_RUNS_TABLE_MISSING_MESSAGE } from "./qa-runs-query";
 
 const SECRET = "test-orchestrator-callback-secret";
 const REQ_ID = "11111111-1111-4111-8111-111111111111";
@@ -380,6 +381,62 @@ test("POST /api/webhooks/qa-complete returns 404 when prNumber matches multiple 
       }),
     );
     assert.equal(res.status, 404);
+  } finally {
+    setQaCompleteGetDbForTests(null);
+  }
+});
+
+test("POST /api/webhooks/qa-complete returns 500 when qa_runs table is missing", async () => {
+  process.env.ORCHESTRATOR_CALLBACK_SECRET = SECRET;
+  let selectCount = 0;
+  let updated = false;
+  const db = {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => {
+            selectCount += 1;
+            if (selectCount % 2 === 1) {
+              return [{ id: REQ_ID, projectId: 1, slug: "add-native-qa", status: "CODE_COMPLETE" }];
+            }
+            return [{ id: TASK_ID, requirementId: REQ_ID, featureSlug: "add-native-qa" }];
+          },
+          orderBy: () => ({
+            limit: async () => [
+              { id: REQ_ID, projectId: 1, slug: "add-native-qa", status: "CODE_COMPLETE" },
+            ],
+          }),
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: () => ({
+        onConflictDoUpdate: async () => {
+          throw { code: "42P01" };
+        },
+      }),
+    }),
+    update: () => ({
+      set: () => ({
+        where: async () => {
+          updated = true;
+        },
+      }),
+    }),
+  };
+  setQaCompleteGetDbForTests(() => db as never);
+  try {
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/qa-complete", {
+        method: "POST",
+        headers: { authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify(payload()),
+      }),
+    );
+    assert.equal(res.status, 500);
+    const body = (await res.json()) as { error: string };
+    assert.equal(body.error, QA_RUNS_TABLE_MISSING_MESSAGE);
+    assert.equal(updated, false);
   } finally {
     setQaCompleteGetDbForTests(null);
   }

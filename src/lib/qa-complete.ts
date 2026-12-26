@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { codingTasks, projects, qaRuns, requirements } from "@/db/schema";
 import { safeEqual } from "@/lib/crypto";
+import {
+  isUndefinedTableError,
+  QA_RUNS_TABLE_MISSING_MESSAGE,
+} from "@/lib/qa-runs-query";
 import { isRequirementStatus, nextRequirementStatus, type RequirementStatus } from "@/lib/status";
 
 const qaCompleteSchema = z.object({
@@ -148,25 +152,12 @@ export async function handleQaCompletePost(request: Request): Promise<NextRespon
   }
 
   const now = new Date();
-  await db
-    .insert(qaRuns)
-    .values({
-      codingTaskId: task.id,
-      ghRunId: data.ghRunId,
-      ghRunUrl: data.ghRunUrl ?? null,
-      attempt: data.attempt ?? 1,
-      testStatus: data.testStatus ?? "PENDING",
-      securityStatus: data.securityStatus ?? "PENDING",
-      verdict: data.verdict ?? "PENDING",
-      p0Count: data.p0Count ?? 0,
-      p1Count: data.p1Count ?? 0,
-      commentUrl: data.commentUrl ?? null,
-      modelUsed: data.modelUsed ?? null,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [qaRuns.codingTaskId, qaRuns.ghRunId],
-      set: {
+  try {
+    await db
+      .insert(qaRuns)
+      .values({
+        codingTaskId: task.id,
+        ghRunId: data.ghRunId,
         ghRunUrl: data.ghRunUrl ?? null,
         attempt: data.attempt ?? 1,
         testStatus: data.testStatus ?? "PENDING",
@@ -177,8 +168,28 @@ export async function handleQaCompletePost(request: Request): Promise<NextRespon
         commentUrl: data.commentUrl ?? null,
         modelUsed: data.modelUsed ?? null,
         updatedAt: now,
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [qaRuns.codingTaskId, qaRuns.ghRunId],
+        set: {
+          ghRunUrl: data.ghRunUrl ?? null,
+          attempt: data.attempt ?? 1,
+          testStatus: data.testStatus ?? "PENDING",
+          securityStatus: data.securityStatus ?? "PENDING",
+          verdict: data.verdict ?? "PENDING",
+          p0Count: data.p0Count ?? 0,
+          p1Count: data.p1Count ?? 0,
+          commentUrl: data.commentUrl ?? null,
+          modelUsed: data.modelUsed ?? null,
+          updatedAt: now,
+        },
+      });
+  } catch (err: unknown) {
+    if (isUndefinedTableError(err)) {
+      return NextResponse.json({ error: QA_RUNS_TABLE_MISSING_MESSAGE }, { status: 500 });
+    }
+    throw err;
+  }
 
   const current: RequirementStatus = isRequirementStatus(req.status) ? req.status : "RECEIVED";
   const next = nextRequirementStatus(current, "IN_REVIEW");

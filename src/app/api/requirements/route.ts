@@ -7,7 +7,6 @@ import {
   deployments,
   planRuns,
   projects,
-  qaRuns,
   requirements,
   reviewRuns,
   type CodingTaskRow,
@@ -20,6 +19,12 @@ import {
 import { requireAdminSession } from "@/lib/auth";
 import { getSafePlanTrackingUrl } from "@/lib/cursor";
 import { resolveDeployMode } from "@/lib/factory-config";
+import { loadQaRunsForCodingTaskIds } from "@/lib/qa-runs-query";
+import {
+  resolveRequireAdminSession,
+  resolveRequirementsDeployMode,
+  resolveRequirementsGetDb,
+} from "@/lib/requirements-route-deps";
 import { dispatchPlannerWorkflow } from "@/lib/github";
 import { SLUG_REGEX } from "@/lib/status";
 
@@ -37,7 +42,7 @@ const createRequirementSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const session = await requireAdminSession();
+  const session = await resolveRequireAdminSession(requireAdminSession);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -51,7 +56,7 @@ export async function GET(request: Request) {
     ? Math.min(Math.max(parsedLimit, 1), 100)
     : 50;
 
-  const db = getDb();
+  const db = resolveRequirementsGetDb(getDb)();
   const parsedProjectId = projectIdParam ? Number.parseInt(projectIdParam, 10) : null;
 
   const reqRows =
@@ -103,20 +108,13 @@ export async function GET(request: Request) {
           .where(inArray(reviewRuns.codingTaskId, taskIds))
           .orderBy(desc(reviewRuns.createdAt))
       : [];
-  const qaRows =
-    taskIds.length > 0
-      ? await db
-          .select()
-          .from(qaRuns)
-          .where(inArray(qaRuns.codingTaskId, taskIds))
-          .orderBy(desc(qaRuns.createdAt))
-      : [];
+  const qaRows = await loadQaRunsForCodingTaskIds(taskIds, db);
 
   const projectMap = new Map<number, ProjectRow>(projectRows.map((p) => [p.id, p]));
   const deployModeEntries = await Promise.all(
     projectRows.map(
       async (p) =>
-        [p.id, await resolveDeployMode(p.repoOwner, p.repoName, p.defaultBranch)] as const,
+        [p.id, await resolveRequirementsDeployMode(resolveDeployMode)(p.repoOwner, p.repoName, p.defaultBranch)] as const,
     ),
   );
   const deployModeByProjectId = new Map(deployModeEntries);

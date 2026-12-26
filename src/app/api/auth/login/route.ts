@@ -5,6 +5,12 @@ import {
   getSessionCookieOptions,
   verifyAdminCredentials,
 } from "@/lib/auth";
+import {
+  clearLoginFailures,
+  isLoginRateLimited,
+  loginClientKey,
+  recordLoginFailure,
+} from "@/lib/login-rate-limit";
 
 const loginSchema = z.object({
   username: z.string().min(1),
@@ -25,7 +31,12 @@ export async function POST(request: Request) {
   }
 
   const { username, password } = parsed.data;
+  const clientKey = loginClientKey(request);
+  if (isLoginRateLimited(clientKey)) {
+    return NextResponse.json({ error: "Too many login attempts" }, { status: 429 });
+  }
   if (!verifyAdminCredentials(username, password)) {
+    recordLoginFailure(clientKey);
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
@@ -38,6 +49,7 @@ export async function POST(request: Request) {
   }
 
   const token = createSessionToken(username, secret);
+  clearLoginFailures(clientKey);
   const response = NextResponse.json({ ok: true, username });
   response.cookies.set({
     ...getSessionCookieOptions(),

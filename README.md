@@ -14,7 +14,7 @@ flowchart LR
 
 | Tier | What you get | Time & cost |
 | --- | --- | --- |
-| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, QA, and fix loop from GitHub Actions only; no Vercel app and no database. One-command install via `curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO` (the installer prompts for `--provider`; non-interactive `--yes` requires `--provider gemini` or another slug) ([Tier 1 guide](docs/guides/tier1-github-only.md), [ADR-0004](docs/decisions/0004-no-fail-install-without-api-key.md)). | ~5 minutes. |
+| **Tier 1 — GitHub-only, $0** | Run the full plan, code, review, QA, and fix loop from GitHub Actions only; no Vercel app and no database. One-command install via `curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh \| sh -s -- --repo OWNER/REPO` (the installer prompts for `--provider`; non-interactive `--yes` requires `--provider gemini` or another slug) ([Tier 1 guide](docs/guides/tier1-github-only.md), [ADR-0004](docs/decisions/0004-no-fail-install-without-api-key.md)). | ~5 minutes. |
 | **Tier 2 — Control plane, $0** | Vercel Hobby dashboard, Neon free tier, same GitHub Actions engine. Secrets match [.env.example](.env.example). | ~10 minutes. |
 
 ## Prerequisites
@@ -64,7 +64,7 @@ This one key is enough for planning, coding, review, and fixes.
 
 ### Step 3 — Add the starter workflow file
 
-A workflow file tells GitHub Actions what to run and when. Create the file `.github/workflows/planner.yml` in your target repository and paste this in exactly as written. The `@v1` at the end means it uses the stable `v1` release of Agent Factory.
+A workflow file tells GitHub Actions what to run and when. Create the file `.github/workflows/planner.yml` in your target repository and paste this in exactly as written. The `@v1.1.0` at the end pins the published `v1.1.0` GitHub Release of Agent Factory (that release must exist).
 
 ```yaml
 # Secrets are forwarded via secrets: inherit. Which API keys you need depends on
@@ -98,7 +98,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1.1.0
     with:
       requirement: ${{ inputs.requirement }}
       slug: ${{ inputs.slug }}
@@ -202,7 +202,7 @@ openssl rand -hex 32   # ORCHESTRATOR_CALLBACK_SECRET
 openssl rand -hex 32   # FACTORY_WEBHOOK_SECRET
 ```
 
-4. **Choose your dashboard login.** Pick an `ADMIN_USERNAME` and an `ADMIN_PASSWORD`.
+4. **Choose your dashboard login.** Pick an `ADMIN_USERNAME` and an `ADMIN_PASSWORD`. `ADMIN_PASSWORD` is stored in env as plaintext, so use a long random password (for example `openssl rand -hex 32`). Login is rate-limited in memory (five failed attempts per client in a fixed 15-minute window). That limiter is process-local and resets across serverless instances on Vercel Hobby.
 
 ### Step 2 — Deploy the dashboard on Vercel
 
@@ -220,7 +220,7 @@ npm install
 DIRECT_DATABASE_URL="postgresql://..." npm run db:push
 ```
 
-Use the **direct** Neon string here, not the pooled one.
+Use the **direct** Neon string here (`DIRECT_DATABASE_URL`), not the pooled one. After deploying a revision that includes the `qa_runs` table, re-run `npm run db:push` with `DIRECT_DATABASE_URL` so dashboard QA reads succeed. Until that push, the dashboard treats QA data as empty.
 
 ### Step 4 — Sign in and set up your target repo
 
@@ -239,7 +239,7 @@ Do this in the **target product repository**, not the factory repo.
    - **`ORCHESTRATOR_CALLBACK_SECRET`**, with exactly the same value you entered in Vercel
 3. **Add variables.** On the same page, under **Variables**, set **`ORCHESTRATOR_URL`** to your deployed dashboard origin (for example `https://your-app.vercel.app`). Workflow jobs post progress to `{ORCHESTRATOR_URL}/api/callbacks/workflow`. Leave **`FACTORY_CALLBACK_URL`** unset unless you need a different endpoint; if you set it, use the **full** callback URL (including `/api/callbacks/workflow`)—the engine does not append the path when `FACTORY_CALLBACK_URL` is set.
 
-Make sure the workflow files point to **`@v1`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1`, with `secrets: inherit`.
+Make sure the workflow files point to **`@v1.1.0`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1.1.0`, with `secrets: inherit`. Bootstrap and install against `@v1.1.0` require that GitHub Release to exist.
 
 ### Step 6 — Let GitHub notify the dashboard (webhook)
 
@@ -399,7 +399,7 @@ See [Coder providers and fallback](docs/guides/coder-providers-and-fallback.md) 
 
 - The dashboard is a **single-admin** app (`ADMIN_USERNAME` / `ADMIN_PASSWORD`); there is no multi-user org model.
 - Factory control boundaries (`.github/workflows/**`, `src/proxy.ts`, `src/db/schema.ts`, root `.agent-factory.yml`) are **protected paths** — see [CONTRIBUTING.md](CONTRIBUTING.md).
-- This repository **dogfoods reusable workflows at `@main`**. Adopters should pin target-repo callers to `@v1` (see quickstarts above). Tagging `v1` / `v1.0.0` is a release step, not part of everyday commits.
+- This repository **dogfoods reusable workflows at `@main`**. Adopters should pin target-repo callers to `@v1.1.0` (see quickstarts above). Publishing `v1.1.0` or moving `v1` is a release step, not part of everyday commits.
 
 ## Operator appendix
 

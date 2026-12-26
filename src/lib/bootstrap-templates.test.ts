@@ -198,11 +198,15 @@ test("workflow YAML includes reusable workflow references", () => {
   assert.ok(templates[".github/workflows/code-fix.yml"]);
   assert.match(
     templates[".github/workflows/planner-revise.yml"],
-    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@v1`),
+    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@v1\\.1\\.0(?:\\s|$)`),
   );
   assert.match(
     templates[".github/workflows/code-fix.yml"],
-    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@v1`),
+    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@v1\\.1\\.0(?:\\s|$)`),
+  );
+  assert.doesNotMatch(
+    templates[".github/workflows/planner-revise.yml"],
+    /@v1(?:\s|$)/,
   );
   for (const [path, content] of Object.entries(templates)) {
   if (
@@ -215,8 +219,9 @@ test("workflow YAML includes reusable workflow references", () => {
       assert.match(content, /^on:/m);
       assert.match(content, /^permissions:/m);
       assert.match(content, /^jobs:/m);
-      assert.match(content, new RegExp(`uses: ${REUSABLE}.+@v1$`, "m"));
-      assert.equal(content.includes("@main"), false, `${path} must pin @v1, not @main`);
+      assert.match(content, new RegExp(`uses: ${REUSABLE}.+@v1\\.1\\.0$`, "m"));
+      assert.doesNotMatch(content, /@v1(?:\s|$)/);
+      assert.equal(content.includes("@main"), false, `${path} must pin @v1.1.0, not @main`);
       assert.match(content, /secrets: inherit/);
     }
   }
@@ -277,16 +282,18 @@ test("coder, fix, and planner templates forward provider secrets via inherit", (
   }
 });
 
-test("coder and fix templates document 15-minute budget and timeout overrides", () => {
+test("coder and fix templates document 5-minute trigger-coder and 10-minute code-fix budgets", () => {
   for (const preset of ["python-local", "generic-local"] as const) {
     const templates = getBootstrapTemplates(preset);
-    for (const path of [".github/workflows/trigger-coder.yml", ".github/workflows/code-fix.yml"] as const) {
-      const content = templates[path];
-      assert.ok(content.includes("CODER_FALLBACK_TIMEOUT_SEC"));
-      assert.ok(content.includes("GEMINI_CLI_TIMEOUT_SEC"));
-      assert.ok(content.includes("CUSTOM_CODER_CMD"));
-      assert.ok(content.includes("15"));
-      assert.ok(content.includes("600"));
+    const trigger = templates[".github/workflows/trigger-coder.yml"];
+    const fix = templates[".github/workflows/code-fix.yml"];
+    assert.match(trigger, /5 minutes/);
+    assert.match(fix, /10 minutes/);
+    for (const content of [trigger, fix]) {
+      assert.equal(content.includes("CUSTOM_CODER_CMD"), false);
+      assert.equal(content.includes("CODER_FALLBACK_TIMEOUT_SEC"), false);
+      assert.equal(content.includes("GEMINI_CLI_TIMEOUT_SEC"), false);
+      assert.equal(content.includes("600"), false);
       assert.equal(content.includes("timeout-minutes:"), false);
     }
   }

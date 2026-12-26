@@ -26,6 +26,8 @@ curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/ins
 curl -fsSL https://github.com/ankul01/agent-factory/releases/latest/download/install.sh | sh -s -- --repo OWNER/REPO --yes --provider gemini --placeholder-secret
 ```
 
+`--placeholder-secret` writes a `REPLACE_ME_*` value into the GitHub Actions secret slot so install can finish without an API key ([ADR-0004](../decisions/0004-no-fail-install-without-api-key.md)). Workflows then fail in `preflight-secrets` until you replace that placeholder (`gh secret set GEMINI_API_KEY`, or the matching provider secret).
+
 > **Optional:** Password managers (`pass`, 1Password CLI, etc.) can pipe into `sh -s -- --key-stdin`; this is advanced and not required for Tier 1.
 
 **Provider registry** (`providers.json` at the factory repo root) defines valid `--provider` slugs:
@@ -55,14 +57,14 @@ gh workflow run planner.yml -f requirement="Add a health endpoint"
 
 ## What this mode is
 
-- **In scope:** Reusable workflows in your repository (pinned to `@v1`, e.g. `uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1`), the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
+- **In scope:** Reusable workflows in your repository (pinned to `@v1.1.0`, e.g. `uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1.1.0`), the Python `factory-engine` stages they invoke, and GitHub’s built-in `GITHUB_TOKEN`.
 - **Out of scope:** Deploying the Next.js control plane, provisioning `DATABASE_URL`, `FACTORY_WEBHOOK_SECRET`, `RENDER_DEPLOY_HOOK_URL`, or workflow callbacks to a live dashboard.
 
 For Tier 2 callback and webhook setup, see the [README Tier 2 quickstart](../../README.md#tier-2-quickstart-control-plane).
 
 ## Caller workflow templates
 
-Add these six files under `.github/workflows/` in your **target** repository. Each pins `ankul01/agent-factory` reusable workflows at **`@v1`** and uses **`secrets: inherit`** (same content as bootstrap templates in `src/lib/bootstrap-templates.ts`). Include `qa-test.yml` so QA runs after an approved code review (or on a collaborator `/qa` comment).
+Add these six files under `.github/workflows/` in your **target** repository. Each pins `ankul01/agent-factory` reusable workflows at **`@v1.1.0`** and uses **`secrets: inherit`** (same content as bootstrap templates in `src/lib/bootstrap-templates.ts`). Include `qa-test.yml` so QA runs after an approved code review (or on a collaborator `/qa` comment). Bootstrap and install against `@v1.1.0` require that GitHub Release to exist.
 
 <details>
 <summary><code>.github/workflows/planner.yml</code></summary>
@@ -71,7 +73,7 @@ Add these six files under `.github/workflows/` in your **target** repository. Ea
 # Secrets are forwarded via secrets: inherit. Which API keys you need depends on
 # stages.plan / stages.review in .agent-factory.yml (for example GEMINI_API_KEY,
 # GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
-# OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
+# XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
 name: Plan a requirement
 
 on:
@@ -99,7 +101,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1.1.0
     with:
       requirement: ${{ inputs.requirement }}
       slug: ${{ inputs.slug }}
@@ -116,7 +118,7 @@ jobs:
 # Secrets are forwarded via secrets: inherit. Which API keys you need depends on
 # stages.plan / stages.review in .agent-factory.yml (for example GEMINI_API_KEY,
 # GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
-# OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
+# XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
 name: Revise Plan from PR Feedback
 
 on:
@@ -139,7 +141,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-planner-revise.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-planner-revise.yml@v1.1.0
     with:
       pr_number: ${{ github.event.issue.number }}
       comment_body: ${{ github.event.comment.body }}
@@ -153,13 +155,11 @@ jobs:
 
 ```yaml
 # Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml (cursor → CURSOR_API_KEY;
-# gemini_cli → GEMINI_API_KEY; custom_cli → CUSTOM_CODER_CMD plus keys your CLI
-# reads, e.g. OPENAI_API_KEY). Also: GROQ_API_KEY, NVIDIA_API_KEY.
-# The called reusable workflow enforces a ~15 minute job budget (timeout-minutes
-# cannot be set on a job that uses: a reusable workflow). Override CLI subprocess
-# timeout with repository variable CODER_FALLBACK_TIMEOUT_SEC (alias GEMINI_CLI_TIMEOUT_SEC);
-# use 600 or less so the sum of fallback CLI attempts stays within the job budget.
+# stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
+# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
+# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
+# inherited but not mapped by that job. The reusable trigger-coder job budget is 5 minutes
+# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 name: Trigger Cursor Coding Agent on Approved Plan
 
 on:
@@ -179,7 +179,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@v1.1.0
     with:
       head_ref: ${{ github.head_ref }}
       base_ref: ${{ github.base_ref }}
@@ -214,7 +214,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@v1.1.0
     with:
       runtime: none
     secrets: inherit
@@ -227,7 +227,7 @@ Set `runtime: python312` instead of `none` if your target repo is a Python proje
 <details>
 <summary><code>.github/workflows/qa-test.yml</code></summary>
 
-The installer writes a caller that listens for **`workflow_run`** of `PR Tests and AI Code Review` and for **`/qa`** comments. It calls `reusable-qa-test.yml@v1` with a quoted string `pr_number` and `runtime: none` (or `python312`). Collaborators (`OWNER` / `MEMBER` / `COLLABORATOR`) can comment `/qa` on a non-`plan/` pull request. Auto-run starts only after `pr-review.yml` succeeds. Humans merge. See `src/lib/bootstrap-templates.ts` (`qaTestYml`).
+The installer writes a caller that listens for **`workflow_run`** of `PR Tests and AI Code Review` and for **`/qa`** comments. It calls `reusable-qa-test.yml@v1.1.0` with a quoted string `pr_number` and `runtime: none` (or `python312`). Collaborators (`OWNER` / `MEMBER` / `COLLABORATOR`) can comment `/qa` on a non-`plan/` pull request. Auto-run starts only after `pr-review.yml` succeeds. Humans merge. See `src/lib/bootstrap-templates.ts` (`qaTestYml`).
 
 </details>
 
@@ -236,18 +236,32 @@ The installer writes a caller that listens for **`workflow_run`** of `PR Tests a
 
 ```yaml
 # Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml (cursor → CURSOR_API_KEY;
-# gemini_cli → GEMINI_API_KEY; custom_cli → CUSTOM_CODER_CMD plus keys your CLI
-# reads, e.g. OPENAI_API_KEY). Also: GROQ_API_KEY, NVIDIA_API_KEY.
-# The called reusable workflow enforces a ~15 minute job budget (timeout-minutes
-# cannot be set on a job that uses: a reusable workflow). Override CLI subprocess
-# timeout with repository variable CODER_FALLBACK_TIMEOUT_SEC (alias GEMINI_CLI_TIMEOUT_SEC);
-# use 600 or less so the sum of fallback CLI attempts stays within the job budget.
+# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml maps
+# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
+# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
+# inherited but not mapped by that job. The reusable code-fix job budget is 10 minutes
+# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 name: Fix PR from /fix Comment
 
 on:
   issue_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      comment_body:
+        description: "Fix instructions / QA failure summary"
+        required: false
+        type: string
+        default: ""
+      cursor_model:
+        description: "Optional Cursor model ID override"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -257,19 +271,20 @@ permissions:
 jobs:
   code-fix:
     if: >-
-      github.event.issue.pull_request &&
-      github.event.sender.type != 'Bot' &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
-      startsWith(github.event.comment.body, '/fix')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/fix'))
     permissions:
       contents: write
       pull-requests: write
       issues: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@v1
+    uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@v1.1.0
     with:
-      pr_number: "${{ github.event.issue.number }}"
-      comment_body: ${{ github.event.comment.body }}
-      cursor_model: ${{ vars.CURSOR_MODEL }}
+      pr_number: "${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.issue.number }}"
+      comment_body: ${{ github.event_name == 'workflow_dispatch' && inputs.comment_body || github.event.comment.body }}
+      cursor_model: ${{ github.event_name == 'workflow_dispatch' && inputs.cursor_model || vars.CURSOR_MODEL }}
     secrets: inherit
 ```
 
@@ -283,9 +298,10 @@ Also add a minimal `.agent-factory.yml` in the repo root (see [README example](.
 
 | Name | Required? | Purpose |
 |------|-----------|---------|
-| `GEMINI_API_KEY` | Recommended for Tier 1 | Default **planner** and **reviewer** routes, plus **code** and **fix** via `gemini_cli` on newly installed repos. |
+| `GEMINI_API_KEY` | Required for the default Gemini path | Default **planner** and **reviewer** routes, plus **code** and **fix** via `gemini_cli` on newly installed repos. |
 | `GROQ_API_KEY` | Optional | Extra **fallback chain** for plan/review only (for example `groq-oss`). Does **not** run code/fix by itself. |
 | `CURSOR_API_KEY` | Optional | Preferred when your `stages.code` / `stages.fix` use `cursor`; otherwise `gemini_cli` uses `GEMINI_API_KEY`. |
+| `PLAN_PROVIDER` | Optional Actions variable | Used when `.agent-factory.yml` omits `stages.plan`. The reusable planner workflow default is `auto`. |
 
 `GH_TOKEN` / `GITHUB_TOKEN` is already supplied by GitHub Actions (`github.token`) in the reusable workflows. **Do not** create a separate personal access token secret for routine factory runs.
 
@@ -357,8 +373,8 @@ See [coder-providers-and-fallback.md](./coder-providers-and-fallback.md) for ove
 
 Reusable workflows checkout `ankul01/agent-factory` by default (`repository: ankul01/agent-factory` plus `factory_ref`, default `main`). If you **fork** this repository:
 
-1. Point caller workflows at **your fork** (`uses: <you>/agent-factory/.github/workflows/reusable-*.yml@<ref>`) **or** keep using `ankul01/agent-factory@v1` and only override `factory_ref` when you need engine code from your fork.
-2. To run engine and prompts from a specific version of your fork, add **`factory_ref`** to your **caller** workflow’s **`with:`** block when you `uses:` a reusable workflow—for example `factory_ref: main` or `factory_ref: v1`. GitHub Actions then checks out that branch or tag of the factory repository alongside your target repo.
+1. Point caller workflows at **your fork** (`uses: <you>/agent-factory/.github/workflows/reusable-*.yml@<ref>`) **or** keep using `ankul01/agent-factory@v1.1.0` and only override `factory_ref` when you need engine code from your fork.
+2. To run engine and prompts from a specific version of your fork, add **`factory_ref`** to your **caller** workflow’s **`with:`** block when you `uses:` a reusable workflow—for example `factory_ref: main` or `factory_ref: v1.1.0`. GitHub Actions then checks out that branch or tag of the factory repository alongside your target repo.
 3. Configure **Settings → Actions → General**: enable **Read and write permissions** and **Allow GitHub Actions to create and approve pull requests**. Fork PRs from other users do **not** receive your repository secrets; only runs in your repo (or `workflow_dispatch` on your fork) can use keys you set under **Settings → Secrets and variables → Actions**.
 4. Set at least one LLM secret (`GEMINI_API_KEY` for the simplest path; optionally `GROQ_API_KEY` / `CURSOR_API_KEY`). Leave `FACTORY_CALLBACK_URL`, `ORCHESTRATOR_URL`, and `ORCHESTRATOR_CALLBACK_SECRET` unset unless you also run the control plane.
 

@@ -1,11 +1,9 @@
 # Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml (cursor → CURSOR_API_KEY;
-# gemini_cli → GEMINI_API_KEY; custom_cli → CUSTOM_CODER_CMD plus keys your CLI
-# reads, e.g. OPENAI_API_KEY). Also: GROQ_API_KEY, NVIDIA_API_KEY.
-# The called reusable workflow enforces a ~15 minute job budget (timeout-minutes
-# cannot be set on a job that uses: a reusable workflow). Override CLI subprocess
-# timeout with repository variable CODER_FALLBACK_TIMEOUT_SEC (alias GEMINI_CLI_TIMEOUT_SEC);
-# use 600 or less so the sum of fallback CLI attempts stays within the job budget.
+# stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
+# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
+# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
+# inherited but not mapped by that job. The reusable trigger-coder job budget is 5 minutes
+# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 name: Trigger Cursor Coding Agent on Approved Plan
 
 on:

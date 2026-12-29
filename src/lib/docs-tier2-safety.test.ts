@@ -58,6 +58,7 @@ test("drizzle-kit is locked at 0.31.11", () => {
   };
   assert.equal(lock.packages["node_modules/drizzle-kit"]?.version, "0.31.11");
   assert.equal(lock.packages[""]?.overrides?.esbuild, "^0.25.12");
+  assert.equal(lock.packages["node_modules/esbuild"]?.version, "0.25.12");
 });
 
 test(".env.example lists required and optional control-plane env names", () => {

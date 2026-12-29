@@ -797,6 +797,51 @@ def test_run_trigger_coder_falls_back_to_single_agent_on_ineligible_manifest(
     assert result.dispatched_tasks == []
 
 
+def test_run_trigger_coder_passes_gh_token_from_env_without_github_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    env_token = "ghs_test_from_workflow_monkeypatched"
+    monkeypatch.setenv("GH_TOKEN", env_token)
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    plan_file = target_dir / "docs" / "plans" / "20261127-190000-add-tags.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+
+    factory_dir = tmp_path / "factory"
+    (factory_dir / ".agent-factory" / "prompts").mkdir(parents=True)
+    (factory_dir / ".agent-factory" / "prompts" / "coder.md").write_text("Coder.", encoding="utf-8")
+
+    seen: dict[str, object] = {}
+
+    class _CapturingRouter(CoderRouter):
+        def dispatch(self, task_context: dict) -> CoderResult:  # type: ignore[override]
+            seen["github_token"] = task_context.get("github_token")
+            return CoderResult(
+                provider="gemini_cli",
+                agent_id=None,
+                run_id=None,
+                tracking_url=None,
+                branch_name="feature/20261127-190000-add-tags-gemini-cap",
+            )
+
+    run_trigger_coder(
+        target_dir=target_dir,
+        factory_dir=factory_dir,
+        cursor_api_key="cur_key",
+        repo="ankul01/agent-factory-v110-test",
+        repo_url="https://github.com/ankul01/agent-factory-v110-test",
+        merge_commit_sha="deadbeef",
+        head_ref="plan/20261127-190000-add-tags",
+        coder_router=_CapturingRouter(),
+    )
+
+    assert seen["github_token"] == env_token
+
+
 def test_run_trigger_coder_passes_protected_paths_to_router(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

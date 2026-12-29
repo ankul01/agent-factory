@@ -49,12 +49,15 @@ test(".gitignore ignores env files but keeps .env.example trackable", () => {
 test("drizzle-kit is locked at 0.31.11", () => {
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
     devDependencies: Record<string, string>;
+    overrides?: { esbuild?: string };
   };
   assert.equal(pkg.devDependencies["drizzle-kit"], "^0.31.11");
+  assert.equal(pkg.overrides?.esbuild, "^0.25.12");
   const lock = JSON.parse(readFileSync(join(REPO_ROOT, "package-lock.json"), "utf8")) as {
-    packages: Record<string, { version?: string }>;
+    packages: Record<string, { version?: string; overrides?: { esbuild?: string } }>;
   };
   assert.equal(lock.packages["node_modules/drizzle-kit"]?.version, "0.31.11");
+  assert.equal(lock.packages[""]?.overrides?.esbuild, "^0.25.12");
 });
 
 test(".env.example lists required and optional control-plane env names", () => {

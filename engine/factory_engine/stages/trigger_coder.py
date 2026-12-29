@@ -366,7 +366,7 @@ def run_trigger_coder(
     if not merge_sha:
         raise ValueError("merge_commit_sha is required.")
 
-    gh_token = github_client.token if github_client is not None else ""
+    gh_token = (github_client or GitHubClient(repo=repo)).token
     stage_model = None
     stage_model_params: list[dict[str, str]] | None = None
     if config.stages and config.stages.code:

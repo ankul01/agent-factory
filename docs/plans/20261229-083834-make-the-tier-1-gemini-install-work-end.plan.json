@@ -7,7 +7,7 @@
       "id": "task-tier1-gemini-e2e",
       "title": "Make Tier 1 Gemini install complete code, review, and QA",
       "type": "general",
-      "description": "Fix CLI git identity, dispatch review after GITHUB_TOKEN PRs on the trusted base ref, resolve QA from pr-review run-name, grant coder actions:write, detect test commands, dispatch code-fix from review and QA with trigger_source=auto, skip QA after autofix dispatch, isolate CLI secrets, pin gemini-cli, raise trigger-coder budget, add cursor fallback, surface LLM errors, pass factory_ref, apply planner model override to the primary HTTP and Cursor routes, fix Stage 8 workflow path check, and update docs/changelog/pin to v1.1.1. Start from latest main so PR #109 GH_TOKEN fallback stays intact. Do not publish a release or edit src/proxy.ts, src/db/schema.ts, or root .agent-factory.yml.",
+      "description": "Fix CLI git identity, dispatch review after GITHUB_TOKEN PRs on the trusted base ref, set pr-review run-name to PR Tests and AI Code Review PR #<n>, resolve QA from workflow_run.display_title with an anchored pattern, grant QA resolve actions:read and fail closed on artifact lookup errors, keep caller plan/ skip on pull_request and reusable plan/ skip on resolved head ref for dispatch, grant coder actions:write, detect test commands, dispatch code-fix from review and QA with trigger_source=auto, skip QA after autofix dispatch, isolate CLI secrets, pin gemini-cli, raise trigger-coder budget, add cursor fallback, surface LLM errors, pass factory_ref, apply planner model override to the primary HTTP and Cursor routes, fix Stage 8 workflow path check, and update docs/changelog/pin to v1.1.1. Start from latest main so PR #109 GH_TOKEN fallback stays intact. Do not publish a release or edit src/proxy.ts, src/db/schema.ts, or root .agent-factory.yml.",
       "depends_on": [],
       "owned_paths": [
         "engine/",
@@ -23,10 +23,10 @@
       "skills": ["fullstack-next"],
       "acceptance_criteria": [
         "CLI commits succeed with bot identity on a repo with no global git identity, including a cli.py trigger-coder run against a real local git repo.",
-        "GITHUB_TOKEN feature PRs dispatch pr-review.yml on the trusted base ref; Cursor PRs are not reviewed twice; fork and plan/ guards use resolved head repository and head ref; failed review dispatch fails the coder step.",
-        "QA callers resolve a dispatched review from pr-review.yml run-name and start QA only when that PR is open and in the same repository.",
+        "GITHUB_TOKEN feature PRs dispatch pr-review.yml on the trusted base ref; Cursor PRs are not reviewed twice; fork checks use the resolved head repository; caller plan/ skip stays on pull_request runs; reusable plan/ skip uses the resolved head ref on dispatch; failed review dispatch fails the coder step.",
+        "QA callers parse github.event.workflow_run.display_title with ^PR Tests and AI Code Review PR #([0-9]+)$ and fall back to head_sha lookup only when that pattern does not match; QA starts only when that PR is open and in the same repository.",
         "Installer accepts --test-command or detects package.json/pyproject.toml/pom.xml and never writes a fake-pass command.",
-        "Review auto-fix dispatches code-fix.yml, keeps contents: read, retry cap, and skips protected-path and secret findings; QA skips a review run that dispatched auto-fix; qa_test.py passes trigger_source=auto.",
+        "Review auto-fix dispatches code-fix.yml, keeps contents: read, retry cap, and skips protected-path and secret findings; QA resolve grants actions: read, keeps contents: read, fails the job if artifact lookup fails, skips a review run that dispatched auto-fix, and qa_test.py passes trigger_source=auto.",
         "CLI subprocesses do not inherit GH_TOKEN, GITHUB_TOKEN, ORCHESTRATOR_CALLBACK_SECRET, or unrelated provider keys; trigger-coder and code-fix jobs and callers grant actions: write.",
         "Generated callers pass factory_ref equal to the release pin; primary-route planner override uses non-empty workflow model input, then PLAN_MODEL, then stages.plan.model, including HTTP routes.",
         "Stage 8 checks .github/workflows/planner.yml path; CHANGELOG covers v1.0.1, v1.1.0, and v1.1.1; RELEASE_TAG is v1.1.1.",

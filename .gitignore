@@ -49,3 +49,4 @@ engine/.venv/
 *diffs.txt
 *inline-comments*.txt
 .env*
+!.env.example

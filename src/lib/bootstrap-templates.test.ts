@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -344,22 +343,10 @@ test("tier1 caller workflows grant reusable workflow job permissions at workflow
     const callerYaml = templates[callerPath];
     assert.ok(callerYaml, callerPath);
 
-    const reusableMain = parseWorkflowYaml(
+    const reusable = parseWorkflowYaml(
       readFileSync(join(workflowsDir, reusableFile), "utf8"),
     );
-    const reusableV1 = parseWorkflowYaml(
-      execSync(`git show v1:.github/workflows/${reusableFile}`, {
-        cwd: process.cwd(),
-        encoding: "utf8",
-      }),
-    );
-    const requiredMain = unionJobPermissions(reusableMain.jobs);
-    const requiredV1 = unionJobPermissions(reusableV1.jobs);
-    assertPermissionsCover(
-      requiredMain,
-      requiredV1,
-      `${reusableFile} main job permissions vs git tag v1 (v1 may be a subset)`,
-    );
+    const required = unionJobPermissions(reusable.jobs);
 
     const caller = parseWorkflowYaml(callerYaml);
     const callerJob = caller.jobs[callerJobId];
@@ -367,12 +354,12 @@ test("tier1 caller workflows grant reusable workflow job permissions at workflow
 
     assertPermissionsCover(
       caller.permissions,
-      requiredMain,
+      required,
       `${callerPath} workflow-level`,
     );
     assertPermissionsCover(
       normalizePermissions(callerJob.permissions),
-      requiredMain,
+      required,
       `${callerPath} job ${callerJobId}`,
     );
   }

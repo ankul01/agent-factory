@@ -64,7 +64,6 @@ Verified current failures this change must close:
 - Model precedence for every planner and revise provider is: non-empty workflow `model` input, then non-empty `PLAN_MODEL`, then configured `stages.plan.model`. The override applies only to the primary route. Fallback providers keep their own models. HTTP planner and revise paths receive `PLAN_MODEL`.
 - `qa_test.py` passes `trigger_source=auto` when it dispatches `code-fix.yml`.
 - When a review run dispatches auto-fix, that run publishes an `autofix-dispatched` artifact. QA skips that review run. The later fix push starts a new review; QA runs only after a review that did not dispatch auto-fix.
-- The former “Authorization:” risk heading is worded as “Permissions:”.
 
 ## 2. Scope and Non-Goals
 

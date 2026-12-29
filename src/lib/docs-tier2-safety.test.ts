@@ -40,6 +40,23 @@ function pinMatches(content: string): void {
   assert.doesNotMatch(content, /@v1(?:\s|$)/);
 }
 
+test(".gitignore ignores env files but keeps .env.example trackable", () => {
+  const gitignore = readFileSync(join(REPO_ROOT, ".gitignore"), "utf8");
+  assert.match(gitignore, /^\.env\*$/m);
+  assert.match(gitignore, /^!\.env\.example$/m);
+});
+
+test("drizzle-kit is locked at 0.31.11", () => {
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+    devDependencies: Record<string, string>;
+  };
+  assert.equal(pkg.devDependencies["drizzle-kit"], "^0.31.11");
+  const lock = JSON.parse(readFileSync(join(REPO_ROOT, "package-lock.json"), "utf8")) as {
+    packages: Record<string, { version?: string }>;
+  };
+  assert.equal(lock.packages["node_modules/drizzle-kit"]?.version, "0.31.11");
+});
+
 test(".env.example lists required and optional control-plane env names", () => {
   const envExample = readFileSync(join(REPO_ROOT, ".env.example"), "utf8");
   for (const name of REQUIRED_ENV) {

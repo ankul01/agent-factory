@@ -1,0 +1,36 @@
+{
+  "plan_id": "20261229-083834-make-the-tier-1-gemini-install-work-end",
+  "slug": "make-the-tier-1-gemini-install-work-end",
+  "requirement": "Make a v1.1.0 Tier 1 Gemini install complete plan, code, review, and QA without manual intervention.",
+  "tasks": [
+    {
+      "id": "task-tier1-gemini-e2e",
+      "title": "Make Tier 1 Gemini install complete code, review, and QA",
+      "type": "general",
+      "description": "Fix CLI git identity, dispatch review after GITHUB_TOKEN PRs, detect test commands, dispatch code-fix from review, isolate CLI secrets, pin gemini-cli, raise trigger-coder budget, add cursor fallback, surface LLM errors, pass factory_ref, honor planner model override, fix Stage 8 workflow path check, and update docs/changelog/pin to v1.1.1. Start from latest main so PR #109 GH_TOKEN fallback stays intact. Do not publish a release or edit src/proxy.ts, src/db/schema.ts, or root .agent-factory.yml.",
+      "depends_on": [],
+      "owned_paths": [
+        "engine/",
+        ".github/workflows/",
+        "src/lib/",
+        "src/app/install/",
+        "docs/",
+        "README.md",
+        "CHANGELOG.md",
+        "install.sh",
+        "release/tier1/"
+      ],
+      "skills": ["fullstack-next"],
+      "acceptance_criteria": [
+        "CLI commits succeed with bot identity on a repo with no global git identity, including a cli.py trigger-coder run against a real local git repo.",
+        "GITHUB_TOKEN feature PRs dispatch pr-review.yml; Cursor PRs are not reviewed twice; fork and plan/ guards stay intact.",
+        "Installer accepts --test-command or detects package.json/pyproject.toml/pom.xml and never writes a fake-pass command.",
+        "Review auto-fix dispatches code-fix.yml, keeps contents: read, retry cap, and skips protected-path and secret findings.",
+        "CLI subprocesses do not inherit GH_TOKEN, GITHUB_TOKEN, ORCHESTRATOR_CALLBACK_SECRET, or unrelated provider keys.",
+        "Generated callers pass factory_ref equal to the release pin; non-empty planner model input overrides stages.plan.model.",
+        "Stage 8 checks .github/workflows/planner.yml path; CHANGELOG covers v1.0.1, v1.1.0, and v1.1.1; RELEASE_TAG is v1.1.1.",
+        "engine ruff/pytest and npm test, tsc --noEmit, lint, and build pass; regenerating release assets leaves no diff and SHA256SUMS matches."
+      ]
+    }
+  ]
+}

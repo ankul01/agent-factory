@@ -346,6 +346,7 @@ def _init_git_repo(repo_dir: Path) -> None:
 
 
 def _stub_git_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "test-gh-push-token")
     original_run = subprocess.run
 
     def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:

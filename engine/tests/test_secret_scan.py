@@ -524,6 +524,7 @@ def test_run_plan_and_run_revise_scrub_failure_callback(
     monkeypatch.setenv("FACTORY_CALLBACK_URL", callback_url)
     monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
     monkeypatch.setenv("CUSTOM_CODER_CMD", "sentinel-custom-cmd")
+    monkeypatch.setenv("GH_TOKEN", "test-gh-push-token")
 
     target_dir = tmp_path / "target"
     target_dir.mkdir()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from pathlib import Path
@@ -34,15 +35,37 @@ def _init_git_repo(repo_dir: Path) -> None:
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo_dir, check=True, capture_output=True)
 
 
-def _stub_git_push(monkeypatch: pytest.MonkeyPatch) -> None:
+_PUSH_TOKEN = "ghp_cursor_plan_push_sentinel"
+
+
+def _assert_push_envs_authenticated(envs: list[dict[str, str]], token: str, repo: Path) -> None:
+    assert envs, "expected at least one git push"
+    for env in envs:
+        assert env.get("GIT_CONFIG_KEY_0") == "http.https://github.com/.extraheader"
+        value = env.get("GIT_CONFIG_VALUE_0") or ""
+        assert value.startswith("AUTHORIZATION: basic ")
+        decoded = base64.b64decode(value.split()[-1]).decode()
+        assert decoded == f"x-access-token:{token}"
+    config_text = (repo / ".git" / "config").read_text(encoding="utf-8")
+    assert token not in config_text
+    assert "AUTHORIZATION" not in config_text
+
+
+def _stub_git_push(
+    monkeypatch: pytest.MonkeyPatch, token: str = _PUSH_TOKEN
+) -> list[dict[str, str]]:
+    monkeypatch.setenv("GH_TOKEN", token)
     original_run = subprocess.run
+    captured: list[dict[str, str]] = []
 
     def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
         if cmd[:2] == ["git", "push"]:
+            captured.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("factory_engine.coders.git_ops.subprocess.run", fake_run)
+    return captured
 
 
 def _planner_llm_client() -> LLMClient:
@@ -75,7 +98,7 @@ def test_planner_dispatches_cursor_on_seeded_plan_pr_with_plan_model(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
-    _stub_git_push(monkeypatch)
+    push_envs = _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     prompts_dir = factory_dir / ".agent-factory" / "prompts"
@@ -140,6 +163,7 @@ def test_planner_dispatches_cursor_on_seeded_plan_pr_with_plan_model(
     assert result.branch_name.startswith("plan/")
     assert result.pr_number == 77
     assert result.pr_url == "https://github.com/ankul01/task-manager/pull/77"
+    _assert_push_envs_authenticated(push_envs, _PUSH_TOKEN, target_dir)
 
 
 @respx.mock
@@ -155,7 +179,7 @@ def test_planner_omits_model_when_plan_and_cursor_model_unset(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
-    _stub_git_push(monkeypatch)
+    push_envs = _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     factory_dir.mkdir()
@@ -190,6 +214,7 @@ def test_planner_omits_model_when_plan_and_cursor_model_unset(
     assert result.route_name == "cursor"
     assert result.model_used == "cursor"
     assert result.pr_number == 78
+    _assert_push_envs_authenticated(push_envs, _PUSH_TOKEN, target_dir)
 
 
 @respx.mock
@@ -206,7 +231,7 @@ def test_planner_falls_back_to_llm_on_cursor_400_concurrency_limit(
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     _init_git_repo(target_dir)
-    _stub_git_push(monkeypatch)
+    push_envs = _stub_git_push(monkeypatch)
 
     factory_dir = tmp_path / "factory"
     factory_dir.mkdir()
@@ -250,6 +275,8 @@ def test_planner_falls_back_to_llm_on_cursor_400_concurrency_limit(
     assert result.pr_number == 42
     assert result.pr_url == "https://github.com/ankul01/task-manager/pull/42"
     gh.create_pull_request.assert_called_once()
+    assert len(push_envs) >= 2
+    _assert_push_envs_authenticated(push_envs, _PUSH_TOKEN, target_dir)
 
 
 @respx.mock

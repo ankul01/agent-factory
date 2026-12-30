@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from pathlib import Path
@@ -34,6 +35,39 @@ def _planner_llm_client() -> LLMClient:
         profiles={"planner": ProfileRoutes(routes=[route])},
     )
     return LLMClient(config=cfg)
+
+
+_PUSH_TOKEN = "ghp_revise_push_sentinel"
+
+
+def _assert_push_envs_authenticated(envs: list[dict[str, str]], token: str, repo: Path) -> None:
+    assert envs, "expected at least one git push"
+    for env in envs:
+        assert env.get("GIT_CONFIG_KEY_0") == "http.https://github.com/.extraheader"
+        value = env.get("GIT_CONFIG_VALUE_0") or ""
+        assert value.startswith("AUTHORIZATION: basic ")
+        decoded = base64.b64decode(value.split()[-1]).decode()
+        assert decoded == f"x-access-token:{token}"
+    config_text = (repo / ".git" / "config").read_text(encoding="utf-8")
+    assert token not in config_text
+    assert "AUTHORIZATION" not in config_text
+
+
+def _stub_git_push(
+    monkeypatch: pytest.MonkeyPatch, token: str = _PUSH_TOKEN
+) -> list[dict[str, str]]:
+    monkeypatch.setenv("GH_TOKEN", token)
+    original_run = subprocess.run
+    captured: list[dict[str, str]] = []
+
+    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        if cmd[:2] == ["git", "push"]:
+            captured.append(dict(kwargs.get("env") or {}))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("factory_engine.coders.git_ops.subprocess.run", fake_run)
+    return captured
 
 
 def _init_git_repo(repo_dir: Path) -> None:
@@ -138,14 +172,7 @@ def test_run_revise_updates_plan_commits_comments_and_posts_callback(
         "html_url": "https://github.com/ankul01/task-manager/pull/12#issuecomment-2"
     }
 
-    original_run = subprocess.run
-
-    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        if cmd[:2] == ["git", "push"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    push_envs = _stub_git_push(monkeypatch)
 
     result = run_revise(
         target_dir=target_dir,
@@ -183,6 +210,61 @@ def test_run_revise_updates_plan_commits_comments_and_posts_callback(
         "openQuestionsCount": 1,
         "modelUsed": "gemini-4-hydrogen",
     }
+    _assert_push_envs_authenticated(push_envs, _PUSH_TOKEN, target_dir)
+
+
+@respx.mock
+def test_run_revise_push_fails_without_github_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    _init_git_repo(target_dir)
+    plan_id = "20261127-180000-add-due-dates"
+    head_ref = f"plan/{plan_id}"
+    subprocess.run(
+        ["git", "checkout", "-b", head_ref], cwd=target_dir, check=True, capture_output=True
+    )
+    plan_file = target_dir / "docs" / "plans" / f"{plan_id}.md"
+    plan_file.parent.mkdir(parents=True)
+    plan_file.write_text("# Old\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", f"docs/plans/{plan_id}.md"], cwd=target_dir, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "draft"], cwd=target_dir, check=True, capture_output=True
+    )
+    factory_dir = tmp_path / "factory"
+    factory_dir.mkdir()
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "# Revised\n"}]}}]},
+        )
+    )
+    gh = MagicMock()
+    gh.repo = "ankul01/task-manager"
+    gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment/1"}
+
+    with pytest.raises(RuntimeError, match="Missing GH_TOKEN or GITHUB_TOKEN"):
+        run_revise(
+            target_dir=target_dir,
+            factory_dir=factory_dir,
+            pr_number=12,
+            head_ref=head_ref,
+            comment_body="/revise Please clarify timezone handling",
+            github_client=gh,
+            llm_client=_planner_llm_client(),
+        )
 
 
 @respx.mock
@@ -306,14 +388,7 @@ def test_run_revise_commits_only_plan_file_ignoring_prestaged(
     gh.repo = "ankul01/task-manager"
     gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment/1"}
 
-    original_run = subprocess.run
-
-    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        if cmd[:2] == ["git", "push"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    _stub_git_push(monkeypatch)
 
     result = run_revise(
         target_dir=target_dir,
@@ -398,14 +473,7 @@ def test_run_revise_syncs_and_removes_plan_json_sidecar(
     gh.repo = "ankul01/agent-factory"
     gh.comment_on_pr.return_value = {"html_url": "https://example.com/comment/1"}
 
-    original_run = subprocess.run
-
-    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        if cmd[:2] == ["git", "push"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return original_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    _stub_git_push(monkeypatch)
 
     run_revise(
         target_dir=target_dir,

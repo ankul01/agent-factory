@@ -93,6 +93,7 @@ jobs:
           path: target
           ref: ${{ steps.pr_info.outputs.head_ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Checkout agent-factory engine
         if: steps.pr_info.outputs.head_ref != ''
@@ -101,6 +102,7 @@ jobs:
           repository: ankul01/agent-factory
           ref: ${{ inputs.factory_ref }}
           path: factory
+          persist-credentials: false
           sparse-checkout: |
             engine
             skills

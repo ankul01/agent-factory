@@ -146,6 +146,15 @@ def llm_provider_to_route(
     return None
 
 
+def resolve_plan_model_override(workflow_model: str | None) -> str | None:
+    """Workflow ``model`` input, then ``PLAN_MODEL``, else None."""
+    workflow = (workflow_model or "").strip()
+    if workflow:
+        return workflow
+    env_model = (os.environ.get("PLAN_MODEL") or "").strip()
+    return env_model or None
+
+
 def expand_llm_stage_chain(
     stage_route: StageRouteConfig,
     *,

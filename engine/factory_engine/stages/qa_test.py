@@ -546,6 +546,7 @@ def run_qa_test(
                         "pr_number": str(pr_number),
                         "comment_body": feedback,
                         "cursor_model": os.environ.get("CURSOR_MODEL", ""),
+                        "trigger_source": "auto",
                     },
                     ref=resolved_base or "main",
                 )
@@ -567,6 +568,13 @@ def run_qa_test(
     llm_section = redact_qa_text(review_text.strip()) if review_text else (
         "> Automated QA LLM output was unavailable; verdict is fail-closed.\n"
     )
+    missing_test_cmd = ""
+    if not command and test_status == "PENDING":
+        missing_test_cmd = (
+            "Set test_command in .agent-factory.yml, for example "
+            'test_command: "npm test".\n'
+            'add `test_command: "<command>"` to `.agent-factory.yml`\n\n'
+        )
     comment_body = redact_qa_text(
         f"{marker}\n"
         f"{dispatch_marker}"
@@ -577,6 +585,7 @@ def run_qa_test(
         f"- **Tests:** `{test_status}`\n"
         f"- **Latest review:** `{review_verdict}`\n"
         f"- **P0 / P1:** `{p0_count}` / `{p1_count}`\n\n"
+        f"{missing_test_cmd}"
         f"{security_block + chr(10) + chr(10) if security_block else ''}"
         f"{llm_section}\n"
         f"{escalate_note}"

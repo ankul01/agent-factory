@@ -235,6 +235,7 @@ def run_revise(
             StageCloudDelegateSuccess,
             run_configured_llm_stage,
         )
+        from factory_engine.stage_routing import resolve_plan_model_override
 
         def _revise_cursor_cloud_bridge(plan_model: str | None) -> str:
             if not cursor_key:
@@ -244,8 +245,7 @@ def run_revise(
 
             effective_model = (
                 (plan_model or "").strip()
-                or (os.getenv("PLAN_MODEL") or "").strip()
-                or (model_override or "").strip()
+                or resolve_plan_model_override(model_override)
                 or (stages_plan_cfg.model if stages_plan_cfg else None)
                 or None
             )
@@ -332,7 +332,7 @@ def run_revise(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 telemetry_stage_name="planner_revise",
-                model_override=(model_override or "").strip() or None,
+                model_override=resolve_plan_model_override(model_override),
                 cursor_cloud_bridge=_revise_cursor_cloud_bridge if not dry_run else None,
             )
         except StageCloudDelegateSuccess as delegated:
@@ -392,9 +392,10 @@ def run_revise(
     )
 
     if use_cursor and not dry_run:
+        from factory_engine.stage_routing import resolve_plan_model_override
+
         plan_model = (
-            (os.getenv("PLAN_MODEL") or "").strip()
-            or (model_override or "").strip()
+            resolve_plan_model_override(model_override)
             or (stages_plan_cfg.model if stages_plan_cfg else None)
             or None
         )

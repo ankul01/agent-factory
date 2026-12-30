@@ -117,6 +117,7 @@ def test_qa_fail_run1_dispatches_fix_1_of_2(tmp_path: Path) -> None:
     )
     inputs = kwargs.get("inputs") or {}
     assert inputs.get("pr_number") == "8"
+    assert inputs.get("trigger_source") == "auto"
     assert "agent-factory:qa-fix-dispatch attempt=1/2" in result.comment_body
     gh.add_labels.assert_any_call(8, ["qa-failed"])
 
@@ -473,3 +474,23 @@ def test_github_actions_does_not_execute_qa_command(
         precomputed_test_output="ok",
     )
     assert result.test_status == "PASSED"
+
+
+def test_qa_missing_test_command_comment(tmp_path: Path) -> None:
+    result = run_qa_test(
+        target_dir=tmp_path,
+        factory_dir=tmp_path,
+        pr_number=8,
+        github_client=_gh(),
+        llm_client=_llm(PASS_LLM),
+        command_runner=lambda *_args: ("PENDING", ""),
+        gh_run_id="115",
+        trusted_config=FactoryConfig(),
+    )
+    assert result.test_status == "PENDING"
+    assert result.verdict != "PASSED"
+    assert (
+        'Set test_command in .agent-factory.yml, for example test_command: "npm test".'
+        in result.comment_body
+    )
+    assert 'add `test_command: "<command>"` to `.agent-factory.yml`' in result.comment_body

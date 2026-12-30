@@ -4,6 +4,24 @@ All notable changes to **Agent Factory** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-30
+
+### Fixed
+- CLI coder git identity, GITHUB_TOKEN review dispatch on the trusted base ref, and QA handoff via `PR Tests and AI Code Review PR #<n>`.
+- Review auto-fix dispatches `code-fix.yml` with `trigger_source=auto`; QA skips runs that published `autofix-dispatched`.
+- Gemini CLI npx pin `@google/gemini-cli@0.74.1`, 15-minute trigger-coder budget, CLI secret isolation, and planner model override (`model` input, then `PLAN_MODEL`, then `stages.plan.model`).
+- Installer `--test-command` / `--coder`, cursor fallback on code/fix, Stage 8 workflow path check, and `factory_ref: v1.1.1` on generated callers.
+
+## [1.1.0] - 2026-12-16
+
+### Added
+- Tier 1 GitHub-only installer pin, QA workflow, and Gemini CLI coder path for plan → code → review → QA.
+
+## [1.0.1] - 2026-12-14
+
+### Fixed
+- Installer origin and release-asset pin for GitHub Releases (`install.sh` no longer embeds a Vercel hostname).
+
 ## [1.0.0] - 2026-12-11
 
 First public open-source release of **Agent Factory** (`ankul01/agent-factory`), a $0-capable AI software factory combining a Next.js 16 control plane, a Python `factory-engine`, and reusable GitHub Actions workflows.

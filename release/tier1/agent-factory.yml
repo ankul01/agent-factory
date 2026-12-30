@@ -3,6 +3,7 @@ deploy_mode: local
 protected_paths:
   - ".github/workflows/**"
   - ".agent-factory.yml"
+test_command: "__AF_TEST_COMMAND__"
 plan_dir: docs/plans
 stages:
   plan:

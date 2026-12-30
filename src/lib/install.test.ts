@@ -40,10 +40,10 @@ test("install-origin has no vercel substring and exposes GitHub release URLs", (
   const src = readFileSync(join(REPO_ROOT, "src/lib/install-origin.ts"), "utf8");
   assert.doesNotMatch(src, /vercel/i);
   assert.match(src, /https:\/\/github\.com\/ankul01\/agent-factory\/releases\//);
-  assert.equal(RELEASE_TAG, "v1.1.0");
+  assert.equal(RELEASE_TAG, "v1.1.1");
   assert.equal(
     githubReleaseAssetUrl("planner.yml"),
-    "https://github.com/ankul01/agent-factory/releases/download/v1.1.0/planner.yml",
+    "https://github.com/ankul01/agent-factory/releases/download/v1.1.1/planner.yml",
   );
   assert.throws(() => githubReleaseAssetUrl(".agent-factory.yml"));
   assert.throws(() => githubReleaseAssetUrl("evil/path"));
@@ -56,8 +56,8 @@ test("committed install.sh matches generateInstallScript byte-for-byte", () => {
   assert.ok(onDisk.startsWith("#!/bin/sh"));
   assert.doesNotMatch(onDisk, /vercel\.app/i);
   assert.doesNotMatch(onDisk, /\$ORIGIN/);
-  assert.match(onDisk, /releases\/download\/v1\.1\.0/);
-  assert.match(onDisk, /PINNED_REF='v1\.1\.0'/);
+  assert.match(onDisk, /releases\/download\/v1\.1\.1/);
+  assert.match(onDisk, /PINNED_REF='v1\.1\.1'/);
   assert.ok(onDisk.includes(GITHUB_RELEASES_LATEST_DOWNLOAD));
 });
 
@@ -242,7 +242,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
   });
 });
 
-test("fill_templates pins @v1.1.0 and supports groq runtime python312", () => {
+test("fill_templates pins @v1.1.1 and supports groq runtime python312", () => {
   const tier1 = join(REPO_ROOT, "release/tier1");
   const assets = mkdtempSync(join(tmpdir(), "af-assets-"));
   const out = mkdtempSync(join(tmpdir(), "af-out-"));
@@ -274,7 +274,7 @@ fill_templates "${assets}" "${out}"`;
   assert.match(prReview, /runtime: python312/);
   for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(out, ".github/workflows", wf), "utf8");
-    assert.match(content, /@v1\.1\.0/);
+    assert.match(content, /@v1\.1\.1/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
     assert.doesNotMatch(content, /@v1([^0-9.]|$)/);
   }
@@ -377,7 +377,7 @@ test("--help prints GitHub latest install URL", () => {
   assert.match(out, /github\.com\/ankul01\/agent-factory\/releases\/latest\/download\/install\.sh/);
   assert.doesNotMatch(out, /\$ORIGIN/);
   assert.doesNotMatch(out, /vercel\.app/i);
-  assert.doesNotMatch(out, /default: gemini/);
+  assert.doesNotMatch(out, /default: gemini(?:\s|$)/);
 });
 
 test("--provider validation lists every slug from providers.json", () => {
@@ -479,9 +479,9 @@ test("getTier1Templates pins workflow ref and does not change bootstrap presets"
   assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
   const asV1 = getTier1Templates({ ref: "v1", provider: "groq" });
   assert.match(asV1[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
-  assert.doesNotMatch(asV1[".github/workflows/planner.yml"], /@v1\.1\.0/);
+  assert.doesNotMatch(asV1[".github/workflows/planner.yml"], /@v1\.1\.1/);
   const python = getBootstrapTemplates("python-local");
-  assert.match(python[".github/workflows/planner.yml"], /@v1\.1\.0(?:\s|$)/);
+  assert.match(python[".github/workflows/planner.yml"], /@v1\.1\.1(?:\s|$)/);
   assert.doesNotMatch(python[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
 });
 
@@ -558,7 +558,7 @@ test("dry-run --yes --provider matrix logs secret names and qa-test.yml download
     assert.match(out, new RegExp(PROVIDER_SECRET[slug]));
     assert.match(
       out,
-      /download https:\/\/github\.com\/ankul01\/agent-factory\/releases\/download\/v1\.1\.0\/qa-test\.yml/,
+      /download https:\/\/github\.com\/ankul01\/agent-factory\/releases\/download\/v1\.1\.1\/qa-test\.yml/,
     );
   }
 });
@@ -600,17 +600,17 @@ test("generated install.sh names PINNED_REF and qa-test.yml on download failure"
 });
 
 test("pinned-ref consistency: RELEASE_TAG, filled workflows, SHA256SUMS, QA reusable", () => {
-  assert.equal(RELEASE_TAG, "v1.1.0");
+  assert.equal(RELEASE_TAG, "v1.1.1");
   const script = readFileSync(COMMITTED_INSTALL, "utf8");
-  assert.match(script, /PINNED_REF='v1\.1\.0'/);
+  assert.match(script, /PINNED_REF='v1\.1\.1'/);
   const filled = runFillTemplates("gemini", "", "none");
   for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(filled.out, ".github/workflows", wf), "utf8");
-    assert.match(content, /@v1\.1\.0/);
+    assert.match(content, /@v1\.1\.1/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
   }
   const qaCaller = readFileSync(join(filled.out, ".github/workflows/qa-test.yml"), "utf8");
-  assert.match(qaCaller, /reusable-qa-test\.yml@v1\.1\.0/);
+  assert.match(qaCaller, /reusable-qa-test\.yml@v1\.1\.1/);
   assert.ok(readFileSync(join(REPO_ROOT, ".github/workflows/reusable-qa-test.yml"), "utf8").length > 0);
   const sums = readFileSync(join(REPO_ROOT, "release/tier1/SHA256SUMS"), "utf8");
   assert.match(sums, /  qa-test\.yml$/m);

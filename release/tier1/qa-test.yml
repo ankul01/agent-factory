@@ -33,6 +33,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       pr_number: ${{ steps.meta.outputs.pr_number }}
       skip: ${{ steps.meta.outputs.skip }}
@@ -42,22 +43,72 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WR_DISPLAY_TITLE: ${{ github.event.workflow_run.display_title }}
+          WR_RUN_ID: ${{ github.event.workflow_run.id }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
+          set -euo pipefail
           SKIP=false
           PR_NUMBER=""
           if [ "$EVENT_NAME" = "issue_comment" ]; then
             PR_NUMBER="$ISSUE_NUMBER"
           else
-            if [[ "$WR_HEAD_BRANCH" == plan/* ]]; then
-              SKIP=true
-            fi
-            if [ -n "$WR_HEAD_SHA" ]; then
+            if printf '%s' "$WR_DISPLAY_TITLE" | grep -qE '^PR Tests and AI Code Review PR #[0-9]+$'; then
+              PR_NUMBER=$(printf '%s' "$WR_DISPLAY_TITLE" | sed -nE 's/^PR Tests and AI Code Review PR #([0-9]+)$/\1/p')
+            elif [ -n "$WR_HEAD_SHA" ]; then
               PR_NUMBER=$(gh api "repos/${GH_REPO}/commits/${WR_HEAD_SHA}/pulls" --jq '[.[] | select(.state == "open")][0].number // empty' || true)
+            fi
+            if [ -n "$PR_NUMBER" ]; then
+              PR_JSON=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" 2>/dev/null || true)
+              if [ -z "$PR_JSON" ]; then
+                echo "Pull request #$PR_NUMBER is missing or not in this repository; skipping QA."
+                SKIP=true
+                PR_NUMBER=""
+              else
+                STATE=$(printf '%s' "$PR_JSON" | jq -r '.state // empty')
+                HEAD_REF=$(printf '%s' "$PR_JSON" | jq -r '.head.ref // empty')
+                BASE_REPO=$(printf '%s' "$PR_JSON" | jq -r '.base.repo.full_name // empty')
+                if [ "$STATE" != "open" ] || [ "$BASE_REPO" != "$GH_REPO" ]; then
+                  echo "Pull request #$PR_NUMBER is not an open PR in this repository; skipping QA."
+                  SKIP=true
+                  PR_NUMBER=""
+                elif [[ "$HEAD_REF" == plan/* ]]; then
+                  echo "Resolved PR head ref starts with plan/; skipping QA."
+                  SKIP=true
+                fi
+              fi
+            fi
+            if [ "$SKIP" != "true" ] && [ -n "$WR_RUN_ID" ]; then
+              PAGE=1
+              MAX_PAGES=10
+              FOUND_AUTOFIX=false
+              while [ "$PAGE" -le "$MAX_PAGES" ]; do
+                ARTIFACTS_JSON=$(gh api "repos/${GH_REPO}/actions/runs/${WR_RUN_ID}/artifacts?per_page=100&page=${PAGE}") || {
+                  echo "::error::Failed to list review run artifacts"
+                  exit 1
+                }
+                COUNT=$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.artifacts | length')
+                NAMES=$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.artifacts[].name // empty')
+                if printf '%s\n' "$NAMES" | grep -qx 'autofix-dispatched'; then
+                  FOUND_AUTOFIX=true
+                  break
+                fi
+                if [ "$COUNT" != "100" ]; then
+                  break
+                fi
+                if [ "$PAGE" -eq "$MAX_PAGES" ]; then
+                  echo "::error::Artifact listing truncated after $MAX_PAGES pages"
+                  exit 1
+                fi
+                PAGE=$((PAGE + 1))
+              done
+              if [ "$FOUND_AUTOFIX" = true ]; then
+                echo "Review run dispatched auto-fix; skipping QA."
+                SKIP=true
+              fi
             fi
           fi
           if [ -z "$PR_NUMBER" ]; then
@@ -81,4 +132,5 @@ jobs:
     with:
       pr_number: "${{ needs.resolve.outputs.pr_number }}"
       runtime: __AF_RUNTIME__
+      factory_ref: v1.1.1
     secrets: inherit

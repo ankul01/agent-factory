@@ -30,7 +30,7 @@ function parseLegacyArgs(argv: string[]): LegacyArgs {
   let provider = "gemini";
   let model = "";
   let runtime = "none";
-  let refCli = "v1.1.0";
+  let refCli = "v1.1.1";
   let allowUnpinned = false;
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -85,7 +85,7 @@ fill_templates "${assets}" "${out}"`;
 function assertWorkflowPinsAtV110(repoRoot: string): void {
   for (const wf of WORKFLOW_FILES) {
     const content = readFileSync(join(repoRoot, ".github/workflows", wf), "utf8");
-    assert.match(content, /@v1\.1\.0/, wf);
+    assert.match(content, /@v1\.1\.1/, wf);
     assert.doesNotMatch(content, /@v1([^0-9.]|$)/, wf);
     assert.doesNotMatch(content, /vercel\.app/i, wf);
   }
@@ -137,7 +137,7 @@ test("--help marks deprecated pin flags", () => {
   assert.match(out, /Deprecated/i);
 });
 
-test("legacy install forms pin @v1.1.0 via verify/fill without vercel.app", () => {
+test("legacy install forms pin @v1.1.1 via verify/fill without vercel.app", () => {
   const forms: string[][] = [
     ["--repo", "octo/demo", "--yes", "--placeholder-secret", "--provider", "gemini"],
     ["--repo", "octo/demo", "--yes", "--key-env", "GEMINI_API_KEY", "--provider", "gemini"],
@@ -166,7 +166,7 @@ test("legacy install forms pin @v1.1.0 via verify/fill without vercel.app", () =
   }
 });
 
-test("deprecated --ref and --allow-unpinned warn before Stage 1 and still pin @v1.1.0", () => {
+test("deprecated --ref and --allow-unpinned warn before Stage 1 and still pin @v1.1.1", () => {
   const cases: string[][] = [
     ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "v1"],
     ["--dry-run", "--yes", "--repo", "octo/demo", "--placeholder-secret", "--provider", "gemini", "--ref", "v1.0.0"],

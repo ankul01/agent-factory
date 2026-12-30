@@ -64,7 +64,7 @@ This one key is enough for planning, coding, review, and fixes.
 
 ### Step 3 — Add the starter workflow file
 
-A workflow file tells GitHub Actions what to run and when. Create the file `.github/workflows/planner.yml` in your target repository and paste this in exactly as written. The `@v1.1.0` at the end pins the published `v1.1.0` GitHub Release of Agent Factory (that release must exist).
+A workflow file tells GitHub Actions what to run and when. Create the file `.github/workflows/planner.yml` in your target repository and paste this in exactly as written. The `@v1.1.1` at the end pins the published `v1.1.1` GitHub Release of Agent Factory (that release must exist).
 
 ```yaml
 # Secrets are forwarded via secrets: inherit. Which API keys you need depends on
@@ -98,11 +98,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1.1.0
+    uses: ankul01/agent-factory/.github/workflows/reusable-planner.yml@v1.1.1
     with:
       requirement: ${{ inputs.requirement }}
       slug: ${{ inputs.slug }}
       model: ${{ inputs.model }}
+      factory_ref: v1.1.1
     secrets: inherit
 ```
 
@@ -239,7 +240,7 @@ Do this in the **target product repository**, not the factory repo.
    - **`ORCHESTRATOR_CALLBACK_SECRET`**, with exactly the same value you entered in Vercel
 3. **Add variables.** On the same page, under **Variables**, set **`ORCHESTRATOR_URL`** to your deployed dashboard origin (for example `https://your-app.vercel.app`). Workflow jobs post progress to `{ORCHESTRATOR_URL}/api/callbacks/workflow`. Leave **`FACTORY_CALLBACK_URL`** unset unless you need a different endpoint; if you set it, use the **full** callback URL (including `/api/callbacks/workflow`)—the engine does not append the path when `FACTORY_CALLBACK_URL` is set.
 
-Make sure the workflow files point to **`@v1.1.0`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1.1.0`, with `secrets: inherit`. Bootstrap and install against `@v1.1.0` require that GitHub Release to exist.
+Make sure the workflow files point to **`@v1.1.1`**: `ankul01/agent-factory/.github/workflows/reusable-*.yml@v1.1.1`, with `secrets: inherit`. Bootstrap and install against `@v1.1.1` require that GitHub Release to exist.
 
 ### Step 6 — Let GitHub notify the dashboard (webhook)
 
@@ -399,7 +400,7 @@ See [Coder providers and fallback](docs/guides/coder-providers-and-fallback.md) 
 
 - The dashboard is a **single-admin** app (`ADMIN_USERNAME` / `ADMIN_PASSWORD`); there is no multi-user org model.
 - Factory control boundaries (`.github/workflows/**`, `src/proxy.ts`, `src/db/schema.ts`, root `.agent-factory.yml`) are **protected paths** — see [CONTRIBUTING.md](CONTRIBUTING.md).
-- This repository **dogfoods reusable workflows at `@main`**. Adopters should pin target-repo callers to `@v1.1.0` (see quickstarts above). Publishing `v1.1.0` or moving `v1` is a release step, not part of everyday commits.
+- This repository **dogfoods reusable workflows at `@main`**. Adopters should pin target-repo callers to `@v1.1.1` (see quickstarts above). Publishing `v1.1.1` or moving `v1` is a release step, not part of everyday commits.
 
 ## Operator appendix
 

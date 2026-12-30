@@ -30,7 +30,7 @@ const TIER1_TEMPLATE_PATHS = [
 ] as const;
 
 const FACTORY_REF = "ankul01/agent-factory/.github/workflows";
-const FACTORY_WORKFLOW_REF = "v1.1.0";
+const FACTORY_WORKFLOW_REF = "v1.1.1";
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -70,9 +70,16 @@ export function tier1AgentFactoryYaml(provider: ProviderSlug, model: string): st
     `    provider: ${provider}`,
     `    model: ${model}`,
   ];
-  if (provider === "gemini") {
-    lines.push("  code:", "    provider: gemini_cli", "  fix:", "    provider: gemini_cli");
-  }
+  lines.push(
+    "  code:",
+    "    provider: gemini_cli",
+    "    fallback:",
+    "      - provider: cursor",
+    "  fix:",
+    "    provider: gemini_cli",
+    "    fallback:",
+    "      - provider: cursor",
+  );
   return `${lines.join("\n")}\n`;
 }
 
@@ -102,8 +109,12 @@ export function listTier1TemplatePaths(): readonly string[] {
 
 const TIER1_GEMINI_CODE_FIX_BLOCK = `  code:
     provider: gemini_cli
+    fallback:
+      - provider: cursor
   fix:
-    provider: gemini_cli`;
+    provider: gemini_cli
+    fallback:
+      - provider: cursor`;
 
 /**
  * Unfilled Tier 1 templates for GitHub Release assets (flat filenames, fill tokens).
@@ -119,6 +130,12 @@ export function getTier1ReleaseTemplates(): Record<string, string> {
   let agentFactory = filled[".agent-factory.yml"];
   agentFactory = agentFactory.replace(TIER1_GEMINI_CODE_FIX_BLOCK, "  __AF_CODE_FIX_STAGES__");
   agentFactory = agentFactory.replace(/provider: gemini/g, "provider: __AF_PROVIDER__");
+  if (!agentFactory.includes("test_command:")) {
+    agentFactory = agentFactory.replace(
+      "plan_dir: docs/plans",
+      'test_command: "__AF_TEST_COMMAND__"\nplan_dir: docs/plans',
+    );
+  }
 
   const prReview = filled[".github/workflows/pr-review.yml"].replace(
     /runtime: none/,
@@ -169,7 +186,7 @@ const TRIGGER_CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inhe
 # stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
 # CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
 # Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
-# inherited but not mapped by that job. The reusable trigger-coder job budget is 5 minutes
+# inherited but not mapped by that job. The reusable trigger-coder job budget is 15 minutes
 # (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 `;
 
@@ -213,6 +230,7 @@ jobs:
       requirement: \${{ inputs.requirement }}
       slug: \${{ inputs.slug }}
       model: \${{ inputs.model }}
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 
@@ -242,6 +260,7 @@ jobs:
     with:
       pr_number: \${{ github.event.issue.number }}
       comment_body: \${{ github.event.comment.body }}
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 
@@ -266,11 +285,17 @@ on:
         required: false
         type: string
         default: ""
+      trigger_source:
+        description: "auto for review/QA dispatch; manual for /fix comments"
+        required: false
+        type: string
+        default: "manual"
 
 permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write
 
 jobs:
   code-fix:
@@ -284,15 +309,18 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      actions: write
     uses: ${FACTORY_REF}/reusable-code-fix.yml@${FACTORY_WORKFLOW_REF}
     with:
       pr_number: "\${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.issue.number }}"
       comment_body: \${{ github.event_name == 'workflow_dispatch' && inputs.comment_body || github.event.comment.body }}
       cursor_model: \${{ github.event_name == 'workflow_dispatch' && inputs.cursor_model || vars.CURSOR_MODEL }}
+      trigger_source: "\${{ github.event_name == 'workflow_dispatch' && inputs.trigger_source || 'manual' }}"
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 
-const TRIGGER_CODER_YML = `${TRIGGER_CODER_WORKFLOW_HEADER}name: Trigger Cursor Coding Agent on Approved Plan
+const TRIGGER_CODER_YML = `${TRIGGER_CODER_WORKFLOW_HEADER}name: Trigger Coding Agent on Approved Plan
 
 on:
   pull_request:
@@ -304,6 +332,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   launch-cursor-coder:
@@ -311,6 +340,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     uses: ${FACTORY_REF}/reusable-trigger-coder.yml@${FACTORY_WORKFLOW_REF}
     with:
       head_ref: \${{ github.head_ref }}
@@ -318,6 +348,7 @@ jobs:
       merge_commit_sha: \${{ github.event.pull_request.merge_commit_sha }}
       pr_number: "\${{ github.event.pull_request.number }}"
       pr_body: \${{ github.event.pull_request.body }}
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 
@@ -354,6 +385,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       pr_number: \${{ steps.meta.outputs.pr_number }}
       skip: \${{ steps.meta.outputs.skip }}
@@ -363,22 +395,72 @@ jobs:
         env:
           EVENT_NAME: \${{ github.event_name }}
           ISSUE_NUMBER: \${{ github.event.issue.number }}
-          WR_HEAD_BRANCH: \${{ github.event.workflow_run.head_branch }}
           WR_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+          WR_DISPLAY_TITLE: \${{ github.event.workflow_run.display_title }}
+          WR_RUN_ID: \${{ github.event.workflow_run.id }}
           GH_TOKEN: \${{ github.token }}
           GH_REPO: \${{ github.repository }}
         shell: bash
         run: |
+          set -euo pipefail
           SKIP=false
           PR_NUMBER=""
           if [ "\$EVENT_NAME" = "issue_comment" ]; then
             PR_NUMBER="\$ISSUE_NUMBER"
           else
-            if [[ "\$WR_HEAD_BRANCH" == plan/* ]]; then
-              SKIP=true
-            fi
-            if [ -n "\$WR_HEAD_SHA" ]; then
+            if printf '%s' "\$WR_DISPLAY_TITLE" | grep -qE '^PR Tests and AI Code Review PR #[0-9]+\$'; then
+              PR_NUMBER=\$(printf '%s' "\$WR_DISPLAY_TITLE" | sed -nE 's/^PR Tests and AI Code Review PR #([0-9]+)\$/\\1/p')
+            elif [ -n "\$WR_HEAD_SHA" ]; then
               PR_NUMBER=\$(gh api "repos/\${GH_REPO}/commits/\${WR_HEAD_SHA}/pulls" --jq '[.[] | select(.state == "open")][0].number // empty' || true)
+            fi
+            if [ -n "\$PR_NUMBER" ]; then
+              PR_JSON=\$(gh api "repos/\${GH_REPO}/pulls/\${PR_NUMBER}" 2>/dev/null || true)
+              if [ -z "\$PR_JSON" ]; then
+                echo "Pull request #\$PR_NUMBER is missing or not in this repository; skipping QA."
+                SKIP=true
+                PR_NUMBER=""
+              else
+                STATE=\$(printf '%s' "\$PR_JSON" | jq -r '.state // empty')
+                HEAD_REF=\$(printf '%s' "\$PR_JSON" | jq -r '.head.ref // empty')
+                BASE_REPO=\$(printf '%s' "\$PR_JSON" | jq -r '.base.repo.full_name // empty')
+                if [ "\$STATE" != "open" ] || [ "\$BASE_REPO" != "\$GH_REPO" ]; then
+                  echo "Pull request #\$PR_NUMBER is not an open PR in this repository; skipping QA."
+                  SKIP=true
+                  PR_NUMBER=""
+                elif [[ "\$HEAD_REF" == plan/* ]]; then
+                  echo "Resolved PR head ref starts with plan/; skipping QA."
+                  SKIP=true
+                fi
+              fi
+            fi
+            if [ "\$SKIP" != "true" ] && [ -n "\$WR_RUN_ID" ]; then
+              PAGE=1
+              MAX_PAGES=10
+              FOUND_AUTOFIX=false
+              while [ "\$PAGE" -le "\$MAX_PAGES" ]; do
+                ARTIFACTS_JSON=\$(gh api "repos/\${GH_REPO}/actions/runs/\${WR_RUN_ID}/artifacts?per_page=100&page=\${PAGE}") || {
+                  echo "::error::Failed to list review run artifacts"
+                  exit 1
+                }
+                COUNT=\$(printf '%s' "\$ARTIFACTS_JSON" | jq -r '.artifacts | length')
+                NAMES=\$(printf '%s' "\$ARTIFACTS_JSON" | jq -r '.artifacts[].name // empty')
+                if printf '%s\\n' "\$NAMES" | grep -qx 'autofix-dispatched'; then
+                  FOUND_AUTOFIX=true
+                  break
+                fi
+                if [ "\$COUNT" != "100" ]; then
+                  break
+                fi
+                if [ "\$PAGE" -eq "\$MAX_PAGES" ]; then
+                  echo "::error::Artifact listing truncated after \$MAX_PAGES pages"
+                  exit 1
+                fi
+                PAGE=\$((PAGE + 1))
+              done
+              if [ "\$FOUND_AUTOFIX" = true ]; then
+                echo "Review run dispatched auto-fix; skipping QA."
+                SKIP=true
+              fi
             fi
           fi
           if [ -z "\$PR_NUMBER" ]; then
@@ -402,6 +484,7 @@ jobs:
     with:
       pr_number: "\${{ needs.resolve.outputs.pr_number }}"
       runtime: ${runtimeValue}
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 }
@@ -409,6 +492,7 @@ jobs:
 function prReviewYml(runtime: "python312" | "none"): string {
   const runtimeValue = runtime === "python312" ? "python312" : "none";
   return `name: PR Tests and AI Code Review
+run-name: PR Tests and AI Code Review PR #\${{ github.event.pull_request.number || inputs.pr_number }}
 
 on:
   pull_request:
@@ -416,20 +500,35 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/plans/**'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
 
 permissions:
   contents: read
   pull-requests: write
+  actions: write
 
 jobs:
   pr-review:
-    if: \${{ !startsWith(github.head_ref, 'plan/') }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !startsWith(github.event.pull_request.head.ref, 'plan/')
+    concurrency:
+      group: pr-review-\${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
+      actions: write
     uses: ${FACTORY_REF}/reusable-pr-review.yml@${FACTORY_WORKFLOW_REF}
     with:
       runtime: ${runtimeValue}
+      pr_number: "\${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.pull_request.number }}"
+      factory_ref: ${FACTORY_WORKFLOW_REF}
     secrets: inherit
 `;
 }

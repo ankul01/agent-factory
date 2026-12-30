@@ -10,6 +10,7 @@ from pathlib import Path
 
 from factory_engine.llm.telemetry import StageTelemetry, emit_telemetry, write_step_summary
 from factory_engine.preflight_llm_secrets import run_preflight
+from factory_engine.stage_routing import resolve_plan_model_override
 from factory_engine.stages.code_fix import CodeFixResult, run_code_fix
 from factory_engine.stages.plan_review import PLAN_STUB_MARKER, PlanReviewResult, run_plan_review
 from factory_engine.stages.planner import PlanResult, run_plan
@@ -410,7 +411,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.slug if args.slug is not None else os.environ.get("RAW_SLUG", "")
                 ),
                 requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
-                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                model_override=resolve_plan_model_override(
+                    args.model_override or os.environ.get("MODEL_OVERRIDE")
+                ),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
                 gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 base_branch=args.base_branch or os.environ.get("BASE_BRANCH") or "main",
@@ -468,7 +471,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 head_ref=head_ref,
                 comment_body=comment_body,
                 requirement_id=_optional_id(args.requirement_id, "REQUIREMENT_ID"),
-                model_override=args.model_override or os.environ.get("MODEL_OVERRIDE"),
+                model_override=resolve_plan_model_override(
+                    args.model_override or os.environ.get("MODEL_OVERRIDE")
+                ),
                 run_url=args.run_url or os.environ.get("RUN_URL", ""),
                 gh_run_id=_optional_id(args.gh_run_id, "GITHUB_RUN_ID"),
                 dry_run=args.dry_run,

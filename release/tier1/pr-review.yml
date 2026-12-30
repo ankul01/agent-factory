@@ -1,4 +1,5 @@
 name: PR Tests and AI Code Review
+run-name: PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}
 
 on:
   pull_request:
@@ -6,18 +7,33 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/plans/**'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
 
 permissions:
   contents: read
   pull-requests: write
+  actions: write
 
 jobs:
   pr-review:
-    if: ${{ !startsWith(github.head_ref, 'plan/') }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !startsWith(github.event.pull_request.head.ref, 'plan/')
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
+      actions: write
     uses: ankul01/agent-factory/.github/workflows/reusable-pr-review.yml@__AF_WORKFLOW_REF__
     with:
       runtime: __AF_RUNTIME__
+      pr_number: "${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.pull_request.number }}"
+      factory_ref: v1.1.1
     secrets: inherit

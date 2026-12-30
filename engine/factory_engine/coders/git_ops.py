@@ -8,7 +8,8 @@ import logging
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,11 @@ from factory_engine.github.api import GitHubClient
 logger = logging.getLogger(__name__)
 
 IMMUTABLE_PROTECTED = (".github/workflows/**", ".agent-factory.yml")
+
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+
+CLI_PASSTHROUGH_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER")
 
 SECRET_ENV_KEYS = (
     "CURSOR_API_KEY",
@@ -29,9 +35,117 @@ SECRET_ENV_KEYS = (
     "XAI_API_KEY",
     "OPENAI_COMPATIBLE_API_KEY",
     "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "ORCHESTRATOR_CALLBACK_SECRET",
 )
 
+_PR_NUMBER_RE = re.compile(r"/pull/(\d+)(?:/|$|\?)")
+
 GitRunner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+@dataclass(frozen=True)
+class OpenedPullRequest:
+    """Result of opening a feature pull request."""
+
+    html_url: str | None
+    number: int | None = None
+
+
+def parse_pr_number_from_url(url: str | None) -> int | None:
+    """Parse ``/pull/<n>`` from a GitHub pull request URL."""
+    if not url or not str(url).strip():
+        return None
+    match = _PR_NUMBER_RE.search(str(url).strip())
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def sanitized_cli_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Build a CLI child environment without GitHub or unrelated provider secrets."""
+    env: dict[str, str] = {}
+    for key in CLI_PASSTHROUGH_ENV:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    if extra:
+        for key, val in extra.items():
+            if val is not None:
+                env[str(key)] = str(val)
+    return env
+
+
+def custom_cli_extra_env() -> dict[str, str]:
+    """Allowlisted extra env vars for custom CLI cmd and CUSTOM_CODER_ENV_KEYS."""
+    extra: dict[str, str] = {}
+    cmd = (os.getenv("CUSTOM_CODER_CMD") or "").strip()
+    if cmd:
+        extra["CUSTOM_CODER_CMD"] = cmd
+    raw_keys = (os.getenv("CUSTOM_CODER_ENV_KEYS") or "").strip()
+    if not raw_keys:
+        return extra
+    blocked = {"GH_TOKEN", "GITHUB_TOKEN", "ORCHESTRATOR_CALLBACK_SECRET"}
+    for part in raw_keys.split(","):
+        name = part.strip()
+        if not name or name in blocked:
+            continue
+        val = os.environ.get(name)
+        if val is not None:
+            extra[name] = val
+    return extra
+
+
+def dispatch_pr_review(
+    *,
+    repo: str,
+    token: str,
+    pr_number: int,
+    base_ref: str,
+) -> None:
+    """Dispatch ``pr-review.yml`` on the trusted base ref."""
+    gh = GitHubClient(repo=repo, token=token)
+    ref = (base_ref or "").strip() or "main"
+    gh.dispatch_workflow(
+        "pr-review.yml",
+        inputs={"pr_number": str(pr_number)},
+        ref=ref,
+    )
+
+
+def resolve_and_dispatch_pr_review(
+    *,
+    repo: str,
+    token: str,
+    base_ref: str,
+    mode: str,
+    opened: OpenedPullRequest | None,
+    task_context: dict[str, Any],
+) -> None:
+    """Resolve the PR number and dispatch review; fail the coder step on error."""
+    pr_number: int | None = None
+    if mode == "fix":
+        pr_number = parse_pr_number_from_url(str(task_context.get("pr_url") or ""))
+    elif opened is not None:
+        if opened.number is not None:
+            pr_number = int(opened.number)
+        else:
+            pr_number = parse_pr_number_from_url(opened.html_url)
+    if pr_number is None:
+        logger.error("Unable to resolve PR number for pr-review.yml dispatch")
+        raise CoderError("Unable to resolve PR number for pr-review.yml dispatch")
+    try:
+        dispatch_pr_review(
+            repo=repo,
+            token=token,
+            pr_number=pr_number,
+            base_ref=base_ref,
+        )
+    except CoderError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed to dispatch pr-review.yml: %s", type(exc).__name__)
+        raise CoderError("Failed to dispatch pr-review.yml") from exc
 
 
 def scrub_cli_secrets(
@@ -133,13 +247,14 @@ def prepare_branch(
     pr_head_ref: str,
     plan_id: str = "",
     task_id: str | None = None,
+    github_token: str | None = None,
 ) -> str:
     """Create feature branch or checkout PR head; return branch name."""
     if mode == "fix":
         branch_name = pr_head_ref.strip()
         if not branch_name:
             raise RuntimeError("pr_head_ref is required for fix mode.")
-        git(work_dir, ["fetch", "origin", branch_name], check=True)
+        git(work_dir, ["fetch", "origin", branch_name], check=True, github_token=github_token)
         git(work_dir, ["checkout", "-B", branch_name, "FETCH_HEAD"])
         return branch_name
 
@@ -147,7 +262,7 @@ def prepare_branch(
         raise RuntimeError("plan_id is required for feature mode branch preparation.")
 
     branch_name = feature_branch_name(plan_id.strip(), task_id)
-    git(work_dir, ["fetch", "origin", base_branch], check=False)
+    git(work_dir, ["fetch", "origin", base_branch], check=False, github_token=github_token)
     start_ref = merge_sha or f"origin/{base_branch}"
     git(work_dir, ["checkout", "-B", branch_name, start_ref])
     return branch_name
@@ -195,6 +310,8 @@ def commit_and_push(
     token: str,
 ) -> None:
     git(work_dir, ["add", "-A"])
+    git(work_dir, ["config", "user.name", BOT_NAME])
+    git(work_dir, ["config", "user.email", BOT_EMAIL])
     git(work_dir, ["commit", "-m", message])
     git(work_dir, ["push", "-u", "origin", branch], github_token=token)
 
@@ -209,7 +326,7 @@ def open_feature_pr(
     plan_path: str,
     merge_sha: str,
     provider: str,
-) -> str | None:
+) -> OpenedPullRequest:
     gh = GitHubClient(repo=repo, token=token)
     pr_body_parts = [
         f"Implements `{plan_path}`" if plan_path else "Automated implementation via CLI coder.",
@@ -224,7 +341,19 @@ def open_feature_pr(
         head=branch,
         base=base,
     )
-    return pr.get("html_url")
+    html_url = pr.get("html_url")
+    raw_number = pr.get("number")
+    number: int | None
+    if isinstance(raw_number, int):
+        number = raw_number
+    elif isinstance(raw_number, str) and raw_number.isdigit():
+        number = int(raw_number)
+    else:
+        number = parse_pr_number_from_url(str(html_url or ""))
+    return OpenedPullRequest(
+        html_url=str(html_url) if html_url else None,
+        number=number,
+    )
 
 
 def apply_json_file_payload(work_dir: Path, stdout: str) -> None:

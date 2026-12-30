@@ -1,4 +1,4 @@
-name: Trigger Cursor Coding Agent
+name: Trigger Coding Agent on Approved Plan
 
 on:
   pull_request:
@@ -12,6 +12,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@main
     with:
       head_ref: ${{ github.event.pull_request.head.ref }}

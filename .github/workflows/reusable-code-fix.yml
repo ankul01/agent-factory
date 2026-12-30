@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ""
+      trigger_source:
+        description: "auto for review/QA dispatch; manual for /fix comments"
+        required: false
+        type: string
+        default: "manual"
     secrets:
       CURSOR_API_KEY:
         required: false
@@ -42,6 +47,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      actions: write
 
     steps:
       - name: Validate PR & branch
@@ -82,6 +88,8 @@ jobs:
         with:
           path: target
           ref: ${{ steps.pr_info.outputs.head_ref }}
+          persist-credentials: false
+          token: ${{ github.token }}
 
       - name: Checkout agent-factory engine
         if: steps.pr_info.outputs.head_ref != ''
@@ -104,6 +112,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
 
+      - name: Set up Node 22
+        if: steps.pr_info.outputs.head_ref != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Preflight coder API secrets
         if: steps.pr_info.outputs.head_ref != ''
         uses: ./factory/.github/actions/preflight-llm-secrets
@@ -125,6 +139,7 @@ jobs:
           PR_URL: ${{ steps.pr_info.outputs.pr_url }}
           HEAD_REF: ${{ steps.pr_info.outputs.head_ref }}
           COMMENT_BODY: ${{ inputs.comment_body }}
+          TRIGGER_SOURCE: ${{ inputs.trigger_source }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           REQUIREMENT_ID: ${{ inputs.requirement_id }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
@@ -138,4 +153,4 @@ jobs:
           uv run --project ../factory/engine factory-engine fix-pr \
             --target-dir . \
             --factory-dir ../factory \
-            --trigger-source manual
+            --trigger-source "$TRIGGER_SOURCE"

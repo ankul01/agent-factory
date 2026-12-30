@@ -145,6 +145,7 @@ class CustomCliCoder:
             pr_head_ref=str(task_context.get("pr_head_ref") or ""),
             plan_id=plan_id,
             task_id=task_context.get("task_id"),
+            github_token=token,
         )
         head_before = git_ops.read_head(self._git, work_dir)
 
@@ -172,7 +173,7 @@ class CustomCliCoder:
                     text=True,
                     timeout=timeout_sec,
                     check=False,
-                    env=os.environ.copy(),
+                    env=git_ops.sanitized_cli_env(git_ops.custom_cli_extra_env()),
                 )
             except subprocess.TimeoutExpired as exc:
                 raise CoderFallbackError("custom CLI timed out") from exc
@@ -221,11 +222,12 @@ class CustomCliCoder:
             prompt_file.unlink(missing_ok=True)
 
         pr_url: str | None = None
+        opened: git_ops.OpenedPullRequest | None = None
         if mode == "fix":
             pr_url = str(task_context.get("pr_url") or "").strip() or None
             logger.info("custom_cli pushed fix commits to branch %s", branch_name)
         else:
-            pr_url = git_ops.open_feature_pr(
+            opened = git_ops.open_feature_pr(
                 repo,
                 token,
                 branch=branch_name,
@@ -235,7 +237,17 @@ class CustomCliCoder:
                 merge_sha=merge_sha,
                 provider=self.name,
             )
+            pr_url = opened.html_url
             logger.info("custom_cli opened PR for branch %s", branch_name)
+
+        git_ops.resolve_and_dispatch_pr_review(
+            repo=repo,
+            token=token,
+            base_ref=base_branch,
+            mode=mode,
+            opened=opened,
+            task_context=task_context,
+        )
 
         return CoderResult(
             provider=self.name,

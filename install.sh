@@ -2,8 +2,8 @@
 # Agent Factory Tier 1 installer — generated from providers.json (do not edit in production).
 set -eu
 
-PINNED_REF='v1.1.0'
-RELEASE_DOWNLOAD_BASE='https://github.com/ankul01/agent-factory/releases/download/v1.1.0'
+PINNED_REF='v1.1.1'
+RELEASE_DOWNLOAD_BASE='https://github.com/ankul01/agent-factory/releases/download/v1.1.1'
 LATEST_INSTALL_URL='https://github.com/ankul01/agent-factory/releases/latest/download/install.sh'
 VALID_PROVIDERS='gemini openai groq nvidia xai openrouter'
 DEFAULT_PROVIDER='gemini'
@@ -19,11 +19,13 @@ Usage:
 Options:
   --repo OWNER/REPO       Target repository (default: git remote origin, else prompt)
   --create                Create a new private repository with --repo name
-  --ref TAG               Deprecated: ignored; installer always pins v1.1.0
-  --allow-unpinned        Deprecated: ignored; installer always pins v1.1.0
+  --ref TAG               Deprecated: ignored; installer always pins v1.1.1
+  --allow-unpinned        Deprecated: ignored; installer always pins v1.1.1
   --provider SLUG         LLM provider for plan/review (required unless prompted)
   --model PROVIDER/MODEL  Optional model override
   --runtime none|python312  pr-review runtime input (default: none)
+  --test-command CMD      Write test_command into .agent-factory.yml
+  --coder gemini_cli|cursor  Primary code/fix provider (default: gemini_cli)
   --key-env NAME          Read API key from env var (never pass key as argv)
   --key-stdin             Read API key from stdin (save script first; see below)
   --placeholder-secret    Write REPLACE_ME_* placeholder to GitHub Actions secret slot
@@ -151,6 +153,12 @@ fill_one_file() {
       gsub(/__AF_MODEL__/, ENVIRON["AF_MODEL"], line)
       gsub(/__AF_WORKFLOW_REF__/, ENVIRON["AF_WORKFLOW_REF"], line)
       gsub(/__AF_RUNTIME__/, ENVIRON["AF_RUNTIME"], line)
+      if (index(line, "__AF_TEST_COMMAND__") > 0) {
+        if (ENVIRON["AF_TEST_COMMAND"] == "") {
+          next
+        }
+        gsub(/__AF_TEST_COMMAND__/, ENVIRON["AF_TEST_COMMAND"], line)
+      }
       print line
     }
   ' "$src" > "$dest"
@@ -188,14 +196,31 @@ fill_templates() {
       fi
       ;;
   esac
-  AF_CODE_FIX_STAGES='  code:
-    provider: gemini_cli
+  CODER="${CODER:-gemini_cli}"
+  if [ "$CODER" = "cursor" ]; then
+    AF_CODE_FIX_STAGES='  code:
+    provider: cursor
+    fallback:
+      - provider: gemini_cli
   fix:
-    provider: gemini_cli'
+    provider: cursor
+    fallback:
+      - provider: gemini_cli'
+  else
+    AF_CODE_FIX_STAGES='  code:
+    provider: gemini_cli
+    fallback:
+      - provider: cursor
+  fix:
+    provider: gemini_cli
+    fallback:
+      - provider: cursor'
+  fi
   export AF_PROVIDER="$PROVIDER"
   export AF_MODEL="$resolved_model"
   export AF_WORKFLOW_REF="$PINNED_REF"
   export AF_RUNTIME="$RUNTIME"
+  export AF_TEST_COMMAND="$TEST_COMMAND"
   export AF_CODE_FIX_STAGES
 
   fill_one_file "${assets_dir}/agent-factory.yml" "${out_root}/.agent-factory.yml"
@@ -287,6 +312,52 @@ validate_runtime_or_exit() {
   esac
 }
 
+validate_coder_or_exit() {
+  case "$CODER" in
+    gemini_cli|cursor) ;;
+    *) die "Invalid --coder '$CODER'. Valid values: gemini_cli, cursor" ;;
+  esac
+}
+
+validate_test_command_or_exit() {
+  if [ -z "$TEST_COMMAND" ]; then
+    return 0
+  fi
+  if [ ${#TEST_COMMAND} -gt 256 ]; then
+    die "Invalid --test-command: exceeds 256 characters"
+  fi
+  if printf '%s' "$TEST_COMMAND" | grep -q '[[:cntrl:]]'; then
+    die "Invalid --test-command: control characters are not allowed"
+  fi
+}
+
+detect_test_command() {
+  repo_dir="$1"
+  if [ -f "$repo_dir/package.json" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+      detected=$(python3 -c "import json,sys; p=sys.argv[1];
+try:
+ d=json.load(open(p,encoding='utf-8'))
+ print((d.get('scripts') or {}).get('test') or '')
+except Exception:
+ print('')
+" "$repo_dir/package.json" 2>/dev/null || true)
+      if [ -n "$detected" ]; then
+        printf '%s' "$detected"
+        return
+      fi
+    fi
+  fi
+  if [ -f "$repo_dir/pyproject.toml" ]; then
+    printf '%s' "pytest"
+    return
+  fi
+  if [ -f "$repo_dir/pom.xml" ]; then
+    printf '%s' "mvn -B test"
+    return
+  fi
+}
+
 validate_key_env_or_exit() {
   if [ "$KEY_ENV_EXPLICIT" != true ]; then
     return 0
@@ -321,10 +392,33 @@ have_tty() {
   return 0
 }
 
-stage8_coder_secret_hint() {
+has_coder_secret() {
+  if [ -n "$(printenv GEMINI_API_KEY 2>/dev/null || true)" ]; then
+    return 0
+  fi
+  if [ -n "$(printenv CURSOR_API_KEY 2>/dev/null || true)" ]; then
+    return 0
+  fi
+  if [ "$REAL_KEY_SET" = true ] && [ "$SECRET_NAME" = "GEMINI_API_KEY" ]; then
+    return 0
+  fi
+  if [ "$REAL_KEY_SET" = true ] && [ "$SECRET_NAME" = "CURSOR_API_KEY" ]; then
+    return 0
+  fi
+  return 1
+}
+
+stage2_coder_secret_hint() {
   if [ "$PROVIDER" != "gemini" ]; then
     log "Note: code/fix workflows also need GEMINI_API_KEY or CURSOR_API_KEY for trigger-coder and code-fix."
   fi
+}
+
+stage8_coder_secret_hint() {
+  if has_coder_secret; then
+    return 0
+  fi
+  log "Coding will not work until GEMINI_API_KEY or CURSOR_API_KEY is set."
 }
 
 stage8_secret_notice() {
@@ -348,6 +442,8 @@ PROVIDER=""
 PROVIDER_EXPLICIT=false
 MODEL=""
 RUNTIME="none"
+TEST_COMMAND=""
+CODER="gemini_cli"
 KEY_ENV=""
 KEY_ENV_EXPLICIT=false
 KEY_STDIN=false
@@ -392,6 +488,16 @@ while [ $# -gt 0 ]; do
       RUNTIME=$2
       shift 2
       ;;
+    --test-command)
+      [ $# -ge 2 ] || die "Missing value for $1"
+      TEST_COMMAND=$2
+      shift 2
+      ;;
+    --coder)
+      [ $# -ge 2 ] || die "Missing value for $1"
+      CODER=$2
+      shift 2
+      ;;
     --key-env)
       [ $# -ge 2 ] || die "Missing value for $1"
       KEY_ENV=$2
@@ -415,6 +521,8 @@ validate_ref_or_exit
 validate_model_or_exit
 validate_key_env_or_exit
 validate_runtime_or_exit
+validate_coder_or_exit
+validate_test_command_or_exit
 print_deprecated_pin_warnings
 
 if [ -z "$PROVIDER" ]; then
@@ -474,7 +582,7 @@ main() {
 
   SECRET_NAME=$(provider_secret_env)
 
-  stage8_coder_secret_hint
+  stage2_coder_secret_hint
 
   log "Stage 3/8 — Download and verify templates (tag=$PINNED_REF provider=$PROVIDER)"
   TMPROOT=$(mktemp -d 2>/dev/null || mktemp -d -t af-tier1)
@@ -521,6 +629,17 @@ main() {
   fi
 
   TARGET="$WORKDIR/repo"
+  if [ -z "$TEST_COMMAND" ] && [ "$DRY_RUN" != true ]; then
+    TEST_COMMAND=$(detect_test_command "$TARGET" || true)
+  fi
+  if [ -z "$TEST_COMMAND" ]; then
+    log "Warning: no test command detected. Add test_command: \"<command>\" to .agent-factory.yml. QA stays PENDING until you set test_command."
+  else
+    export AF_TEST_COMMAND="$TEST_COMMAND"
+    if [ "$DRY_RUN" != true ] && [ -f "$TMPROOT/.agent-factory.yml" ]; then
+      fill_one_file "$ASSET_DIR/agent-factory.yml" "$TMPROOT/.agent-factory.yml"
+    fi
+  fi
   if [ "$EMPTY_REPO" = true ]; then
     log "Stage 4/8 — Empty repository: write scaffold and push main"
     if [ "$DRY_RUN" != true ]; then
@@ -619,10 +738,10 @@ main() {
 
   log "Stage 8/8 — Verify"
   if [ "$DRY_RUN" != true ]; then
-    _wf_list=$(gh workflow list --repo "$REPO_FULL" 2>/dev/null || true)
-    case "$_wf_list" in
-      *planner.yml*) log "Verified: planner.yml appears in gh workflow list." ;;
-      *) log "Note: planner.yml is not yet listed by gh workflow list --repo $REPO_FULL." ;;
+    _wf_paths=$(gh api "repos/$REPO_FULL/actions/workflows" --jq '.workflows[].path' 2>/dev/null || true)
+    case "$_wf_paths" in
+      *.github/workflows/planner.yml*) log "Verified: .github/workflows/planner.yml is registered." ;;
+      *) log "Note: could not confirm .github/workflows/planner.yml via the GitHub API (continuing)." ;;
     esac
   fi
   if [ "$REAL_KEY_SET" != true ]; then

@@ -28,6 +28,26 @@ on:
         required: false
         type: number
         default: 2
+      pr_number:
+        description: "Pull request number when github.event.pull_request is absent"
+        required: false
+        type: string
+        default: ""
+      pr_body:
+        description: "Optional pull request body override"
+        required: false
+        type: string
+        default: ""
+      head_ref:
+        description: "Optional PR head ref override"
+        required: false
+        type: string
+        default: ""
+      base_ref:
+        description: "Optional PR base ref override"
+        required: false
+        type: string
+        default: ""
     secrets:
       GEMINI_API_KEY:
         required: false
@@ -55,12 +75,90 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: write
 
     steps:
+      - name: Resolve PR metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_PR_BODY: ${{ github.event.pull_request.body }}
+          EVENT_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          EVENT_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          INPUT_PR_BODY: ${{ inputs.pr_body }}
+          INPUT_HEAD_REF: ${{ inputs.head_ref }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PR_NUMBER="${EVENT_PR_NUMBER:-}"
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER="${INPUT_PR_NUMBER:-}"
+          fi
+          if [ -z "$PR_NUMBER" ]; then
+            echo "Unable to resolve pull request number"
+            exit 1
+          fi
+          PR_BODY="${EVENT_PR_BODY:-}"
+          HEAD_REF="${EVENT_HEAD_REF:-}"
+          HEAD_SHA="${EVENT_HEAD_SHA:-}"
+          HEAD_REPO="${EVENT_HEAD_REPO:-}"
+          BASE_REF="${EVENT_BASE_REF:-}"
+          if [ -n "$INPUT_PR_BODY" ] && [ -z "$EVENT_PR_BODY" ]; then
+            PR_BODY="$INPUT_PR_BODY"
+          fi
+          if [ -n "$INPUT_HEAD_REF" ] && [ -z "$EVENT_HEAD_REF" ]; then
+            HEAD_REF="$INPUT_HEAD_REF"
+          fi
+          if [ -n "$INPUT_BASE_REF" ] && [ -z "$EVENT_BASE_REF" ]; then
+            BASE_REF="$INPUT_BASE_REF"
+          fi
+          if [ -z "$HEAD_SHA" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$BASE_REF" ]; then
+            PR_JSON=$(gh pr view "$PR_NUMBER" --json number,body,headRefName,headRefOid,headRepository,headRepositoryOwner,baseRefName)
+            PR_NUMBER=$(printf '%s' "$PR_JSON" | jq -r '.number')
+            if [ -z "$PR_BODY" ]; then
+              PR_BODY=$(printf '%s' "$PR_JSON" | jq -r '.body // ""')
+            fi
+            if [ -z "$HEAD_REF" ]; then
+              HEAD_REF=$(printf '%s' "$PR_JSON" | jq -r '.headRefName')
+            fi
+            if [ -z "$HEAD_SHA" ]; then
+              HEAD_SHA=$(printf '%s' "$PR_JSON" | jq -r '.headRefOid')
+            fi
+            if [ -z "$HEAD_REPO" ]; then
+              HEAD_REPO=$(printf '%s' "$PR_JSON" | jq -r '"\(.headRepositoryOwner.login)/\(.headRepository.name)"')
+            fi
+            if [ -z "$BASE_REF" ]; then
+              BASE_REF=$(printf '%s' "$PR_JSON" | jq -r '.baseRefName')
+            fi
+          fi
+          if [ -z "$PR_NUMBER" ] || [ -z "$HEAD_SHA" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$BASE_REF" ]; then
+            echo "Unable to resolve pull request metadata"
+            exit 1
+          fi
+          {
+            echo "pr_number=$PR_NUMBER"
+            echo "head_ref=$HEAD_REF"
+            echo "head_sha=$HEAD_SHA"
+            echo "head_repo=$HEAD_REPO"
+            echo "base_ref=$BASE_REF"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "pr_body<<AF_PR_BODY_EOF"
+            printf '%s\n' "$PR_BODY"
+            echo "AF_PR_BODY_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Checkout target PR head
         uses: actions/checkout@v4
         with:
           path: target
+          ref: ${{ steps.meta.outputs.head_sha }}
 
       - name: Checkout agent-factory engine
         uses: actions/checkout@v4
@@ -104,7 +202,7 @@ jobs:
         timeout-minutes: 5
         working-directory: target
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ steps.meta.outputs.base_ref }}
         shell: bash
         run: |
           if [ -z "$BASE_REF" ]; then
@@ -155,13 +253,13 @@ jobs:
           fi
 
       - name: Notice — skip AI review on fork PR
-        if: github.event.pull_request.head.repo.full_name != github.repository
+        if: steps.meta.outputs.head_repo != github.repository
         shell: bash
         run: |
           echo "::notice::Fork pull request: skipping LLM preflight and AI code review (repository secrets are not available). Target test suite still runs."
 
       - name: Preflight LLM API secrets
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.meta.outputs.head_repo == github.repository && !startsWith(steps.meta.outputs.head_ref, 'plan/')
         uses: ./factory/.github/actions/preflight-llm-secrets
         with:
           stage: review
@@ -178,7 +276,7 @@ jobs:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
 
       - name: Install Cursor CLI for headless PR review
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.meta.outputs.head_repo == github.repository && !startsWith(steps.meta.outputs.head_ref, 'plan/')
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
         shell: bash
@@ -207,16 +305,16 @@ jobs:
           fi
 
       - name: Run AI PR review via factory-engine
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.meta.outputs.head_repo == github.repository && !startsWith(steps.meta.outputs.head_ref, 'plan/')
         id: review
         continue-on-error: true
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
+          PR_BODY: ${{ steps.meta.outputs.pr_body }}
+          HEAD_REF: ${{ steps.meta.outputs.head_ref }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TEST_STATUS: ${{ (steps.setup.outcome == 'failure' || steps.tests.outcome == 'failure') && 'FAILED' || (steps.tests.outputs.skipped == 'true' && 'PENDING' || 'PASSED') }}
           SUMMARY_OUT: .factory-tmp/pr-review-summary.md
@@ -238,32 +336,37 @@ jobs:
             --factory-dir ../factory \
             --summary-out "$SUMMARY_OUT"
 
-      - name: Auto-fix blocking PR issues via factory-engine
-        if: inputs.auto_fix == true && steps.review.outputs.needs_fix == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
+      - name: Dispatch auto-fix workflow
+        id: autofix
+        if: inputs.auto_fix == true && steps.review.outputs.needs_fix == 'true' && steps.meta.outputs.head_repo == github.repository && !startsWith(steps.meta.outputs.head_ref, 'plan/')
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          HEAD_REF: ${{ github.head_ref }}
-          MAX_RETRIES: ${{ inputs.max_autofix_retries }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
           SUMMARY_OUT: .factory-tmp/pr-review-summary.md
-          CURSOR_MODEL: ${{ vars.CURSOR_MODEL }}
-          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}
-          ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}
-          ORCHESTRATOR_CALLBACK_SECRET: ${{ secrets.ORCHESTRATOR_CALLBACK_SECRET }}
         shell: bash
         run: |
-          uv run --project ../factory/engine factory-engine fix-pr \
-            --target-dir . \
-            --factory-dir ../factory \
-            --trigger-source auto \
-            --max-retries "$MAX_RETRIES" \
-            --feedback-file "$SUMMARY_OUT"
+          set -euo pipefail
+          COMMENT_BODY=""
+          if [ -f "$SUMMARY_OUT" ]; then
+            COMMENT_BODY=$(cat "$SUMMARY_OUT")
+          fi
+          gh workflow run code-fix.yml \
+            --repo "$GH_REPO" \
+            -f pr_number="$PR_NUMBER" \
+            -f comment_body="$COMMENT_BODY" \
+            -f trigger_source=auto
+          mkdir -p .factory-tmp
+          echo dispatched > .factory-tmp/autofix-dispatched
+
+      - name: Publish autofix-dispatched artifact
+        if: steps.autofix.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: autofix-dispatched
+          path: target/.factory-tmp/autofix-dispatched
+          if-no-files-found: error
 
       - name: Fail if target tests failed
         if: steps.setup.outcome == 'failure' || steps.tests.outcome == 'failure'

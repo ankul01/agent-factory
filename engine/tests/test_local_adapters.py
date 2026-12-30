@@ -12,6 +12,7 @@ import httpx
 import pytest
 import respx
 
+from factory_engine.coders import git_ops
 from factory_engine.coders.base import CoderError, CoderFallbackError
 from factory_engine.coders.custom_cli import CustomCliCoder
 from factory_engine.config import StageRouteConfig, load_config
@@ -730,10 +731,16 @@ def test_custom_cli_aider_style_argv_no_shell(
     with patch.object(CustomCliCoder, "_git", side_effect=_git):
         with patch(
             "factory_engine.coders.git_ops.open_feature_pr",
-            return_value="https://github.com/o/r/pull/2",
+            return_value=git_ops.OpenedPullRequest(
+                html_url="https://github.com/o/r/pull/2", number=2
+            ),
         ) as open_pr_mock:
-            with patch("factory_engine.coders.custom_cli.subprocess.run", side_effect=_track_run):
-                CustomCliCoder().dispatch(default_task_context)
+            with patch("factory_engine.coders.git_ops.dispatch_pr_review"):
+                with patch(
+                    "factory_engine.coders.custom_cli.subprocess.run",
+                    side_effect=_track_run,
+                ):
+                    CustomCliCoder().dispatch(default_task_context)
     open_pr_mock.assert_called_once()
     for path in prompt_paths:
         assert not os.path.exists(path)
@@ -852,11 +859,13 @@ def test_custom_cli_fix_mode_no_feature_pr(
 
     with patch.object(CustomCliCoder, "_git", side_effect=_git):
         with patch("factory_engine.coders.git_ops.open_feature_pr") as open_pr:
-            with patch(
-                "factory_engine.coders.custom_cli.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""),
-            ):
-                result = CustomCliCoder().dispatch(ctx)
+            with patch("factory_engine.coders.git_ops.dispatch_pr_review") as dispatch:
+                with patch(
+                    "factory_engine.coders.custom_cli.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+                ):
+                    result = CustomCliCoder().dispatch(ctx)
+            dispatch.assert_called_once()
     open_pr.assert_not_called()
     assert result.branch_name == "cursor/fix-branch"
     assert result.tracking_url == "https://github.com/o/r/pull/1"

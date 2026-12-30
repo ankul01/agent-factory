@@ -26,12 +26,15 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT_SEC = 600.0
 
 
+GEMINI_CLI_NPX_PACKAGE = "@google/gemini-cli@0.74.1"
+
+
 def _resolve_cli_cmd() -> list[str]:
     """Return argv prefix for the Gemini CLI (global binary or npx fallback)."""
     if shutil.which("gemini") is not None:
         return ["gemini"]
     if shutil.which("npx") is not None:
-        return ["npx", "--yes", "@google/gemini-cli"]
+        return ["npx", "--yes", GEMINI_CLI_NPX_PACKAGE]
     raise CoderFallbackError("Gemini CLI not available")
 
 
@@ -122,6 +125,7 @@ class GeminiCliCoder:
             pr_head_ref=str(task_context.get("pr_head_ref") or ""),
             plan_id=plan_id,
             task_id=task_context.get("task_id"),
+            github_token=token,
         )
 
         argv: list[str] = list(cli_cmd)
@@ -129,7 +133,13 @@ class GeminiCliCoder:
             argv.extend(["-m", model_str])
         argv.extend(["-p", prompt, "--yolo", "--output-format", "json"])
 
-        gemini_env = {**os.environ, "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+        gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+        gemini_env = git_ops.sanitized_cli_env(
+            {
+                "GEMINI_CLI_TRUST_WORKSPACE": "true",
+                **({"GEMINI_API_KEY": gemini_key} if gemini_key else {}),
+            }
+        )
         try:
             proc = subprocess.run(
                 argv,
@@ -180,11 +190,12 @@ class GeminiCliCoder:
         )
 
         pr_url: str | None = None
+        opened: git_ops.OpenedPullRequest | None = None
         if mode == "fix":
             pr_url = str(task_context.get("pr_url") or "").strip() or None
             logger.info("gemini_cli pushed fix commits to branch %s", branch_name)
         else:
-            pr_url = git_ops.open_feature_pr(
+            opened = git_ops.open_feature_pr(
                 repo,
                 token,
                 branch=branch_name,
@@ -194,7 +205,17 @@ class GeminiCliCoder:
                 merge_sha=merge_sha,
                 provider=self.name,
             )
+            pr_url = opened.html_url
             logger.info("gemini_cli opened PR for branch %s", branch_name)
+
+        git_ops.resolve_and_dispatch_pr_review(
+            repo=repo,
+            token=token,
+            base_ref=base_branch,
+            mode=mode,
+            opened=opened,
+            task_context=task_context,
+        )
 
         return CoderResult(
             provider=self.name,

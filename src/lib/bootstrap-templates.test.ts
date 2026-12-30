@@ -197,11 +197,11 @@ test("workflow YAML includes reusable workflow references", () => {
   assert.ok(templates[".github/workflows/code-fix.yml"]);
   assert.match(
     templates[".github/workflows/planner-revise.yml"],
-    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@v1\\.1\\.0(?:\\s|$)`),
+    new RegExp(`uses: ${REUSABLE}planner-revise\\.yml@v1\\.1\\.1(?:\\s|$)`),
   );
   assert.match(
     templates[".github/workflows/code-fix.yml"],
-    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@v1\\.1\\.0(?:\\s|$)`),
+    new RegExp(`uses: ${REUSABLE}code-fix\\.yml@v1\\.1\\.1(?:\\s|$)`),
   );
   assert.doesNotMatch(
     templates[".github/workflows/planner-revise.yml"],
@@ -218,9 +218,9 @@ test("workflow YAML includes reusable workflow references", () => {
       assert.match(content, /^on:/m);
       assert.match(content, /^permissions:/m);
       assert.match(content, /^jobs:/m);
-      assert.match(content, new RegExp(`uses: ${REUSABLE}.+@v1\\.1\\.0$`, "m"));
+      assert.match(content, new RegExp(`uses: ${REUSABLE}.+@v1\\.1\\.1$`, "m"));
       assert.doesNotMatch(content, /@v1(?:\s|$)/);
-      assert.equal(content.includes("@main"), false, `${path} must pin @v1.1.0, not @main`);
+      assert.equal(content.includes("@main"), false, `${path} must pin @v1.1.1, not @main`);
       assert.match(content, /secrets: inherit/);
     }
   }
@@ -286,7 +286,7 @@ test("coder and fix templates document 5-minute trigger-coder and 10-minute code
     const templates = getBootstrapTemplates(preset);
     const trigger = templates[".github/workflows/trigger-coder.yml"];
     const fix = templates[".github/workflows/code-fix.yml"];
-    assert.match(trigger, /5 minutes/);
+    assert.match(trigger, /15 minutes/);
     assert.match(fix, /10 minutes/);
     for (const content of [trigger, fix]) {
       assert.equal(content.includes("CUSTOM_CODER_CMD"), false);
@@ -321,12 +321,39 @@ test("qa-test.yml serializes per-PR concurrency and filters open pulls", () => {
   assert.ok(content.includes("group: qa-test-pr-${{ needs.resolve.outputs.pr_number }}"));
   assert.ok(content.includes("cancel-in-progress: false"));
   assert.ok(content.includes('[.[] | select(.state == "open")][0].number // empty'));
+  assert.ok(content.includes("^PR Tests and AI Code Review PR #[0-9]+$"));
+  assert.ok(content.includes("WR_DISPLAY_TITLE"));
+  assert.ok(content.includes("actions: read"));
+  assert.ok(content.includes("autofix-dispatched"));
+  assert.match(content, /permissions:\n      contents: read\n      pull-requests: read\n      actions: read/);
+});
+
+test("tier1 callers pass factory_ref, review run-name, and coder actions:write", () => {
+  const templates = getTier1Templates();
+  const trigger = templates[".github/workflows/trigger-coder.yml"];
+  const review = templates[".github/workflows/pr-review.yml"];
+  const qa = templates[".github/workflows/qa-test.yml"];
+  const fix = templates[".github/workflows/code-fix.yml"];
+  assert.match(trigger, /^name: Trigger Coding Agent on Approved Plan$/m);
+  assert.doesNotMatch(trigger, /Trigger Cursor Coding Agent/);
+  assert.ok(trigger.includes("actions: write"));
+  assert.ok(fix.includes("actions: write"));
+  assert.ok(review.includes("run-name: PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}"));
+  assert.ok(review.includes("github.event_name == 'workflow_dispatch'"));
+  assert.ok(review.includes("!startsWith(github.event.pull_request.head.ref, 'plan/')"));
+  assert.ok(!review.includes("needs."));
+  for (const content of [trigger, review, qa, fix, templates[".github/workflows/planner.yml"]]) {
+    assert.ok(content.includes("factory_ref: v1.1.1"));
+  }
+  const yml = templates[".agent-factory.yml"];
+  assert.ok(yml.includes("provider: gemini_cli"));
+  assert.ok(yml.includes("provider: cursor"));
 });
 
 test("pr-review.yml triggers and python ci.yml is pull_request-only", () => {
   const prReview = getBootstrapTemplates("python-local")[".github/workflows/pr-review.yml"];
   assert.ok(prReview.includes("ready_for_review"));
-  assert.ok(prReview.includes("!startsWith(github.head_ref, 'plan/')"));
+  assert.ok(prReview.includes("!startsWith(github.event.pull_request.head.ref, 'plan/')"));
   assert.ok(prReview.includes("secrets: inherit"));
   assert.equal(prReview.includes("branches-ignore"), false);
 
@@ -373,6 +400,21 @@ test("trigger-coder template includes pull-requests write at workflow and job le
   const jobPerms = normalizePermissions(doc.jobs["launch-cursor-coder"]?.permissions);
   assert.equal(jobPerms.contents, "write");
   assert.equal(jobPerms["pull-requests"], "write");
+  assert.equal(jobPerms.actions, "write");
+});
+
+test("reusable pr-review checks out resolved head SHA and skips plan/ on resolved ref", () => {
+  const reusable = readFileSync(
+    join(process.cwd(), ".github/workflows/reusable-pr-review.yml"),
+    "utf8",
+  );
+  assert.ok(reusable.includes("ref: ${{ steps.meta.outputs.head_sha }}"));
+  assert.ok(reusable.includes("steps.meta.outputs.head_repo"));
+  assert.ok(reusable.includes("!startsWith(steps.meta.outputs.head_ref, 'plan/')"));
+  assert.ok(reusable.includes("gh workflow run code-fix.yml"));
+  assert.ok(reusable.includes("name: autofix-dispatched"));
+  assert.ok(reusable.includes("actions: write"));
+  assert.match(reusable, /contents: read/);
 });
 
 const COMMENT_ASSOCIATION_ALLOWLIST =

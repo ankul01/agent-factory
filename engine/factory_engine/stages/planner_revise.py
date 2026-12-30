@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.git_ops import push_origin
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
@@ -582,7 +583,7 @@ def run_revise(
                 ],
                 cwd=target_path,
             )
-            _run_git(["push", "origin", f"HEAD:{head_ref}"], cwd=target_path)
+            push_origin(target_path, f"HEAD:{head_ref}")
         commit_sha = _run_git(["rev-parse", "--short", "HEAD"], cwd=target_path)
 
         reply_body = append_pr_telemetry_footer(

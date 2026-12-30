@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
 from pathlib import Path
@@ -186,6 +187,45 @@ def test_enforce_protected_paths_rename_end_blocked() -> None:
             [],
             provider="gemini_cli",
         )
+
+
+def test_github_token_from_env_prefers_gh_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "gh-preferred")
+    monkeypatch.setenv("GITHUB_TOKEN", "gha-fallback")
+    assert git_ops.github_token_from_env() == "gh-preferred"
+
+
+def test_github_token_from_env_uses_github_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "gha-only")
+    assert git_ops.github_token_from_env() == "gha-only"
+
+
+def test_github_token_from_env_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="Missing GH_TOKEN or GITHUB_TOKEN"):
+        git_ops.github_token_from_env()
+
+
+def test_push_origin_sets_extraheader_without_logging_token(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "ghp_PUSH_SENTINEL_TOKEN"
+    monkeypatch.setenv("GH_TOKEN", token)
+    with patch("factory_engine.coders.git_ops.subprocess.run") as run_mock:
+        run_mock.return_value = subprocess.CompletedProcess(
+            args=["git", "push", "origin", "plan/x"], returncode=0, stdout="", stderr=""
+        )
+        git_ops.push_origin(Path("/tmp/w"), "plan/x")
+    args = run_mock.call_args.args[0]
+    env = run_mock.call_args.kwargs["env"]
+    assert args == ["git", "push", "origin", "plan/x"]
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+    decoded = base64.b64decode(env["GIT_CONFIG_VALUE_0"].split()[-1]).decode()
+    assert decoded == f"x-access-token:{token}"
+    for record in caplog.records:
+        assert token not in record.getMessage()
 
 
 def test_run_git_sets_git_config_without_logging_token(caplog: pytest.LogCaptureFixture) -> None:

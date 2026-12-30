@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory_engine.coders.cursor import CursorCloudCoder
+from factory_engine.coders.git_ops import push_origin
 from factory_engine.config import FactoryConfig, load_config
 from factory_engine.github.api import GitHubClient
 from factory_engine.github.callback import CallbackPayload, post_workflow_callback
@@ -422,7 +423,7 @@ def run_plan(
                     ],
                     cwd=target_path,
                 )
-                _run_git(["push", "origin", branch_name], cwd=target_path)
+                push_origin(target_path, branch_name)
                 seed_pr_body = format_plan_pr_body(
                     plan_id=plan_id,
                     plan_path=rel_plan_path,
@@ -610,7 +611,7 @@ def run_plan(
             ["commit", "--only", rel_plan_path, "-m", f"plan: seed draft spec {plan_id}"],
             cwd=target_path,
         )
-        _run_git(["push", "origin", branch_name], cwd=target_path)
+        push_origin(target_path, branch_name)
 
         seed_pr_body = format_plan_pr_body(
             plan_id=plan_id,
@@ -795,7 +796,7 @@ def run_plan(
             ["commit", "--only", *files_to_commit, "-m", f"plan: add draft spec {plan_id}"],
             cwd=target_path,
         )
-        _run_git(["push", "origin", branch_name], cwd=target_path)
+        push_origin(target_path, branch_name)
 
         if seeded_pr_number is not None:
             pr_number = seeded_pr_number

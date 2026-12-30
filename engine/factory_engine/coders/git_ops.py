@@ -175,6 +175,24 @@ def scrub_cli_secrets(
     return out
 
 
+def github_token_from_env() -> str:
+    """Return ``GH_TOKEN`` or ``GITHUB_TOKEN`` for one-shot git extraheader auth."""
+    for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    raise RuntimeError(
+        "Missing GH_TOKEN or GITHUB_TOKEN; cannot authenticate git push when "
+        "checkout credentials are not persisted."
+    )
+
+
+def push_origin(cwd: Path, refspec: str) -> subprocess.CompletedProcess[str]:
+    """Push ``refspec`` to origin using per-command extraheader auth only."""
+    token = github_token_from_env()
+    return run_git(cwd, ["push", "origin", refspec], check=True, github_token=token)
+
+
 def run_git(
     cwd: Path,
     args: list[str],

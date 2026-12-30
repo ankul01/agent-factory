@@ -428,6 +428,39 @@ test("reusable pr-review checks out resolved head SHA and skips plan/ on resolve
   assert.doesNotMatch(setupSlice, /GH_TOKEN/);
 });
 
+test("reusable pr-review checkouts never persist credentials", () => {
+  const reusable = readFileSync(
+    join(process.cwd(), ".github/workflows/reusable-pr-review.yml"),
+    "utf8",
+  );
+  const doc = yaml.load(reusable) as {
+    jobs?: Record<
+      string,
+      {
+        steps?: Array<{
+          name?: string;
+          uses?: string;
+          with?: Record<string, unknown>;
+          run?: string;
+        }>;
+      }
+    >;
+  };
+  const steps = doc.jobs?.["pr-review"]?.steps ?? [];
+  const checkouts = steps.filter((step) => (step.uses ?? "").startsWith("actions/checkout"));
+  assert.equal(checkouts.length, 2);
+  for (const step of checkouts) {
+    assert.equal(
+      step.with?.["persist-credentials"],
+      false,
+      `${step.name ?? step.uses} must set persist-credentials: false`,
+    );
+  }
+  assert.doesNotMatch(reusable, /git -C factory/);
+  const afterEngineCheckout = reusable.slice(reusable.indexOf("Checkout agent-factory engine"));
+  assert.doesNotMatch(afterEngineCheckout, /git fetch[^\n]*factory/);
+});
+
 const COMMENT_ASSOCIATION_ALLOWLIST =
   'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)';
 

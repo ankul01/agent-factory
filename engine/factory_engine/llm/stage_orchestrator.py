@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from factory_engine.coders.git_ops import SECRET_ENV_KEYS, scrub_cli_secrets
 from factory_engine.coders.router import _auth_fatal_status, _is_fallback_error
 from factory_engine.config import FactoryConfig, model_params_as_dicts, resolve_llm_stage
 from factory_engine.cursor.model_spec import cursor_model_for_cli, parse_cursor_model
@@ -85,10 +87,12 @@ def run_configured_llm_stage(
     )
     global_timeout = _profile_global_timeout(stage)
     fallback_from: str | None = None
+    last_llm_error: LLMError | None = None
 
     for tier, entry in enumerate(chain):
         provider = entry.provider
-        model = entry.model or model_override
+        primary_override = (model_override or "").strip() if tier == 0 else ""
+        model = primary_override or entry.model
         param_dicts = model_params_as_dicts(entry.model_params)
         cli_model = cursor_model_for_cli(model, param_dicts)
         resolved_spec = parse_cursor_model(model, param_dicts)
@@ -246,8 +250,8 @@ def run_configured_llm_stage(
                 )
 
         http_route = entry.http_route
-        if http_route is not None and entry.model is None and model_override:
-            http_route = http_route.model_copy(update={"model": model_override})
+        if http_route is not None and primary_override:
+            http_route = http_route.model_copy(update={"model": primary_override})
         if http_route is None:
             latency = max(0, int((time.monotonic() - route_started) * 1000))
             attempts.append(
@@ -275,7 +279,8 @@ def run_configured_llm_stage(
                 provider_label=provider,
                 fallback_from=fallback_from,
             )
-        except LLMError:
+        except LLMError as exc:
+            last_llm_error = exc
             if llm._last_attempts:
                 attempts.extend(llm._last_attempts)
             else:
@@ -292,6 +297,12 @@ def run_configured_llm_stage(
                         fallback_from=fallback_from,
                     )
                 )
+            logger.warning(
+                "Stage %s route %s failed: %s",
+                stage,
+                http_route.name,
+                _redact_llm_error_text(str(exc)),
+            )
             fatal_auth = any(
                 a.error_type in ("HTTP401", "HTTP403") for a in llm._last_attempts
             )
@@ -332,4 +343,29 @@ def run_configured_llm_stage(
         wall_clock_ms=max(0, int((time.monotonic() - stage_started) * 1000)),
     )
     llm.last_telemetry = telemetry
-    raise LLMError(f"All configured stage routes failed for stages.{stage}")
+    summary = _format_attempt_failures(attempts)
+    message = f"All configured stage routes failed for stages.{stage}: {summary}"
+    if last_llm_error is not None:
+        detail = _redact_llm_error_text(str(last_llm_error))
+        if detail:
+            message = f"{message}; last: {detail}"
+        logger.error("%s", message)
+        raise LLMError(message) from last_llm_error
+    logger.error("%s", message)
+    raise LLMError(message)
+
+
+def _format_attempt_failures(attempts: list[AttemptTrace]) -> str:
+    parts: list[str] = []
+    for attempt in attempts:
+        if attempt.status == "success":
+            continue
+        err = attempt.error_type or "error"
+        parts.append(f"{attempt.route}/{err}")
+    return ", ".join(parts) if parts else "no attempt detail"
+
+
+def _redact_llm_error_text(text: str) -> str:
+    return scrub_cli_secrets(text, task_context={}, extra_literals=tuple(
+        (os.getenv(k) or "").strip() for k in SECRET_ENV_KEYS if (os.getenv(k) or "").strip()
+    ))

@@ -34,4 +34,5 @@ jobs:
       requirement: ${{ inputs.requirement }}
       slug: ${{ inputs.slug }}
       model: ${{ inputs.model }}
+      factory_ref: v1.1.1
     secrets: inherit

@@ -165,7 +165,7 @@ def test_resolve_cli_cmd_falls_back_to_npx() -> None:
         "factory_engine.coders.gemini_cli.shutil.which",
         side_effect=lambda name: None if name == "gemini" else "/usr/bin/npx",
     ):
-        assert _resolve_cli_cmd() == ["npx", "--yes", "@google/gemini-cli"]
+        assert _resolve_cli_cmd() == ["npx", "--yes", "@google/gemini-cli@0.74.1"]
 
 
 def test_resolve_cli_cmd_raises_when_unavailable() -> None:
@@ -399,7 +399,12 @@ def test_gemini_cli_fix_mode_fetch_checkout_commit_without_new_pr(
         with patch("factory_engine.coders.gemini_cli.subprocess.run", return_value=gemini_proc):
             with patch.object(GeminiCliCoder, "_git", side_effect=_git_side_effect):
                 with patch.object(GitHubClient, "create_pull_request") as create_pr:
-                    result = GeminiCliCoder().dispatch(ctx)
+                    with patch.object(GitHubClient, "dispatch_workflow") as dispatch:
+                        result = GeminiCliCoder().dispatch(ctx)
+                    dispatch.assert_called_once()
+                    assert dispatch.call_args.kwargs.get("ref") == "main" or (
+                        len(dispatch.call_args.args) >= 1
+                    )
 
     assert ["fetch", "origin", "cursor/fix-branch"] in git_calls
     assert ["checkout", "-B", "cursor/fix-branch", "FETCH_HEAD"] in git_calls
@@ -583,22 +588,29 @@ def test_gemini_cli_argv_includes_model_when_set(
         args=[], returncode=0, stdout=" M README.md\n", stderr=""
     )
 
+    def _git(
+        _cwd: Path,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if capture:
+            return status_proc
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
     with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
         with patch("factory_engine.coders.gemini_cli.subprocess.run") as run_mock:
             run_mock.return_value = proc
-            with patch.object(GeminiCliCoder, "_git") as git_mock:
-                git_mock.side_effect = [
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    status_proc,
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                ]
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git):
                 with patch.object(
-                    GitHubClient, "create_pull_request", return_value={"html_url": "p"}
+                    GitHubClient,
+                    "create_pull_request",
+                    return_value={"html_url": "https://github.com/o/r/pull/9", "number": 9},
                 ):
-                    GeminiCliCoder(model="gemini-x").dispatch(default_task_context)
+                    with patch.object(GitHubClient, "dispatch_workflow"):
+                        GeminiCliCoder(model="gemini-x").dispatch(default_task_context)
     argv = run_mock.call_args.args[0]
     assert "-m" in argv
     assert "gemini-x" in argv
@@ -643,24 +655,31 @@ def test_gemini_cli_dispatch_passes_env_timeout_to_subprocess(
     proc = subprocess.CompletedProcess(args=[], returncode=0, stdout='{"files":{}}', stderr="")
     ctx = {**default_task_context, "cli_timeout_sec": 240}
 
+    def _git(
+        _cwd: Path,
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = False,
+        github_token: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if capture:
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout=" M README.md\n", stderr=""
+            )
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
     with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
         with patch("factory_engine.coders.gemini_cli.subprocess.run") as run_mock:
             run_mock.return_value = proc
-            with patch.object(GeminiCliCoder, "_git") as git_mock:
-                git_mock.side_effect = [
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(
-                        args=[], returncode=0, stdout=" M README.md\n", stderr=""
-                    ),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                    subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-                ]
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git):
                 with patch.object(
-                    GitHubClient, "create_pull_request", return_value={"html_url": "p"}
+                    GitHubClient,
+                    "create_pull_request",
+                    return_value={"html_url": "https://github.com/o/r/pull/9", "number": 9},
                 ):
-                    GeminiCliCoder().dispatch(ctx)
+                    with patch.object(GitHubClient, "dispatch_workflow"):
+                        GeminiCliCoder().dispatch(ctx)
     assert run_mock.call_args.kwargs["timeout"] == 600.0
 
 
@@ -858,3 +877,81 @@ def _git_stub_for_secret_test() -> Any:
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
     return _git
+
+
+def test_gemini_cli_sanitizes_child_env(
+    default_task_context: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "gh-secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "gha-secret")
+    monkeypatch.setenv("ORCHESTRATOR_CALLBACK_SECRET", "cb-secret")
+    monkeypatch.setenv("CURSOR_API_KEY", "cur-secret")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
+    captured: dict[str, str] = {}
+
+    def _run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        env = kwargs.get("env")
+        assert isinstance(env, dict)
+        captured.update(env)
+        return subprocess.CompletedProcess(argv, 0, stdout='{"files":{}}', stderr="")
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch("factory_engine.coders.gemini_cli.subprocess.run", side_effect=_run):
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git_stub_for_secret_test()):
+                with patch.object(
+                    GitHubClient,
+                    "create_pull_request",
+                    return_value={"html_url": "https://github.com/o/r/pull/3", "number": 3},
+                ):
+                    with patch.object(GitHubClient, "dispatch_workflow") as dispatch:
+                        GeminiCliCoder().dispatch(default_task_context)
+    assert captured.get("GEMINI_API_KEY") == "gem-secret"
+    assert captured.get("GEMINI_CLI_TRUST_WORKSPACE") == "true"
+    for banned in ("GH_TOKEN", "GITHUB_TOKEN", "ORCHESTRATOR_CALLBACK_SECRET", "CURSOR_API_KEY"):
+        assert banned not in captured
+    dispatch.assert_called_once()
+    assert dispatch.call_args.kwargs["ref"] == "main"
+    assert dispatch.call_args.kwargs["inputs"]["pr_number"] == "3"
+
+
+def test_gemini_cli_dispatch_failure_fails_coder(
+    default_task_context: dict[str, Any],
+) -> None:
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch(
+            "factory_engine.coders.gemini_cli.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, stdout='{"files":{}}', stderr=""),
+        ):
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git_stub_for_secret_test()):
+                with patch.object(
+                    GitHubClient,
+                    "create_pull_request",
+                    return_value={"html_url": "https://github.com/o/r/pull/4", "number": 4},
+                ):
+                    with patch.object(
+                        GitHubClient,
+                        "dispatch_workflow",
+                        side_effect=RuntimeError("403"),
+                    ):
+                        with pytest.raises(CoderError, match="Failed to dispatch"):
+                            GeminiCliCoder().dispatch(default_task_context)
+
+
+def test_gemini_cli_resolves_pr_number_from_html_url(
+    default_task_context: dict[str, Any],
+) -> None:
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch(
+            "factory_engine.coders.gemini_cli.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, stdout='{"files":{}}', stderr=""),
+        ):
+            with patch.object(GeminiCliCoder, "_git", side_effect=_git_stub_for_secret_test()):
+                with patch.object(
+                    GitHubClient,
+                    "create_pull_request",
+                    return_value={"html_url": "https://github.com/o/r/pull/77"},
+                ):
+                    with patch.object(GitHubClient, "dispatch_workflow") as dispatch:
+                        GeminiCliCoder().dispatch(default_task_context)
+    assert dispatch.call_args.kwargs["inputs"]["pr_number"] == "77"

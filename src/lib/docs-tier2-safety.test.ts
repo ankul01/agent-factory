@@ -36,7 +36,7 @@ const OPTIONAL_ENV = [
 ] as const;
 
 function pinMatches(content: string): void {
-  assert.match(content, /@v1\.1\.0(?:\s|$)/);
+  assert.match(content, /@v1\.1\.1(?:\s|$)/);
   assert.doesNotMatch(content, /@v1(?:\s|$)/);
 }
 
@@ -95,7 +95,7 @@ test("README line 17 is a three-column table with an escaped pipe", () => {
   pinMatches(readme);
 });
 
-test("Tier 1 guide, bootstrap templates, and default GET /install pin @v1.1.0", async () => {
+test("Tier 1 guide, bootstrap templates, and default GET /install pin @v1.1.1", async () => {
   const guide = readFileSync(join(REPO_ROOT, "docs/guides/tier1-github-only.md"), "utf8");
   pinMatches(guide);
   assert.equal(/Recommended for Tier 1/.test(guide), false);

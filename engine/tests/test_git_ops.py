@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -208,3 +209,91 @@ def test_scrub_cli_secrets_redacts_xai_api_key(monkeypatch: pytest.MonkeyPatch) 
     )
     assert "xai-cli-secret-value" not in out
     assert "[redacted]" in out
+
+
+def test_parse_pr_number_from_url() -> None:
+    assert git_ops.parse_pr_number_from_url("https://github.com/o/r/pull/42") == 42
+    assert git_ops.parse_pr_number_from_url("https://github.com/o/r/issues/42") is None
+    assert git_ops.parse_pr_number_from_url("") is None
+
+
+def test_open_feature_pr_returns_number() -> None:
+    with patch("factory_engine.coders.git_ops.GitHubClient") as client_cls:
+        client_cls.return_value.create_pull_request.return_value = {
+            "html_url": "https://github.com/o/r/pull/11",
+            "number": 11,
+        }
+        opened = git_ops.open_feature_pr(
+            "o/r",
+            "tok",
+            branch="feature/x",
+            base="main",
+            plan_id="plan-1",
+            plan_path="docs/plans/p.md",
+            merge_sha="abc",
+            provider="gemini_cli",
+        )
+    assert opened.number == 11
+    assert opened.html_url == "https://github.com/o/r/pull/11"
+
+
+def test_commit_and_push_sets_bot_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for key in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    isolated = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(cfg),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(["git", "init"], cwd=work, check=True, capture_output=True, env=isolated)
+    subprocess.run(
+        ["git", "checkout", "-B", "main"],
+        cwd=work,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    subprocess.run(
+        ["git", "remote", "add", "origin", str(remote)],
+        cwd=work,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    (work / "hello.txt").write_text("hi\n", encoding="utf-8")
+    git_ops.commit_and_push(
+        git_ops.run_git,
+        work,
+        branch="main",
+        message="feat: bot identity",
+        token="",
+    )
+    log = subprocess.run(
+        ["git", "log", "-1", "--format=%an <%ae>"],
+        cwd=work,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=isolated,
+    )
+    assert (
+        log.stdout.strip()
+        == "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+    )

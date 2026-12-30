@@ -361,6 +361,7 @@ def run_plan(
             StageCloudDelegateSuccess,
             run_configured_llm_stage,
         )
+        from factory_engine.stage_routing import resolve_plan_model_override
 
         def _plan_cursor_cloud_bridge(plan_model: str | None) -> str:
             nonlocal branch_created, seeded_pr_number, seeded_pr_url
@@ -371,8 +372,7 @@ def run_plan(
 
             effective_model = (
                 (plan_model or "").strip()
-                or (os.getenv("PLAN_MODEL") or "").strip()
-                or (model_override or "").strip()
+                or resolve_plan_model_override(model_override)
                 or (stages_plan_cfg.model if stages_plan_cfg else None)
                 or None
             )
@@ -505,7 +505,7 @@ def run_plan(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 telemetry_stage_name="planner",
-                model_override=(model_override or "").strip() or None,
+                model_override=resolve_plan_model_override(model_override),
                 cursor_cloud_bridge=_plan_cursor_cloud_bridge if not dry_run else None,
             )
         except StageCloudDelegateSuccess as delegated:
@@ -567,9 +567,10 @@ def run_plan(
     )
 
     if use_cursor and not dry_run:
+        from factory_engine.stage_routing import resolve_plan_model_override
+
         plan_model = (
-            (os.getenv("PLAN_MODEL") or "").strip()
-            or (model_override or "").strip()
+            resolve_plan_model_override(model_override)
             or (stages_plan_cfg.model if stages_plan_cfg else None)
             or None
         )
@@ -713,7 +714,9 @@ def run_plan(
         llm_model = staged_model or "unknown"
         llm_route = staged_route or "stages"
     elif stages_plan_cfg is not None:
-        raise LLMError("All configured stages.plan routes failed")
+        raise LLMError(
+            "All configured stages.plan routes failed"
+        )
     else:
         try:
             response = llm.generate(

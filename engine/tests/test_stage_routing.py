@@ -1014,3 +1014,92 @@ def test_providers_json_parity_with_stage_provider_llm() -> None:
         assert registry_route.api_key_env == entry["secretEnv"]
         if slug != "gemini":
             assert route.model == entry["defaultModel"]
+
+
+def test_resolve_plan_model_override_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    from factory_engine.stage_routing import resolve_plan_model_override
+
+    monkeypatch.setenv("PLAN_MODEL", "from-env")
+    assert resolve_plan_model_override("from-workflow") == "from-workflow"
+    assert resolve_plan_model_override("  ") == "from-env"
+    monkeypatch.delenv("PLAN_MODEL", raising=False)
+    assert resolve_plan_model_override(None) is None
+
+
+@respx.mock
+def test_primary_http_route_applies_model_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: gemini
+    model: gemini-configured
+    fallback:
+      - provider: groq
+        model: openai/gpt-oss-120b
+""".lstrip(),
+        encoding="utf-8",
+    )
+    gemini = respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-override:generateContent"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
+        )
+    )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=_planner_llm_client(),
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+        model_override="gemini-override",
+    )
+    assert outcome is not None
+    assert gemini.call_count == 1
+    assert outcome.model == "gemini-override" or "gemini-override" in outcome.model
+
+
+@respx.mock
+def test_stage_orchestrator_includes_attempt_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: gemini
+    model: gemini-x
+    fallback:
+      - provider: groq
+        model: openai/gpt-oss-120b
+""".lstrip(),
+        encoding="utf-8",
+    )
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    ).mock(return_value=httpx.Response(429, text="slow"))
+    respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        return_value=httpx.Response(500, text="down")
+    )
+    with pytest.raises(LLMError, match="HTTP429|HTTP500|stages.plan") as exc_info:
+        run_configured_llm_stage(
+            config=load_config(tmp_path),
+            stage="plan",
+            llm=_planner_llm_client(),
+            system_prompt="sys",
+            user_prompt="user",
+            telemetry_stage_name="planner",
+        )
+    msg = str(exc_info.value)
+    assert "stages.plan" in msg
+    assert "HTTP429" in msg or "HTTP500" in msg

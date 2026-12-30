@@ -70,10 +70,20 @@ For `gemini_cli` and `custom_cli` subprocess timeouts:
 1. `CODER_FALLBACK_TIMEOUT_SEC` (repo variable/secret)
 2. `GEMINI_CLI_TIMEOUT_SEC` (alias, **gemini_cli only**)
 3. Route `timeout_sec` in `.agent-factory.yml`
-4. Stage default (`cli_timeout_sec`: 240 trigger-coder, 540 code-fix)
+4. Stage default (`cli_timeout_sec`: 720 trigger-coder, 540 code-fix)
 5. `600`
 
-Invalid env or config timeout values are ignored. Keep the sum of CLI timeouts within the reusable workflow job budget (~15 minutes once runner wiring lands).
+Invalid env or config timeout values are ignored. Keep the sum of CLI timeouts within the reusable workflow job budget (15 minutes for trigger-coder).
+
+## Planner / revise model precedence
+
+For every planner and revise provider, the primary route uses:
+
+1. Non-empty workflow `model` input
+2. Non-empty `PLAN_MODEL`
+3. Configured `stages.plan.model`
+
+Fallback providers keep their own configured models. HTTP planner and revise paths receive `PLAN_MODEL` when the workflow `model` input is empty.
 
 ## Fallback vs fatal errors
 

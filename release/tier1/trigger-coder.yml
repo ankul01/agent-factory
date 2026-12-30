@@ -2,9 +2,9 @@
 # stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
 # CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
 # Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
-# inherited but not mapped by that job. The reusable trigger-coder job budget is 5 minutes
+# inherited but not mapped by that job. The reusable trigger-coder job budget is 15 minutes
 # (timeout-minutes cannot be set on a job that uses: a reusable workflow).
-name: Trigger Cursor Coding Agent on Approved Plan
+name: Trigger Coding Agent on Approved Plan
 
 on:
   pull_request:
@@ -16,6 +16,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   launch-cursor-coder:
@@ -23,6 +24,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     uses: ankul01/agent-factory/.github/workflows/reusable-trigger-coder.yml@__AF_WORKFLOW_REF__
     with:
       head_ref: ${{ github.head_ref }}
@@ -30,4 +32,5 @@ jobs:
       merge_commit_sha: ${{ github.event.pull_request.merge_commit_sha }}
       pr_number: "${{ github.event.pull_request.number }}"
       pr_body: ${{ github.event.pull_request.body }}
+      factory_ref: v1.1.1
     secrets: inherit

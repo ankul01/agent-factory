@@ -28,4 +28,5 @@ jobs:
     with:
       pr_number: ${{ github.event.issue.number }}
       comment_body: ${{ github.event.comment.body }}
+      factory_ref: v1.1.1
     secrets: inherit

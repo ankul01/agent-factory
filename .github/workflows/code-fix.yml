@@ -19,6 +19,11 @@ on:
         required: false
         type: string
         default: ""
+      trigger_source:
+        description: "auto for review/QA dispatch; manual for /fix comments"
+        required: false
+        type: string
+        default: "manual"
 
 jobs:
   code-fix:
@@ -32,9 +37,11 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      actions: write
     uses: ankul01/agent-factory/.github/workflows/reusable-code-fix.yml@main
     with:
       pr_number: "${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.issue.number }}"
       comment_body: ${{ github.event_name == 'workflow_dispatch' && inputs.comment_body || github.event.comment.body }}
       cursor_model: ${{ github.event_name == 'workflow_dispatch' && inputs.cursor_model || vars.CURSOR_MODEL }}
+      trigger_source: "${{ github.event_name == 'workflow_dispatch' && inputs.trigger_source || 'manual' }}"
     secrets: inherit

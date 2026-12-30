@@ -893,8 +893,8 @@ def test_run_trigger_coder_passes_protected_paths_to_router(
     )
 
     assert seen["protected_paths"] == ["docs/plans/**", ".github/workflows/**"]
-    assert seen["gemini_cli_timeout_sec"] == 240
-    assert seen["cli_timeout_sec"] == 240
+    assert seen["gemini_cli_timeout_sec"] == 720
+    assert seen["cli_timeout_sec"] == 720
     assert seen["prompt_local_cli"] == seen["prompt_gemini_cli"]
 
 
@@ -941,7 +941,7 @@ def test_run_trigger_coder_passes_stage_cli_timeout_when_fallback_env_set(
         coder_router=_CapturingRouter(),
     )
 
-    assert seen["cli_timeout_sec"] == CODER_CLI_TIMEOUT_SEC_TRIGGER == 240
+    assert seen["cli_timeout_sec"] == CODER_CLI_TIMEOUT_SEC_TRIGGER == 720
 
 
 def test_build_coder_prompt_injects_single_task_owned_paths_from_plan_json(
@@ -1060,3 +1060,154 @@ def test_build_coder_prompt_gemini_leaves_changes_uncommitted(tmp_path: Path) ->
     assert "uncommitted" in prompt.lower()
     assert "do not run `git commit`" in prompt.lower()
     assert "pre-checked-out branch" not in prompt
+
+
+def test_cli_trigger_coder_real_git_without_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import subprocess
+    from unittest.mock import patch
+
+    from factory_engine.cli import main
+    from factory_engine.github.api import GitHubClient
+
+    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    monkeypatch.delenv("FACTORY_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("ORCHESTRATOR_URL", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-test-key")
+    monkeypatch.setenv("GH_TOKEN", "gh-test-token")
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for key in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    isolated = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(cfg),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+    target = tmp_path / "target"
+    target.mkdir()
+    subprocess.run(["git", "init"], cwd=target, check=True, capture_output=True, env=isolated)
+    subprocess.run(
+        ["git", "checkout", "-B", "main"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "seed"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "seed@example.com"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    (target / ".agent-factory.yml").write_text(
+        "stages:\n  code:\n    provider: gemini_cli\n",
+        encoding="utf-8",
+    )
+    plan_dir = target / "docs" / "plans"
+    plan_dir.mkdir(parents=True)
+    plan_file = plan_dir / "20261229-083834-sample.md"
+    plan_file.write_text("# Plan\nDo the thing.\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=target, check=True, capture_output=True, env=isolated)
+    subprocess.run(
+        ["git", "commit", "-m", "seed"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    merge_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=isolated,
+    ).stdout.strip()
+    subprocess.run(
+        ["git", "remote", "add", "origin", str(remote)],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    subprocess.run(
+        ["git", "push", "-u", "origin", "main"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        env=isolated,
+    )
+    # Drop seed identity so CLI commit must set bot identity.
+    subprocess.run(
+        ["git", "config", "--unset", "user.name"],
+        cwd=target,
+        check=False,
+        capture_output=True,
+        env=isolated,
+    )
+    subprocess.run(
+        ["git", "config", "--unset", "user.email"],
+        cwd=target,
+        check=False,
+        capture_output=True,
+        env=isolated,
+    )
+
+    factory = tmp_path / "factory"
+    (factory / ".agent-factory" / "prompts").mkdir(parents=True)
+    (factory / ".agent-factory" / "prompts" / "coder.md").write_text(
+        "Coder.", encoding="utf-8"
+    )
+
+    monkeypatch.setenv("HEAD_REF", "plan/20261229-083834-sample")
+    monkeypatch.setenv("BASE_REF", "main")
+    monkeypatch.setenv("MERGE_COMMIT_SHA", merge_sha)
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setenv("REPO_URL", "https://github.com/o/r")
+
+    with patch("factory_engine.coders.gemini_cli.shutil.which", return_value="/usr/bin/gemini"):
+        with patch(
+            "factory_engine.coders.gemini_cli.subprocess.run",
+            return_value=subprocess.CompletedProcess(
+                [], 0, stdout='{"files":{"hello.txt":"from-cli\\n"}}', stderr=""
+            ),
+        ):
+            with patch.object(
+                GitHubClient,
+                "create_pull_request",
+                return_value={"html_url": "https://github.com/o/r/pull/5", "number": 5},
+            ):
+                with patch.object(GitHubClient, "dispatch_workflow"):
+                    rc = main(
+                        [
+                            "trigger-coder",
+                            "--target-dir",
+                            str(target),
+                            "--factory-dir",
+                            str(factory),
+                        ]
+                    )
+    assert rc == 0
+    assert (target / "hello.txt").is_file()

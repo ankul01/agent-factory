@@ -17,6 +17,14 @@ from factory_engine.coders.router import CoderRouter
 from factory_engine.github.api import GitHubClient
 
 
+@pytest.fixture(autouse=True)
+def _mock_pr_review_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "factory_engine.coders.git_ops.resolve_and_dispatch_pr_review",
+        lambda **_kwargs: None,
+    )
+
+
 def _git_stub_factory(
     *,
     head: str = "abc\n",

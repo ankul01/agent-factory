@@ -36,8 +36,8 @@ from factory_engine.stages.planner_revise import extract_slug_from_plan_id
 
 logger = logging.getLogger(__name__)
 
-# Fits the current 5-minute reusable trigger-coder job; overridden by env or route timeout_sec.
-CODER_CLI_TIMEOUT_SEC_TRIGGER = 240
+# Fits the 15-minute reusable trigger-coder job with checkout/setup margin.
+CODER_CLI_TIMEOUT_SEC_TRIGGER = 720
 
 
 class CoderTriggerError(RuntimeError):

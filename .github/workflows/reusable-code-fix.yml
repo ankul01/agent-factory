@@ -98,6 +98,7 @@ jobs:
           repository: ankul01/agent-factory
           ref: ${{ inputs.factory_ref }}
           path: factory
+          persist-credentials: false
           sparse-checkout: |
             engine
             skills

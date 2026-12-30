@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { getBootstrapTemplates, getTier1Templates } from "./bootstrap-templates";
@@ -428,37 +428,75 @@ test("reusable pr-review checks out resolved head SHA and skips plan/ on resolve
   assert.doesNotMatch(setupSlice, /GH_TOKEN/);
 });
 
+type WorkflowStep = {
+  name?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
+  run?: string;
+};
+
+function assertCheckoutsDoNotPersistCredentials(content: string, label: string): number {
+  const doc = yaml.load(content) as {
+    jobs?: Record<string, { steps?: WorkflowStep[] }>;
+  };
+  let found = 0;
+  for (const [jobId, job] of Object.entries(doc.jobs ?? {})) {
+    for (const step of job.steps ?? []) {
+      if (!(step.uses ?? "").startsWith("actions/checkout")) {
+        continue;
+      }
+      found += 1;
+      assert.equal(
+        step.with?.["persist-credentials"],
+        false,
+        `${label} job ${jobId} step ${step.name ?? step.uses} must set persist-credentials: false`,
+      );
+    }
+  }
+  return found;
+}
+
 test("reusable pr-review checkouts never persist credentials", () => {
   const reusable = readFileSync(
     join(process.cwd(), ".github/workflows/reusable-pr-review.yml"),
     "utf8",
   );
-  const doc = yaml.load(reusable) as {
-    jobs?: Record<
-      string,
-      {
-        steps?: Array<{
-          name?: string;
-          uses?: string;
-          with?: Record<string, unknown>;
-          run?: string;
-        }>;
-      }
-    >;
-  };
-  const steps = doc.jobs?.["pr-review"]?.steps ?? [];
-  const checkouts = steps.filter((step) => (step.uses ?? "").startsWith("actions/checkout"));
-  assert.equal(checkouts.length, 2);
-  for (const step of checkouts) {
-    assert.equal(
-      step.with?.["persist-credentials"],
-      false,
-      `${step.name ?? step.uses} must set persist-credentials: false`,
-    );
-  }
+  assert.equal(assertCheckoutsDoNotPersistCredentials(reusable, "reusable-pr-review.yml"), 2);
   assert.doesNotMatch(reusable, /git -C factory/);
   const afterEngineCheckout = reusable.slice(reusable.indexOf("Checkout agent-factory engine"));
   assert.doesNotMatch(afterEngineCheckout, /git fetch[^\n]*factory/);
+});
+
+test("every workflow and bootstrap checkout sets persist-credentials: false", () => {
+  let total = 0;
+  const workflowsDir = join(process.cwd(), ".github/workflows");
+  for (const name of readdirSync(workflowsDir).filter((n) => n.endsWith(".yml"))) {
+    const content = readFileSync(join(workflowsDir, name), "utf8");
+    total += assertCheckoutsDoNotPersistCredentials(content, `.github/workflows/${name}`);
+  }
+  const tier1Dir = join(process.cwd(), "release/tier1");
+  for (const name of readdirSync(tier1Dir).filter((n) => n.endsWith(".yml"))) {
+    const content = readFileSync(join(tier1Dir, name), "utf8");
+    if (!/^on:/m.test(content) || !/^jobs:/m.test(content)) {
+      continue;
+    }
+    total += assertCheckoutsDoNotPersistCredentials(content, `release/tier1/${name}`);
+  }
+  for (const preset of ["python-local", "generic-local"] as const) {
+    for (const [path, body] of Object.entries(getBootstrapTemplates(preset))) {
+      if (!path.endsWith(".yml") || !/^on:/m.test(body) || !/^jobs:/m.test(body)) {
+        continue;
+      }
+      total += assertCheckoutsDoNotPersistCredentials(body, `bootstrap ${preset} ${path}`);
+    }
+  }
+  for (const [path, body] of Object.entries(getTier1Templates())) {
+    if (!path.endsWith(".yml") || !/^on:/m.test(body) || !/^jobs:/m.test(body)) {
+      continue;
+    }
+    total += assertCheckoutsDoNotPersistCredentials(body, `tier1 ${path}`);
+  }
+  assert.ok(total >= 2, `expected checkout steps, found ${total}`);
 });
 
 const COMMENT_ASSOCIATION_ALLOWLIST =

@@ -415,6 +415,17 @@ test("reusable pr-review checks out resolved head SHA and skips plan/ on resolve
   assert.ok(reusable.includes("name: autofix-dispatched"));
   assert.ok(reusable.includes("actions: write"));
   assert.match(reusable, /contents: read/);
+  assert.match(reusable, /\^\[0-9\]\+\$/);
+  assert.match(reusable, /openssl rand -hex 16/);
+  assert.doesNotMatch(reusable, /pr_body<<AF_PR_BODY_EOF/);
+  assert.match(reusable, /Checkout target PR head[\s\S]*persist-credentials: false/);
+  assert.match(reusable, /http\.https:\/\/github\.com\/\.extraheader=AUTHORIZATION: basic/);
+  const setupIdx = reusable.indexOf("Run target setup command");
+  const fetchIdx = reusable.indexOf("Fetch trusted base ref");
+  assert.ok(fetchIdx > 0 && setupIdx > fetchIdx);
+  const setupSlice = reusable.slice(setupIdx, reusable.indexOf("Run target test suite"));
+  assert.doesNotMatch(setupSlice, /github\.token/);
+  assert.doesNotMatch(setupSlice, /GH_TOKEN/);
 });
 
 const COMMENT_ASSOCIATION_ALLOWLIST =

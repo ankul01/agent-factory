@@ -1103,3 +1103,52 @@ stages:
     msg = str(exc_info.value)
     assert "stages.plan" in msg
     assert "HTTP429" in msg or "HTTP500" in msg
+
+
+@respx.mock
+def test_stage_orchestrator_logs_structured_fields_not_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "gem-key-must-not-appear-in-logs"
+    monkeypatch.setenv("GEMINI_API_KEY", secret)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
+    (tmp_path / ".agent-factory.yml").write_text(
+        """
+stages:
+  plan:
+    provider: gemini
+    model: gemini-x
+    fallback:
+      - provider: groq
+        model: openai/gpt-oss-120b
+""".lstrip(),
+        encoding="utf-8",
+    )
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent"
+    ).mock(return_value=httpx.Response(429, text=f"quota {secret}"))
+    respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        return_value=httpx.Response(500, text=f"down {secret}")
+    )
+    with caplog.at_level("WARNING"):
+        with pytest.raises(LLMError) as exc_info:
+            run_configured_llm_stage(
+                config=load_config(tmp_path),
+                stage="plan",
+                llm=_planner_llm_client(),
+                system_prompt="sys",
+                user_prompt="user",
+                telemetry_stage_name="planner",
+            )
+    assert secret not in caplog.text
+    msg = str(exc_info.value)
+    assert secret not in msg
+    assert "[redacted]" in msg
+    assert "HTTP429" in msg or "HTTP500" in msg
+    assert "stages.plan" in msg
+    src = Path(__file__).resolve().parents[1] / "factory_engine/llm/stage_orchestrator.py"
+    text = src.read_text(encoding="utf-8")
+    assert "os.getenv" not in text
+    assert "extra_literals" not in text

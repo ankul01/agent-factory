@@ -180,10 +180,21 @@ fill_one_file() {
       gsub(/__AF_WORKFLOW_REF__/, ENVIRON["AF_WORKFLOW_REF"], line)
       gsub(/__AF_RUNTIME__/, ENVIRON["AF_RUNTIME"], line)
       if (index(line, "__AF_TEST_COMMAND__") > 0) {
-        if (ENVIRON["AF_TEST_COMMAND"] == "") {
+        cmd = ENVIRON["AF_TEST_COMMAND"]
+        if (cmd == "") {
           next
         }
-        gsub(/__AF_TEST_COMMAND__/, ENVIRON["AF_TEST_COMMAND"], line)
+        escaped = ""
+        n = length(cmd)
+        for (i = 1; i <= n; i++) {
+          c = substr(cmd, i, 1)
+          if (c == sprintf("%c", 92)) escaped = escaped sprintf("%c%c", 92, 92)
+          else if (c == sprintf("%c", 34)) escaped = escaped sprintf("%c%c", 92, 34)
+          else escaped = escaped c
+        }
+        ph = "__AF_TEST_COMMAND__"
+        idx = index(line, ph)
+        line = substr(line, 1, idx - 1) escaped substr(line, idx + length(ph))
       }
       print line
     }

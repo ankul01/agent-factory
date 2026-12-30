@@ -100,7 +100,7 @@ jobs:
           if [ -z "$PR_NUMBER" ]; then
             PR_NUMBER="${INPUT_PR_NUMBER:-}"
           fi
-          if [ -z "$PR_NUMBER" ]; then
+          if ! printf '%s' "$PR_NUMBER" | grep -qE '^[0-9]+$'; then
             echo "Unable to resolve pull request number"
             exit 1
           fi
@@ -137,7 +137,8 @@ jobs:
               BASE_REF=$(printf '%s' "$PR_JSON" | jq -r '.baseRefName')
             fi
           fi
-          if [ -z "$PR_NUMBER" ] || [ -z "$HEAD_SHA" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$BASE_REF" ]; then
+          if ! printf '%s' "$PR_NUMBER" | grep -qE '^[0-9]+$' \
+            || [ -z "$HEAD_SHA" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$BASE_REF" ]; then
             echo "Unable to resolve pull request metadata"
             exit 1
           fi
@@ -148,10 +149,11 @@ jobs:
             echo "head_repo=$HEAD_REPO"
             echo "base_ref=$BASE_REF"
           } >> "$GITHUB_OUTPUT"
+          BODY_DELIM="AF_PR_BODY_$(openssl rand -hex 16)"
           {
-            echo "pr_body<<AF_PR_BODY_EOF"
+            echo "pr_body<<${BODY_DELIM}"
             printf '%s\n' "$PR_BODY"
-            echo "AF_PR_BODY_EOF"
+            echo "${BODY_DELIM}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout target PR head
@@ -159,6 +161,7 @@ jobs:
         with:
           path: target
           ref: ${{ steps.meta.outputs.head_sha }}
+          persist-credentials: false
 
       - name: Checkout agent-factory engine
         uses: actions/checkout@v4
@@ -196,6 +199,19 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "factory/engine/pyproject.toml"
 
+      - name: Fetch trusted base ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ steps.meta.outputs.base_ref }}
+        shell: bash
+        run: |
+          if [ -z "$BASE_REF" ]; then
+            exit 0
+          fi
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -C target -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
       - name: Run target setup command
         id: setup
         continue-on-error: true
@@ -208,7 +224,6 @@ jobs:
           if [ -z "$BASE_REF" ]; then
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
           RAW_CFG=""
           if git cat-file -e "origin/$BASE_REF:.agent-factory.yml" 2>/dev/null; then
             RAW_CFG=$(git show "origin/$BASE_REF:.agent-factory.yml")

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from factory_engine.coders.git_ops import scrub_cli_secrets
 from factory_engine.coders.router import _auth_fatal_status, _is_fallback_error
 from factory_engine.config import FactoryConfig, model_params_as_dicts, resolve_llm_stage
 from factory_engine.cursor.model_spec import cursor_model_for_cli, parse_cursor_model
@@ -296,10 +297,11 @@ def run_configured_llm_stage(
                     )
                 )
             logger.warning(
-                "Stage %s route %s failed: %s",
+                "Stage %s route %s failed: %s %s",
                 stage,
                 http_route.name,
                 type(exc).__name__,
+                _format_attempt_failures(attempts),
             )
             fatal_auth = any(
                 a.error_type in ("HTTP401", "HTTP403") for a in llm._last_attempts
@@ -342,9 +344,17 @@ def run_configured_llm_stage(
     )
     llm.last_telemetry = telemetry
     summary = _format_attempt_failures(attempts)
+    logger.error(
+        "All configured stage routes failed for stages.%s: %s (%s)",
+        stage,
+        summary,
+        type(last_llm_error).__name__ if last_llm_error is not None else "LLMError",
+    )
     message = f"All configured stage routes failed for stages.{stage}: {summary}"
-    logger.error("%s", message)
     if last_llm_error is not None:
+        detail = _redact_llm_error_text(str(last_llm_error))
+        if detail:
+            message = f"{message}; last: {detail}"
         raise LLMError(message) from last_llm_error
     raise LLMError(message)
 
@@ -357,3 +367,7 @@ def _format_attempt_failures(attempts: list[AttemptTrace]) -> str:
         err = attempt.error_type or "error"
         parts.append(f"{attempt.route}/{err}")
     return ", ".join(parts) if parts else "no attempt detail"
+
+
+def _redact_llm_error_text(text: str) -> str:
+    return scrub_cli_secrets(text, task_context={})

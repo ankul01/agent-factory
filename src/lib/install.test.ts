@@ -301,6 +301,7 @@ function runFillTemplates(
   provider: string,
   model: string,
   runtime: string,
+  testCommand = "",
 ): { assets: string; out: string } {
   const tier1 = join(REPO_ROOT, "release/tier1");
   const assets = mkdtempSync(join(tmpdir(), "af-assets-"));
@@ -317,14 +318,33 @@ function runFillTemplates(
     writeFileSync(join(assets, name), readFileSync(join(tier1, name), "utf8"));
   }
   const modelShell = model === "" ? 'MODEL=""' : `MODEL='${model.replace(/'/g, `'\"'\"'`)}'`;
+  const testShell =
+    testCommand === "" ? 'TEST_COMMAND=""' : `TEST_COMMAND='${testCommand.replace(/'/g, `'\"'\"'`)}'`;
   const script = `. "${COMMITTED_INSTALL}"
 PROVIDER='${provider}'
 ${modelShell}
+${testShell}
 RUNTIME='${runtime}'
 fill_templates "${assets}" "${out}"`;
   execFileSync("sh", ["-c", script], { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" } });
   return { assets, out };
 }
+
+test("fill_templates YAML-escapes test_command with && and quotes", () => {
+  const filled = runFillTemplates(
+    "gemini",
+    "",
+    "none",
+    'npm run lint && npm test -- --grep "foo"',
+  );
+  const config = readFileSync(join(filled.out, ".agent-factory.yml"), "utf8");
+  assert.match(config, /test_command: "npm run lint && npm test -- --grep \\"foo\\""/);
+  assert.doesNotMatch(config, /__AF_TEST_COMMAND__/);
+  assert.doesNotMatch(config, /__AF_TEST_COMMAND____AF_TEST_COMMAND__/);
+  const generated = generateInstallScript();
+  assert.match(generated, /sprintf\("%c", 92\)/);
+  assert.doesNotMatch(generated, /gsub\(\/__AF_TEST_COMMAND__/);
+});
 
 test("fill_templates writes gemini_cli block and strips provider/model prefixes", () => {
   const gemini = runFillTemplates("gemini", "", "none");

@@ -9,7 +9,26 @@ stages:
   plan:
     provider: __AF_PROVIDER__
     model: __AF_MODEL__
+    fallback:
+      - provider: groq
+      - provider: nvidia
   review:
     provider: __AF_PROVIDER__
     model: __AF_MODEL__
-  __AF_CODE_FIX_STAGES__
+    fallback:
+      - provider: groq
+      - provider: nvidia
+  code:
+    provider: gemini
+    model: __AF_MODEL__
+    fallback:
+      - provider: gemini_cli
+        model: gemini-3.8-flash
+      - provider: cursor
+  fix:
+    provider: gemini
+    model: __AF_MODEL__
+    fallback:
+      - provider: gemini_cli
+        model: gemini-3.8-flash
+      - provider: cursor

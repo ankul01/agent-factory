@@ -124,7 +124,7 @@ const REUSABLE_CALLER_CASES = [
   {
     callerPath: ".github/workflows/trigger-coder.yml",
     reusableFile: "reusable-trigger-coder.yml",
-    callerJobId: "launch-cursor-coder",
+    callerJobId: "launch-coder",
   },
   {
     callerPath: ".github/workflows/pr-review.yml",
@@ -273,8 +273,13 @@ test("coder, fix, and planner templates forward provider secrets via inherit", (
       assert.ok(content.startsWith("#"), `${path} should start with header comment`);
       assert.ok(content.includes("secrets: inherit"));
       assert.ok(content.includes("stages"));
-      for (const secret of SECRET_NAMES) {
-        assert.ok(content.includes(secret), `${path} should mention ${secret}`);
+      if (path.includes("trigger-coder") || path.includes("code-fix")) {
+        assert.ok(content.includes("GROQ_API_KEY"), `${path} should document multi-provider secrets`);
+        assert.ok(content.includes("CUSTOM_CODER_CMD"), `${path} should mention CUSTOM_CODER_CMD`);
+      } else {
+        for (const secret of SECRET_NAMES) {
+          assert.ok(content.includes(secret), `${path} should mention ${secret}`);
+        }
       }
       assert.equal(/^\s+secrets:\s*\n\s+\w+:/m.test(content), false);
     }
@@ -289,7 +294,7 @@ test("coder and fix templates document 5-minute trigger-coder and 10-minute code
     assert.match(trigger, /15 minutes/);
     assert.match(fix, /10 minutes/);
     for (const content of [trigger, fix]) {
-      assert.equal(content.includes("CUSTOM_CODER_CMD"), false);
+      assert.ok(content.includes("CUSTOM_CODER_CMD"));
       assert.equal(content.includes("CODER_FALLBACK_TIMEOUT_SEC"), false);
       assert.equal(content.includes("GEMINI_CLI_TIMEOUT_SEC"), false);
       assert.equal(content.includes("600"), false);
@@ -338,7 +343,12 @@ test("tier1 callers pass factory_ref, review run-name, and coder actions:write",
   assert.doesNotMatch(trigger, /Trigger Cursor Coding Agent/);
   assert.ok(trigger.includes("actions: write"));
   assert.ok(fix.includes("actions: write"));
-  assert.ok(review.includes("run-name: PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}"));
+  assert.ok(
+    review.includes(
+      'run-name: "PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}"',
+    ),
+  );
+  assert.ok(trigger.includes("launch-coder:"));
   assert.ok(review.includes("github.event_name == 'workflow_dispatch'"));
   assert.ok(review.includes("!startsWith(github.event.pull_request.head.ref, 'plan/')"));
   assert.ok(!review.includes("needs."));
@@ -397,7 +407,7 @@ test("trigger-coder template includes pull-requests write at workflow and job le
   const doc = parseWorkflowYaml(content);
   assert.equal(doc.permissions.contents, "write");
   assert.equal(doc.permissions["pull-requests"], "write");
-  const jobPerms = normalizePermissions(doc.jobs["launch-cursor-coder"]?.permissions);
+  const jobPerms = normalizePermissions(doc.jobs["launch-coder"]?.permissions);
   assert.equal(jobPerms.contents, "write");
   assert.equal(jobPerms["pull-requests"], "write");
   assert.equal(jobPerms.actions, "write");
@@ -552,7 +562,7 @@ test("planner-revise and code-fix comment guards use association allowlist", () 
     const coderDoc = parseWorkflowYaml(coder);
     assert.equal(coderDoc.permissions.contents, "write", `${label} trigger-coder workflow contents`);
     const coderJob = normalizePermissions(
-      coderDoc.jobs["launch-cursor-coder"]?.permissions,
+      coderDoc.jobs["launch-coder"]?.permissions,
     );
     assert.equal(coderJob.contents, "write", `${label} trigger-coder job contents`);
   }

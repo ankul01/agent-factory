@@ -70,9 +70,20 @@ stages:
     assert cfg.stages.code.fallback[0].provider == "gemini_cli"
 
 
-def test_load_config_rejects_invalid_coder_provider(tmp_path: Path) -> None:
+def test_load_config_accepts_gemini_on_code_as_api_cli(tmp_path: Path) -> None:
     (tmp_path / ".agent-factory.yml").write_text(
         "stages:\n  code:\n    provider: gemini\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    routes = resolve_coder_routes(cfg, "code")
+    assert routes[0].provider == "api_cli"
+    assert routes[0].api_llm_provider == "gemini"
+
+
+def test_load_config_rejects_invalid_coder_provider(tmp_path: Path) -> None:
+    (tmp_path / ".agent-factory.yml").write_text(
+        "stages:\n  code:\n    provider: not_a_real_provider\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="Invalid coder provider"):

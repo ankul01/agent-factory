@@ -7,6 +7,11 @@ from typing import Any
 import pytest
 
 
+def factory_bot_comment(body: str) -> dict[str, Any]:
+    """PR issue comment as posted by GitHub Actions in production."""
+    return {"body": body, "user": {"login": "github-actions[bot]", "type": "Bot"}}
+
+
 @pytest.fixture
 def default_task_context(tmp_path: Any) -> dict[str, Any]:
     """Minimal task_context for coder provider tests."""

@@ -112,31 +112,35 @@ def test_ollama_with_gemini_fallback_passes_without_keys() -> None:
             review=StageRouteConfig(provider="ollama", fallback=["gemini"]),
         )
     )
-    assert required_secret_names(config, "plan") == ()
-    assert required_secret_names(config, "review") == ()
+    assert required_secret_names(config, "plan") == ("GEMINI_API_KEY",)
     assert evaluate_preflight(config, "plan", {}).ok is True
     assert evaluate_preflight(config, "review", {}).ok is True
 
 
-def test_custom_cli_with_gemini_cli_fallback_passes_without_keys() -> None:
+def test_custom_cli_with_gemini_cli_fallback_passes_with_one_route() -> None:
     config = FactoryConfig(
         stages=StagesConfig(
             code=StageRouteConfig(provider="custom_cli", fallback=["gemini_cli"]),
             fix=StageRouteConfig(provider="custom_cli", fallback=["gemini_cli"]),
         )
     )
-    assert required_secret_names(config, "code") == ()
-    assert required_secret_names(config, "fix") == ()
-    assert evaluate_preflight(config, "code", {}).ok is True
-    assert evaluate_preflight(config, "fix", {}).ok is True
+    names = required_secret_names(config, "code")
+    assert set(names) == {"CUSTOM_CODER_CMD", "GEMINI_API_KEY"}
+    assert evaluate_preflight(config, "code", {}).ok is False
+    env = {
+        "CUSTOM_CODER_CMD": "aider --yes --message-file {prompt_file}",
+        "GEMINI_API_KEY": "gem-live",
+    }
+    assert evaluate_preflight(config, "code", env).ok is True
+    assert evaluate_preflight(config, "fix", env).ok is True
 
 
-def test_groq_primary_with_ollama_fallback_requires_groq_key() -> None:
+def test_groq_primary_with_ollama_fallback_executable_via_ollama() -> None:
     config = FactoryConfig(
         stages=StagesConfig(plan=StageRouteConfig(provider="groq", fallback=["ollama"]))
     )
     assert required_secret_names(config, "plan") == ("GROQ_API_KEY",)
-    assert evaluate_preflight(config, "plan", {}).ok is False
+    assert evaluate_preflight(config, "plan", {}).ok is True
     assert evaluate_preflight(config, "plan", {"GROQ_API_KEY": "gsk_live"}).ok is True
 
 

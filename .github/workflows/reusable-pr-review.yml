@@ -252,6 +252,9 @@ jobs:
             TEST_CMD=$(uv run --project ../factory/engine python -c "from pathlib import Path; from factory_engine.config import load_config; print(load_config(Path('.')).test_command or '')")
           fi
           if [ -n "$TEST_CMD" ]; then
+            if [ -f package.json ] && [ -f package-lock.json ]; then
+              npm ci
+            fi
             bash -c "$TEST_CMD"
           elif [ "$INPUT_RUNTIME" = "java21" ] && [ -f pom.xml ]; then
             mvn -B test
@@ -372,7 +375,8 @@ jobs:
             --repo "$GH_REPO" \
             -f pr_number="$PR_NUMBER" \
             -f comment_body="$COMMENT_BODY" \
-            -f trigger_source=auto
+            -f trigger_source=auto \
+            -f max_autofix_retries=${{ inputs.max_autofix_retries }}
           mkdir -p .factory-tmp
           echo dispatched > .factory-tmp/autofix-dispatched
 

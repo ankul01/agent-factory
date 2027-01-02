@@ -1,0 +1,43 @@
+# Secrets are forwarded via secrets: inherit. Which API keys you need depends on
+# stages.plan / stages.review in .agent-factory.yml (for example GEMINI_API_KEY,
+# GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
+# XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, CURSOR_API_KEY).
+name: Plan Document Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["docs/plans/**"]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: plan-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan-review-on-pr:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'plan/') && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-plan-review.yml@__AF_WORKFLOW_REF__
+    secrets: inherit
+    with:
+      pr_number: "${{ github.event.pull_request.number }}"
+      head_ref: ${{ github.head_ref }}
+      base_ref: ${{ github.base_ref }}
+      factory_ref: v1.1.1
+
+  plan-review-on-comment:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && startsWith(github.event.comment.body, '/review-plan')
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ankul01/agent-factory/.github/workflows/reusable-plan-review.yml@__AF_WORKFLOW_REF__
+    secrets: inherit
+    with:
+      pr_number: "${{ github.event.issue.number }}"
+      head_ref: ""
+      base_ref: ""
+      factory_ref: v1.1.1

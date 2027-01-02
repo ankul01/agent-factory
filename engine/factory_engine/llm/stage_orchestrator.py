@@ -306,6 +306,15 @@ def run_configured_llm_stage(
             fatal_auth = any(
                 a.error_type in ("HTTP401", "HTTP403") for a in llm._last_attempts
             )
+            if fatal_auth and tier + 1 < len(chain):
+                logger.warning(
+                    "Stage %s route %s auth failure; failing over to next route",
+                    stage,
+                    http_route.name,
+                )
+                if tier == 0:
+                    fallback_from = provider
+                continue
             if fatal_auth:
                 telemetry = build_stage_telemetry(
                     telemetry_stage_name,

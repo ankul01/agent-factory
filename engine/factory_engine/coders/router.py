@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
 import httpx
 
+from factory_engine.coders.api_cli import ApiCliCoder
 from factory_engine.coders.base import CoderError, CoderFallbackError, CoderProvider, CoderResult
 from factory_engine.coders.cursor import CursorCloudCoder
 from factory_engine.coders.custom_cli import CustomCliCoder
@@ -21,10 +23,14 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ORDER: list[str] = ["cursor", "gemini_cli"]
 
+CODER_TRANSIENT_RETRIES = 2
+CODER_RETRY_BACKOFF_SEC = 5.0
+
 _PROVIDER_REGISTRY: dict[str, Callable[..., CoderProvider]] = {
     "cursor": CursorCloudCoder,
     "gemini_cli": GeminiCliCoder,
     "custom_cli": CustomCliCoder,
+    "api_cli": ApiCliCoder,
 }
 
 
@@ -86,6 +92,7 @@ class CoderRouter:
         self.fallback_occurred = False
         self.fallback_from = None
         self.last_used_model = None
+        self._route_meta: list[ResolvedCoderRoute] = []
         if providers is not None:
             self._providers = providers
             return
@@ -95,6 +102,7 @@ class CoderRouter:
             model: str | None,
             model_params: list | None,
             timeout_sec: int | None,
+            api_llm_provider: str | None = None,
         ) -> CoderProvider:
             cls = _PROVIDER_REGISTRY.get(name)
             if cls is None:
@@ -106,21 +114,38 @@ class CoderRouter:
             )
             if name == "cursor":
                 return cls(model=model, model_params=param_dicts, timeout_sec=timeout_sec)
+            if name == "api_cli":
+                return cls(
+                    model=model,
+                    timeout_sec=timeout_sec,
+                    llm_provider=api_llm_provider,
+                )
             return cls(model=model, timeout_sec=timeout_sec)
 
         if routes is not None:
             self._providers = [
-                _build(r.provider, r.model, r.model_params, r.timeout_sec) for r in routes
+                _build(
+                    r.provider,
+                    r.model,
+                    r.model_params,
+                    r.timeout_sec,
+                    r.api_llm_provider,
+                )
+                for r in routes
             ]
+            self._route_meta = list(routes)
             return
+        self._route_meta = []
         if candidates is not None:
             self._providers = [_build(name, model, None, None) for name, model in candidates]
+            self._route_meta = []
             return
         if provider_names is not None:
             names = provider_names
         else:
             names = list(DEFAULT_ORDER)
         self._providers = [_build(name, None, None, None) for name in names]
+        self._route_meta = []
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         errors: list[str] = []
@@ -137,16 +162,17 @@ class CoderRouter:
         else:
             stage_default_model = stage_default_raw.strip()
 
-        for provider in self._providers:
+        provider_count = len(self._providers)
+        for index, provider in enumerate(self._providers):
             skip_reason_fn = getattr(provider, "skip_reason", None)
             if callable(skip_reason_fn):
                 reason = skip_reason_fn(task_context)
                 if reason:
                     skip_log_fn = getattr(provider, "skip_log_message", None)
                     if callable(skip_log_fn):
-                        logger.info("%s", skip_log_fn(reason))
+                        logger.warning("%s", skip_log_fn(reason))
                     else:
-                        logger.info("%s skipped – %s", provider.name, reason)
+                        logger.warning("%s skipped – %s", provider.name, reason)
                     continue
 
             prompt_style = getattr(provider, "prompt_style", "cloud_agent")
@@ -175,27 +201,62 @@ class CoderRouter:
             }
             route_timeout = getattr(provider, "route_timeout_sec", None)
             ctx_with_model["route_timeout_sec"] = route_timeout
+            llm_slug = getattr(provider, "llm_provider", None)
+            if llm_slug:
+                ctx_with_model["api_llm_provider"] = llm_slug
+            elif index < len(self._route_meta):
+                meta_slug = self._route_meta[index].api_llm_provider
+                if meta_slug:
+                    ctx_with_model["api_llm_provider"] = meta_slug
 
-            try:
-                result = provider.dispatch(ctx_with_model)
-            except Exception as exc:  # noqa: BLE001
-                last_exc = exc
-                err_summary = f"{provider.name}: {exc}"
-                errors.append(err_summary)
-                failed_providers.append(provider.name)
-                if _auth_fatal_status(exc):
-                    logger.error(
-                        "Coder provider %s auth failure; not falling back",
+            result: CoderResult | None = None
+            for attempt in range(CODER_TRANSIENT_RETRIES + 1):
+                try:
+                    result = provider.dispatch(ctx_with_model)
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    if (
+                        attempt < CODER_TRANSIENT_RETRIES
+                        and _is_fallback_error(exc)
+                        and not isinstance(exc, CoderFallbackError)
+                    ):
+                        delay = CODER_RETRY_BACKOFF_SEC * (attempt + 1)
+                        logger.warning(
+                            "Coder provider %s transient failure (attempt %s/%s); retry in %.0fs",
+                            provider.name,
+                            attempt + 1,
+                            CODER_TRANSIENT_RETRIES + 1,
+                            delay,
+                        )
+                        time.sleep(delay)
+                        continue
+                    last_exc = exc
+                    err_summary = f"{provider.name}: {exc}"
+                    errors.append(err_summary)
+                    failed_providers.append(provider.name)
+                    if _auth_fatal_status(exc):
+                        if index < provider_count - 1:
+                            logger.warning(
+                                "Coder provider %s auth failure; trying next route",
+                                provider.name,
+                            )
+                            result = None
+                            break
+                        logger.error(
+                            "Coder provider %s auth failure on last route",
+                            provider.name,
+                        )
+                        raise
+                    logger.warning(
+                        "Coder provider %s failed: %s",
                         provider.name,
+                        type(exc).__name__,
                     )
-                    raise
-                logger.warning("Coder provider %s failed: %s", provider.name, type(exc).__name__)
-                if isinstance(exc, CoderError):
-                    raise
-                if _is_fallback_error(exc):
-                    continue
-                if len(errors) == 1:
-                    raise
+                    if isinstance(exc, CoderError):
+                        raise
+                    result = None
+                    break
+            if result is None:
                 continue
 
             self.last_used_provider = provider.name

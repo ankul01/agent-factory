@@ -451,6 +451,11 @@ class LLMClient:
             api_key = ""
             if route.api_key_env:
                 api_key = os.environ.get(route.api_key_env, "").strip()
+            if route.api_key_env and api_key.startswith("REPLACE_ME_"):
+                attempt_log.append(
+                    f"[SKIP] {route.name}: {route.api_key_env} is a placeholder"
+                )
+                continue
             if not api_key and not route.api_key_optional:
                 attempt_log.append(
                     f"[SKIP] {route.name}: {route.api_key_env} not configured"

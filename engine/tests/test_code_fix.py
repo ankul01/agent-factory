@@ -17,6 +17,8 @@ from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.github.api import GitHubClient
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
+from tests.conftest import factory_bot_comment
+
 from factory_engine.stages.code_fix import (
     CodeFixError,
     count_autofix_attempts,
@@ -80,10 +82,12 @@ def test_fix_slug_feature_branch_keeps_trailing_hex() -> None:
 
 
 def test_count_autofix_attempts() -> None:
+    from tests.conftest import factory_bot_comment
+
     comments = [
         {"body": "Looks good overall"},
-        {"body": "<!-- factory-autofix-attempt: 1 -->\nAttempt 1"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->\nAttempt 2"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->\nAttempt 1"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->\nAttempt 2"),
     ]
     assert count_autofix_attempts(comments) == 2
     assert count_autofix_attempts([]) == 0
@@ -191,8 +195,8 @@ def test_auto_fix_stops_at_max_retries_and_escalates(
     gh = MagicMock()
     gh.repo = "ankul01/agent-factory"
     gh.list_pr_comments.return_value = [
-        {"body": "<!-- factory-autofix-attempt: 1 -->"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->"),
     ]
     gh.comment_on_pr.return_value = {
         "html_url": "https://github.com/ankul01/agent-factory/pull/8#issuecomment-202"
@@ -246,8 +250,8 @@ def test_manual_fix_dispatches_even_after_max_auto_retries(
     gh = MagicMock()
     gh.repo = "ankul01/agent-factory"
     gh.list_pr_comments.return_value = [
-        {"body": "<!-- factory-autofix-attempt: 1 -->"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->"),
     ]
     gh.comment_on_pr.return_value = {
         "html_url": "https://github.com/ankul01/agent-factory/pull/8#issuecomment-303"
@@ -432,7 +436,7 @@ def test_github_client_list_pr_comments_paginates() -> None:
     route2 = respx.get(page2_url).mock(
         return_value=httpx.Response(
             200,
-            json=[{"id": 2, "body": "<!-- factory-autofix-attempt: 1 -->"}],
+            json=[{"id": 2, **factory_bot_comment("<!-- factory-autofix-attempt: 1 -->")}],
         )
     )
 
@@ -736,8 +740,8 @@ def test_fix_callback_requirement_id_on_running_failed_needs_human(
     gh_esc = MagicMock()
     gh_esc.repo = "ankul01/agent-factory"
     gh_esc.list_pr_comments.return_value = [
-        {"body": "<!-- factory-autofix-attempt: 1 -->"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->"),
     ]
     gh_esc.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
     run_code_fix(
@@ -827,8 +831,8 @@ def test_fix_callback_omits_requirement_id_on_running_failed_needs_human_when_in
     gh_esc = MagicMock()
     gh_esc.repo = "ankul01/agent-factory"
     gh_esc.list_pr_comments.return_value = [
-        {"body": "<!-- factory-autofix-attempt: 1 -->"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->"),
     ]
     gh_esc.comment_on_pr.return_value = {"html_url": "https://example.com/c"}
     run_code_fix(

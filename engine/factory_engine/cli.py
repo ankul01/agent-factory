@@ -696,6 +696,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             feedback = os.environ.get("FEEDBACK") or os.environ.get("COMMENT_BODY") or ""
 
         repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
+        max_retries = args.max_retries
+        env_max = (os.environ.get("MAX_AUTOFIX_RETRIES") or "").strip()
+        if env_max:
+            try:
+                max_retries = int(env_max)
+            except ValueError:
+                print(
+                    f"[factory-engine] Ignoring invalid MAX_AUTOFIX_RETRIES={env_max!r}",
+                    file=sys.stderr,
+                )
         telemetry_holder: list[StageTelemetry] = []
         result: CodeFixResult | None = None
         try:
@@ -708,7 +718,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 head_ref=head_ref,
                 trigger_source=args.trigger_source,
                 feedback=feedback,
-                max_retries=args.max_retries,
+                max_retries=max_retries,
                 pr_url=os.environ.get("PR_URL", ""),
                 cursor_model=(
                     args.cursor_model

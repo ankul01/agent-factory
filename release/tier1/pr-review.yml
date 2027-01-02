@@ -1,9 +1,8 @@
 name: PR Tests and AI Code Review
-run-name: PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}
+run-name: "PR Tests and AI Code Review PR #${{ github.event.pull_request.number || inputs.pr_number }}"
 
 on:
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/plans/**'

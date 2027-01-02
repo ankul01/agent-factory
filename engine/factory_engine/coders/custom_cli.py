@@ -12,6 +12,7 @@ from typing import Any
 
 from factory_engine.coders import git_ops
 from factory_engine.coders.base import CoderError, CoderFallbackError, CoderResult
+from factory_engine.coders.cli_output import tail_snippet
 from factory_engine.coders.cli_timeout import resolve_cli_timeout
 
 logger = logging.getLogger(__name__)
@@ -184,13 +185,15 @@ class CustomCliCoder:
 
             if proc.returncode != 0:
                 raw_out = proc.stderr or proc.stdout or ""
-                snippet = _scrub_text(
-                    raw_out,
-                    task_context,
-                    raw_cmd=raw_cmd,
-                    argv=argv,
-                    tokenized_tail=tokenized[1:],
-                )[:300]
+                snippet = tail_snippet(
+                    _scrub_text(
+                        raw_out,
+                        task_context,
+                        raw_cmd=raw_cmd,
+                        argv=argv,
+                        tokenized_tail=tokenized[1:],
+                    )
+                )
                 raise CoderFallbackError(f"custom CLI failed (exit {proc.returncode}): {snippet}")
 
             head_after = git_ops.read_head(self._git, work_dir)

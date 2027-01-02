@@ -17,8 +17,6 @@ from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.github.api import GitHubClient
 from factory_engine.llm import LLMClient, LLMProfilesConfig, RouteConfig
 from factory_engine.llm.models import ProfileRoutes
-from tests.conftest import factory_bot_comment
-
 from factory_engine.stages.code_fix import (
     CodeFixError,
     count_autofix_attempts,
@@ -27,6 +25,7 @@ from factory_engine.stages.code_fix import (
     slug_from_fix_head_ref,
 )
 from factory_engine.stages.pr_review import MAX_DIFF_CHARS, run_pr_review
+from tests.conftest import factory_bot_comment
 
 CANONICAL_UUID = "11111111-1111-4111-8111-111111111111"
 

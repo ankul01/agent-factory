@@ -26,7 +26,7 @@ StageProviderLLM = Literal[
     "cursor",
     "ollama",
 ]
-StageProviderCoder = Literal["cursor", "gemini_cli", "custom_cli"]
+StageProviderCoder = Literal["cursor", "gemini_cli", "custom_cli", "api_cli"]
 
 _LLM_STAGE_KEYS = frozenset({"plan", "review", "qa"})
 _CODER_STAGE_KEYS = frozenset({"code", "fix"})
@@ -200,12 +200,20 @@ def _validate_stage_provider(stage_key: str, provider: str) -> None:
                 f"allowed: {sorted(allowed)}"
             )
     if stage_key in _CODER_STAGE_KEYS:
-        allowed = set(get_args(StageProviderCoder))
+        from factory_engine.stage_routing import (
+            CODER_API_LLM_PROVIDERS,
+            normalize_coder_route_provider,
+        )
+
+        allowed = set(get_args(StageProviderCoder)) | set(CODER_API_LLM_PROVIDERS)
         if provider not in allowed:
             raise ValueError(
                 f"Invalid coder provider '{provider}' for stages.{stage_key}; "
                 f"allowed: {sorted(allowed)}"
             )
+        impl, _ = normalize_coder_route_provider(provider)
+        if impl not in set(get_args(StageProviderCoder)):
+            raise ValueError(f"Unknown coder implementation for provider '{provider}'")
 
 
 def resolve_llm_stage(
@@ -238,6 +246,38 @@ class ResolvedCoderRoute(BaseModel):
     model: str | None = None
     model_params: list[CursorModelParamEntry] | None = None
     timeout_sec: int | None = None
+    api_llm_provider: str | None = None
+
+
+def _expand_coder_route_entries(
+    stage_route: StageRouteConfig,
+) -> list[ResolvedCoderRoute]:
+    from factory_engine.stage_routing import normalize_coder_route_provider
+
+    entries: list[tuple[str, str | None, list | None, int | None]] = [
+        (
+            stage_route.provider,
+            stage_route.model,
+            stage_route.model_params,
+            stage_route.timeout_sec,
+        )
+    ]
+    for fb in stage_route.fallback:
+        entries.append((fb.provider, fb.model, fb.model_params, fb.timeout_sec))
+
+    chain: list[ResolvedCoderRoute] = []
+    for provider, model, model_params, timeout_sec in entries:
+        impl, api_llm = normalize_coder_route_provider(provider)
+        chain.append(
+            ResolvedCoderRoute(
+                provider=impl,
+                model=model,
+                model_params=model_params,
+                timeout_sec=timeout_sec,
+                api_llm_provider=api_llm,
+            )
+        )
+    return chain
 
 
 def resolve_coder_routes(
@@ -265,24 +305,7 @@ def resolve_coder_routes(
             for name in DEFAULT_ORDER
         ]
 
-    chain: list[ResolvedCoderRoute] = [
-        ResolvedCoderRoute(
-            provider=stage_route.provider,
-            model=stage_route.model,
-            model_params=stage_route.model_params,
-            timeout_sec=stage_route.timeout_sec,
-        )
-    ]
-    for fb in stage_route.fallback:
-        chain.append(
-            ResolvedCoderRoute(
-                provider=fb.provider,
-                model=fb.model,
-                model_params=fb.model_params,
-                timeout_sec=fb.timeout_sec,
-            )
-        )
-    return chain
+    return _expand_coder_route_entries(stage_route)
 
 
 def resolve_coder_stage(

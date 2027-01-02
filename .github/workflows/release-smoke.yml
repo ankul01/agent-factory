@@ -1,0 +1,20 @@
+# Manual release smoke — run workflow_dispatch after publishing a release candidate.
+# Uses ONLY GROQ_API_KEY (and GitHub token) on a disposable repository (configure via vars).
+name: Release smoke (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Disposable repo owner/name for smoke install"
+        required: true
+        type: string
+
+jobs:
+  smoke-placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Document smoke procedure
+        run: |
+          echo "Run scripts/release-smoke.sh against ${{ inputs.target_repo }} with only GROQ_API_KEY."
+          echo "This workflow is a placeholder gate; extend in a follow-up to automate dispatch."

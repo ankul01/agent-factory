@@ -108,7 +108,7 @@ verify_assets() {
     die "sha256sum or shasum is required"
   fi
   [ -f "$sums_path" ] || die "Missing SHA256SUMS file"
-  for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
+  for asset in agent-factory.yml code-fix.yml plan-review.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
     expected=""
     while IFS= read -r line || [ -n "$line" ]; do
       hex=$(printf '%s' "$line" | awk '{print $1}')
@@ -209,23 +209,31 @@ fill_templates() {
   esac
   CODER="${CODER:-gemini_cli}"
   if [ "$CODER" = "cursor" ]; then
-    AF_CODE_FIX_STAGES='  code:
+    AF_CODE_FIX_STAGES="  code:
     provider: cursor
     fallback:
       - provider: gemini_cli
+        model: gemini-3.8-flash
   fix:
     provider: cursor
     fallback:
-      - provider: gemini_cli'
+      - provider: gemini_cli
+        model: gemini-3.8-flash"
   else
-    AF_CODE_FIX_STAGES='  code:
-    provider: gemini_cli
+    AF_CODE_FIX_STAGES="  code:
+    provider: ${PROVIDER}
+    model: ${resolved_model}
     fallback:
+      - provider: gemini_cli
+        model: gemini-3.8-flash
       - provider: cursor
   fix:
-    provider: gemini_cli
+    provider: ${PROVIDER}
+    model: ${resolved_model}
     fallback:
-      - provider: cursor'
+      - provider: gemini_cli
+        model: gemini-3.8-flash
+      - provider: cursor"
   fi
   export AF_PROVIDER="$PROVIDER"
   export AF_MODEL="$resolved_model"
@@ -237,6 +245,7 @@ fill_templates() {
   fill_one_file "${assets_dir}/agent-factory.yml" "${out_root}/.agent-factory.yml"
   fill_one_file "${assets_dir}/planner.yml" "${out_root}/.github/workflows/planner.yml"
   fill_one_file "${assets_dir}/planner-revise.yml" "${out_root}/.github/workflows/planner-revise.yml"
+  fill_one_file "${assets_dir}/plan-review.yml" "${out_root}/.github/workflows/plan-review.yml"
   fill_one_file "${assets_dir}/trigger-coder.yml" "${out_root}/.github/workflows/trigger-coder.yml"
   fill_one_file "${assets_dir}/pr-review.yml" "${out_root}/.github/workflows/pr-review.yml"
   fill_one_file "${assets_dir}/qa-test.yml" "${out_root}/.github/workflows/qa-test.yml"
@@ -318,8 +327,8 @@ validate_model_or_exit() {
 
 validate_runtime_or_exit() {
   case "$RUNTIME" in
-    none|python312) ;;
-    *) die "Invalid --runtime '$RUNTIME'. Valid values: none, python312" ;;
+    none|python312|node22) ;;
+    *) die "Invalid --runtime '$RUNTIME'. Valid values: none, python312, node22" ;;
   esac
 }
 
@@ -354,7 +363,7 @@ except Exception:
  print('')
 " "$repo_dir/package.json" 2>/dev/null || true)
       if [ -n "$detected" ]; then
-        printf '%s' "$detected"
+        printf '%s' "npm test"
         return
       fi
     fi
@@ -603,7 +612,7 @@ main() {
 
   if [ "$DRY_RUN" = true ]; then
     log "[dry-run] download ${RELEASE_DOWNLOAD_BASE}/SHA256SUMS"
-    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
+    for asset in agent-factory.yml code-fix.yml plan-review.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
       log "[dry-run] download ${RELEASE_DOWNLOAD_BASE}/${asset}"
     done
     for rel in .agent-factory.yml .github/workflows/planner.yml .github/workflows/planner-revise.yml .github/workflows/trigger-coder.yml .github/workflows/pr-review.yml .github/workflows/qa-test.yml .github/workflows/code-fix.yml; do
@@ -612,7 +621,7 @@ main() {
   else
     have_sha256_tool || die "sha256sum or shasum is required"
     download_release_asset "SHA256SUMS" "$ASSET_DIR/SHA256SUMS"
-    for asset in agent-factory.yml code-fix.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
+    for asset in agent-factory.yml code-fix.yml plan-review.yml planner-revise.yml planner.yml pr-review.yml qa-test.yml trigger-coder.yml; do
       download_release_asset "$asset" "$ASSET_DIR/$asset"
     done
     verify_assets "$ASSET_DIR" "$ASSET_DIR/SHA256SUMS"

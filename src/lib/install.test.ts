@@ -197,6 +197,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
   for (const name of [
     "agent-factory.yml",
     "code-fix.yml",
+    "plan-review.yml",
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
@@ -225,6 +226,7 @@ test("verify_assets accepts matching templates and rejects tampered planner.yml"
   for (const name of [
     "agent-factory.yml",
     "code-fix.yml",
+    "plan-review.yml",
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
@@ -249,6 +251,7 @@ test("fill_templates pins @v1.1.1 and supports groq runtime python312", () => {
   for (const name of [
     "agent-factory.yml",
     "code-fix.yml",
+    "plan-review.yml",
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
@@ -272,7 +275,7 @@ fill_templates "${assets}" "${out}"`;
   assert.doesNotMatch(config, /__AF_CODE_FIX_STAGES__/);
   const prReview = readFileSync(join(out, ".github/workflows/pr-review.yml"), "utf8");
   assert.match(prReview, /runtime: python312/);
-  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
+  for (const wf of ["planner.yml", "planner-revise.yml", "plan-review.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(out, ".github/workflows", wf), "utf8");
     assert.match(content, /@v1\.1\.1/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);
@@ -287,7 +290,7 @@ fill_templates "${assets}" "${out}"`;
         `. "${COMMITTED_INSTALL}"
 PROVIDER=gemini
 MODEL=
-RUNTIME=node22
+RUNTIME=java21
 validate_runtime_or_exit`,
       ],
       { env: { ...process.env, AF_INSTALL_SOURCE_ONLY: "1" }, stdio: "pipe" },
@@ -309,6 +312,7 @@ function runFillTemplates(
   for (const name of [
     "agent-factory.yml",
     "code-fix.yml",
+    "plan-review.yml",
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",
@@ -493,7 +497,7 @@ test("GET /install?format=json&provider=invalid returns HTTP 400", async () => {
 
 test("getTier1Templates pins workflow ref and does not change bootstrap presets", () => {
   const tier1 = getTier1Templates({ ref: "v2", provider: "groq" });
-  assert.equal(Object.keys(tier1).length, 7);
+  assert.equal(Object.keys(tier1).length, 8);
   assert.match(tier1[".github/workflows/planner.yml"], /@v2(?:\s|$)/);
   assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v2\.1\.0/);
   assert.doesNotMatch(tier1[".github/workflows/planner.yml"], /@v1(?:\s|$)/);
@@ -624,7 +628,7 @@ test("pinned-ref consistency: RELEASE_TAG, filled workflows, SHA256SUMS, QA reus
   const script = readFileSync(COMMITTED_INSTALL, "utf8");
   assert.match(script, /PINNED_REF='v1\.1\.1'/);
   const filled = runFillTemplates("gemini", "", "none");
-  for (const wf of ["planner.yml", "planner-revise.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
+  for (const wf of ["planner.yml", "planner-revise.yml", "plan-review.yml", "trigger-coder.yml", "pr-review.yml", "qa-test.yml", "code-fix.yml"]) {
     const content = readFileSync(join(filled.out, ".github/workflows", wf), "utf8");
     assert.match(content, /@v1\.1\.1/);
     assert.doesNotMatch(content, /__AF_WORKFLOW_REF__/);

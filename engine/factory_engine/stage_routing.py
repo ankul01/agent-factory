@@ -181,3 +181,68 @@ def expand_llm_stage_chain(
             )
         )
     return resolved
+
+
+# LLM slugs that map to the api_cli (Aider) coder implementation in code/fix stages.
+CODER_API_LLM_PROVIDERS: frozenset[str] = frozenset(
+    {
+        "gemini",
+        "groq",
+        "nvidia",
+        "openai",
+        "openrouter",
+        "openai_compat",
+        "xai",
+        "ollama",
+    }
+)
+
+
+def normalize_coder_route_provider(provider: str) -> tuple[str, str | None]:
+    """Map declarative stage providers to concrete coder implementations."""
+    if provider == "gemini_cli":
+        return "gemini_cli", None
+    if provider in ("cursor", "custom_cli", "api_cli"):
+        return provider, None
+    if provider in CODER_API_LLM_PROVIDERS:
+        return "api_cli", provider
+    return provider, None
+
+
+def aider_model_name(llm_provider: str, model: str | None) -> str:
+    """Build an Aider/LiteLLM model id for a configured LLM provider slug."""
+    resolved = (model or _default_model_for_provider(llm_provider, "planner")).strip()
+    if llm_provider == "groq":
+        return resolved if resolved.startswith("groq/") else f"groq/{resolved}"
+    if llm_provider == "openrouter":
+        return resolved if resolved.startswith("openrouter/") else f"openrouter/{resolved}"
+    if llm_provider == "nvidia":
+        return resolved if "/" in resolved else f"nvidia_nim/{resolved}"
+    if llm_provider == "xai":
+        return resolved if resolved.startswith("xai/") else f"xai/{resolved}"
+    if llm_provider == "openai":
+        return resolved
+    if llm_provider == "gemini":
+        return resolved if resolved.startswith("gemini/") else f"gemini/{resolved}"
+    if llm_provider == "openai_compat":
+        return resolved
+    if llm_provider == "ollama":
+        return resolved if resolved.startswith("ollama/") else f"ollama/{resolved}"
+    return resolved
+
+
+def api_cli_env_for_llm_provider(llm_provider: str) -> dict[str, str]:
+    """Provider API keys and base URLs passed to the Aider child process."""
+    route = llm_provider_to_route(llm_provider, None, profile_label="planner")
+    env: dict[str, str] = {}
+    if route is None:
+        return env
+    if route.api_key_env:
+        value = (os.environ.get(route.api_key_env) or "").strip()
+        if value:
+            env[route.api_key_env] = value
+    if llm_provider == "openai_compat" and route.base_url:
+        env["OPENAI_API_BASE"] = route.base_url.rstrip("/")
+    if llm_provider == "ollama" and route.base_url:
+        env["OLLAMA_API_BASE"] = route.base_url.rstrip("/")
+    return env

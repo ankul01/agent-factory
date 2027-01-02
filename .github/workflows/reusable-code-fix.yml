@@ -31,10 +31,27 @@ on:
         required: false
         type: string
         default: "manual"
+      max_autofix_retries:
+        description: "Maximum automatic fix attempts (trigger_source=auto)"
+        required: false
+        type: number
+        default: 2
     secrets:
       CURSOR_API_KEY:
         required: false
       GEMINI_API_KEY:
+        required: false
+      GROQ_API_KEY:
+        required: false
+      NVIDIA_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
+      OPENAI_COMPATIBLE_API_KEY:
         required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
@@ -129,8 +146,15 @@ jobs:
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          CUSTOM_CODER_CMD: ${{ vars.CUSTOM_CODER_CMD }}
 
-      - name: Dispatch Cursor fix agent via factory-engine
+      - name: Launch fix coder via factory-engine
         if: steps.pr_info.outputs.head_ref != ''
         working-directory: target
         env:
@@ -141,10 +165,18 @@ jobs:
           HEAD_REF: ${{ steps.pr_info.outputs.head_ref }}
           COMMENT_BODY: ${{ inputs.comment_body }}
           TRIGGER_SOURCE: ${{ inputs.trigger_source }}
+          MAX_AUTOFIX_RETRIES: ${{ inputs.max_autofix_retries }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           REQUIREMENT_ID: ${{ inputs.requirement_id }}
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          CUSTOM_CODER_CMD: ${{ vars.CUSTOM_CODER_CMD }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FACTORY_CALLBACK_URL: ${{ vars.FACTORY_CALLBACK_URL }}
           ORCHESTRATOR_URL: ${{ vars.ORCHESTRATOR_URL }}

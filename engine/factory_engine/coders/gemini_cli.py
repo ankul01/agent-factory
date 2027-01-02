@@ -19,7 +19,9 @@ from typing import Any
 
 from factory_engine.coders import git_ops
 from factory_engine.coders.base import CoderFallbackError, CoderResult
+from factory_engine.coders.cli_output import tail_snippet
 from factory_engine.coders.cli_timeout import resolve_cli_timeout
+from factory_engine.preflight_llm_secrets import is_valid_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,15 @@ class GeminiCliCoder:
     def __init__(self, model: str | None = None, timeout_sec: int | None = None) -> None:
         self.model = model
         self.route_timeout_sec = timeout_sec
+
+    def skip_reason(self, task_context: dict[str, Any]) -> str | None:
+        key = (os.getenv("GEMINI_API_KEY") or "").strip()
+        if not is_valid_api_key(key):
+            return "missing or placeholder GEMINI_API_KEY"
+        return None
+
+    def skip_log_message(self, reason: str) -> str:
+        return f"gemini_cli skipped – {reason}"
 
     def dispatch(self, task_context: dict[str, Any]) -> CoderResult:
         token = str(task_context.get("github_token") or "").strip()
@@ -160,7 +171,7 @@ class GeminiCliCoder:
                 task_context=task_context,
                 extra_literals=(" ".join(argv), shlex.join(argv)),
             )
-            stderr_snippet = scrubbed[:300]
+            stderr_snippet = tail_snippet(scrubbed)
             raise CoderFallbackError(
                 f"gemini CLI failed (exit {proc.returncode}): {stderr_snippet}"
             )

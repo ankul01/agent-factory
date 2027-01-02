@@ -17,6 +17,7 @@ from factory_engine.cursor.client import CURSOR_AGENTS_URL
 from factory_engine.github.callback import CallbackPayload
 from factory_engine.stages.code_fix import CodeFixError, run_code_fix
 from factory_engine.stages.trigger_coder import CoderTriggerError, run_trigger_coder
+from tests.conftest import factory_bot_comment
 
 
 def test_format_coder_model_used() -> None:
@@ -459,8 +460,8 @@ def test_run_code_fix_needs_human_omits_model_used(
     gh = MagicMock()
     gh.repo = "ankul01/agent-factory"
     gh.list_pr_comments.return_value = [
-        {"body": "<!-- factory-autofix-attempt: 1 -->"},
-        {"body": "<!-- factory-autofix-attempt: 2 -->"},
+        factory_bot_comment("<!-- factory-autofix-attempt: 1 -->"),
+        factory_bot_comment("<!-- factory-autofix-attempt: 2 -->"),
     ]
     gh.comment_on_pr.return_value = {"html_url": "https://github.com/x/pull/1#issuecomment-1"}
 

@@ -177,9 +177,13 @@ def _run_qa_command(
 
 
 def _qa_history(comments: list[dict[str, Any]]) -> tuple[int, int]:
+    from factory_engine.trusted_comments import is_trusted_factory_comment
+
     attempts: list[int] = []
     dispatch_count = 0
     for comment in comments:
+        if not is_trusted_factory_comment(comment):
+            continue
         body = str(comment.get("body") or "")
         for match in QA_MARKER_RE.finditer(body):
             attempts.append(int(match.group("attempt")))
@@ -189,8 +193,12 @@ def _qa_history(comments: list[dict[str, Any]]) -> tuple[int, int]:
 
 
 def _latest_review_verdict(comments: list[dict[str, Any]]) -> str:
+    from factory_engine.trusted_comments import is_trusted_factory_comment
+
     latest = "PENDING"
     for comment in comments:
+        if not is_trusted_factory_comment(comment):
+            continue
         body = str(comment.get("body") or "")
         if QA_MARKER_RE.search(body):
             continue

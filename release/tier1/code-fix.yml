@@ -1,8 +1,8 @@
 # Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml maps
-# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
-# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
-# inherited but not mapped by that job. The reusable code-fix job budget is 10 minutes
+# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml forwards
+# CURSOR_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY,
+# OPENROUTER_API_KEY, XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, and CUSTOM_CODER_CMD
+# (repo variable) into the coder engine. The reusable code-fix job budget is 10 minutes
 # (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 name: Fix PR from /fix Comment
 

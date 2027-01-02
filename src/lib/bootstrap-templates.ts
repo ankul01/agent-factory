@@ -23,6 +23,7 @@ const TIER1_TEMPLATE_PATHS = [
   ".agent-factory.yml",
   ".github/workflows/planner.yml",
   ".github/workflows/planner-revise.yml",
+  ".github/workflows/plan-review.yml",
   ".github/workflows/trigger-coder.yml",
   ".github/workflows/pr-review.yml",
   ".github/workflows/qa-test.yml",
@@ -54,6 +55,15 @@ function prReviewYmlForRef(runtime: Tier1Runtime, workflowRef: string): string {
 }
 
 /** Minimal Tier-1 `.agent-factory.yml` for a single HTTP provider (V1 install). */
+function tier1LlmFallbackLines(primary: ProviderSlug): string[] {
+  const candidates: ProviderSlug[] = ["groq", "nvidia", "gemini", "openrouter", "openai", "xai"];
+  const fallbacks = candidates.filter((slug) => slug !== primary).slice(0, 2);
+  if (fallbacks.length === 0) {
+    return [];
+  }
+  return ["    fallback:", ...fallbacks.map((slug) => `      - provider: ${slug}`)];
+}
+
 export function tier1AgentFactoryYaml(provider: ProviderSlug, model: string): string {
   const lines = [
     "archetype: general",
@@ -66,18 +76,26 @@ export function tier1AgentFactoryYaml(provider: ProviderSlug, model: string): st
     "  plan:",
     `    provider: ${provider}`,
     `    model: ${model}`,
+    ...tier1LlmFallbackLines(provider),
     "  review:",
     `    provider: ${provider}`,
     `    model: ${model}`,
+    ...tier1LlmFallbackLines(provider),
   ];
   lines.push(
     "  code:",
-    "    provider: gemini_cli",
+    `    provider: ${provider}`,
+    `    model: ${model}`,
     "    fallback:",
+    "      - provider: gemini_cli",
+    "        model: gemini-3.8-flash",
     "      - provider: cursor",
     "  fix:",
-    "    provider: gemini_cli",
+    `    provider: ${provider}`,
+    `    model: ${model}`,
     "    fallback:",
+    "      - provider: gemini_cli",
+    "        model: gemini-3.8-flash",
     "      - provider: cursor",
   );
   return `${lines.join("\n")}\n`;
@@ -94,6 +112,7 @@ export function getTier1Templates(options: Tier1TemplateOptions = {}): Record<st
     ".agent-factory.yml": tier1AgentFactoryYaml(provider, model),
     ".github/workflows/planner.yml": pinWorkflowRef(PLANNER_YML, workflowRef),
     ".github/workflows/planner-revise.yml": pinWorkflowRef(PLANNER_REVISE_YML, workflowRef),
+    ".github/workflows/plan-review.yml": pinWorkflowRef(PLAN_REVIEW_YML, workflowRef),
     ".github/workflows/trigger-coder.yml": pinWorkflowRef(TRIGGER_CODER_YML, workflowRef),
     ".github/workflows/pr-review.yml": prReviewYmlForRef(runtime, workflowRef),
     ".github/workflows/qa-test.yml": pinWorkflowRef(qaTestYml(runtime), workflowRef),
@@ -108,12 +127,18 @@ export function listTier1TemplatePaths(): readonly string[] {
 }
 
 const TIER1_GEMINI_CODE_FIX_BLOCK = `  code:
-    provider: gemini_cli
+    provider: __AF_PROVIDER__
+    model: __AF_MODEL__
     fallback:
+      - provider: gemini_cli
+        model: gemini-3.8-flash
       - provider: cursor
   fix:
-    provider: gemini_cli
+    provider: __AF_PROVIDER__
+    model: __AF_MODEL__
     fallback:
+      - provider: gemini_cli
+        model: gemini-3.8-flash
       - provider: cursor`;
 
 /**
@@ -129,7 +154,14 @@ export function getTier1ReleaseTemplates(): Record<string, string> {
 
   let agentFactory = filled[".agent-factory.yml"];
   agentFactory = agentFactory.replace(TIER1_GEMINI_CODE_FIX_BLOCK, "  __AF_CODE_FIX_STAGES__");
-  agentFactory = agentFactory.replace(/provider: gemini/g, "provider: __AF_PROVIDER__");
+  agentFactory = agentFactory.replace(
+    /(\n  plan:\n    provider: )gemini(\n    model: )[^\n]+/,
+    "$1__AF_PROVIDER__$2__AF_MODEL__",
+  );
+  agentFactory = agentFactory.replace(
+    /(\n  review:\n    provider: )gemini(\n    model: )[^\n]+/,
+    "$1__AF_PROVIDER__$2__AF_MODEL__",
+  );
   if (!agentFactory.includes("test_command:")) {
     agentFactory = agentFactory.replace(
       "plan_dir: docs/plans",
@@ -147,6 +179,7 @@ export function getTier1ReleaseTemplates(): Record<string, string> {
     "code-fix.yml": filled[".github/workflows/code-fix.yml"],
     "planner-revise.yml": filled[".github/workflows/planner-revise.yml"],
     "planner.yml": filled[".github/workflows/planner.yml"],
+    "plan-review.yml": filled[".github/workflows/plan-review.yml"],
     "pr-review.yml": prReview,
     "qa-test.yml": filled[".github/workflows/qa-test.yml"].replace(
       /runtime: none/,
@@ -183,18 +216,18 @@ const PLANNER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. W
 `;
 
 const TRIGGER_CODER_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml maps
-# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
-# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
-# inherited but not mapped by that job. The reusable trigger-coder job budget is 15 minutes
-# (timeout-minutes cannot be set on a job that uses: a reusable workflow).
+# stages.code / stages.fix in .agent-factory.yml. reusable-trigger-coder.yml forwards
+# CURSOR_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY,
+# OPENROUTER_API_KEY, XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, and CUSTOM_CODER_CMD
+# (repo variable) into the coder engine. The reusable trigger-coder
+# job budget is 15 minutes (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 `;
 
 const CODE_FIX_WORKFLOW_HEADER = `# Secrets are forwarded via secrets: inherit. Which credentials you need depends on
-# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml maps
-# CURSOR_API_KEY and GEMINI_API_KEY (cursor → CURSOR_API_KEY; gemini_cli → GEMINI_API_KEY).
-# Other repo secrets such as GROQ_API_KEY, OPENAI_API_KEY, and NVIDIA_API_KEY are
-# inherited but not mapped by that job. The reusable code-fix job budget is 10 minutes
+# stages.code / stages.fix in .agent-factory.yml. reusable-code-fix.yml forwards
+# CURSOR_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, OPENAI_API_KEY,
+# OPENROUTER_API_KEY, XAI_API_KEY, OPENAI_COMPATIBLE_API_KEY, and CUSTOM_CODER_CMD
+# (repo variable) into the coder engine. The reusable code-fix job budget is 10 minutes
 # (timeout-minutes cannot be set on a job that uses: a reusable workflow).
 `;
 
@@ -320,11 +353,51 @@ jobs:
     secrets: inherit
 `;
 
+const PLAN_REVIEW_YML = `${PLANNER_WORKFLOW_HEADER}name: Plan Document Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["docs/plans/**"]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: plan-review-\${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan-review-on-pr:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'plan/') && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ${FACTORY_REF}/reusable-plan-review.yml@${FACTORY_WORKFLOW_REF}
+    secrets: inherit
+    with:
+      pr_number: "\${{ github.event.pull_request.number }}"
+      head_ref: \${{ github.head_ref }}
+      base_ref: \${{ github.base_ref }}
+      factory_ref: ${FACTORY_WORKFLOW_REF}
+
+  plan-review-on-comment:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && startsWith(github.event.comment.body, '/review-plan')
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ${FACTORY_REF}/reusable-plan-review.yml@${FACTORY_WORKFLOW_REF}
+    secrets: inherit
+    with:
+      pr_number: "\${{ github.event.issue.number }}"
+      head_ref: ""
+      base_ref: ""
+      factory_ref: ${FACTORY_WORKFLOW_REF}
+`;
+
 const TRIGGER_CODER_YML = `${TRIGGER_CODER_WORKFLOW_HEADER}name: Trigger Coding Agent on Approved Plan
 
 on:
   pull_request:
-    branches: [main]
     types: [closed]
     paths:
       - 'docs/plans/**'
@@ -335,7 +408,7 @@ permissions:
   actions: write
 
 jobs:
-  launch-cursor-coder:
+  launch-coder:
     if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'plan/')
     permissions:
       contents: write
@@ -492,11 +565,10 @@ jobs:
 function prReviewYml(runtime: "python312" | "none"): string {
   const runtimeValue = runtime === "python312" ? "python312" : "none";
   return `name: PR Tests and AI Code Review
-run-name: PR Tests and AI Code Review PR #\${{ github.event.pull_request.number || inputs.pr_number }}
+run-name: "PR Tests and AI Code Review PR #\${{ github.event.pull_request.number || inputs.pr_number }}"
 
 on:
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/plans/**'

@@ -225,13 +225,13 @@ def test_router_skips_cursor_without_api_key(
 
 
 @respx.mock
-def test_cursor_401_fails_fast_without_fallback(caplog: pytest.LogCaptureFixture) -> None:
+def test_cursor_401_falls_back_to_next_route(caplog: pytest.LogCaptureFixture) -> None:
     respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(401, text="unauthorized"))
     gemini_called = {"value": False}
 
     def _gemini_stub(_ctx: dict[str, Any]) -> CoderResult:
         gemini_called["value"] = True
-        raise AssertionError("gemini should not run after auth failure")
+        return CoderResult(provider="gemini_cli", branch_name="feature/x")
 
     router = CoderRouter(
         providers=[
@@ -239,40 +239,43 @@ def test_cursor_401_fails_fast_without_fallback(caplog: pytest.LogCaptureFixture
             _StubProvider("gemini_cli", _gemini_stub),
         ]
     )
-    with caplog.at_level("ERROR"):
-        with pytest.raises(CursorClientError):
-            router.dispatch(
-                {
-                    "name": "Implement",
-                    "prompt": "work",
-                    "repo_url": "https://github.com/o/r",
-                    "starting_ref": "abc",
-                    "cursor_api_key": "cur_test_key",
-                }
-            )
-    assert gemini_called["value"] is False
+    with caplog.at_level("WARNING"):
+        result = router.dispatch(
+            {
+                "name": "Implement",
+                "prompt": "work",
+                "repo_url": "https://github.com/o/r",
+                "starting_ref": "abc",
+                "cursor_api_key": "cur_test_key",
+            }
+        )
+    assert gemini_called["value"] is True
+    assert result.provider == "gemini_cli"
 
 
 @respx.mock
-def test_cursor_403_fails_fast(caplog: pytest.LogCaptureFixture) -> None:
+def test_cursor_403_falls_back_to_next_route(caplog: pytest.LogCaptureFixture) -> None:
     respx.post(CURSOR_AGENTS_URL).mock(return_value=httpx.Response(403, text="forbidden"))
     router = CoderRouter(
         providers=[
             CursorCloudCoder(),
-            _StubProvider("gemini_cli", lambda _c: CoderResult(provider="gemini_cli")),
+            _StubProvider(
+                "gemini_cli",
+                lambda _c: CoderResult(provider="gemini_cli", branch_name="feature/x"),
+            ),
         ]
     )
-    with caplog.at_level("ERROR"):
-        with pytest.raises(CursorClientError):
-            router.dispatch(
-                {
-                    "name": "Implement",
-                    "prompt": "work",
-                    "repo_url": "https://github.com/o/r",
-                    "starting_ref": "abc",
-                    "cursor_api_key": "cur_test_key",
-                }
-            )
+    with caplog.at_level("WARNING"):
+        result = router.dispatch(
+            {
+                "name": "Implement",
+                "prompt": "work",
+                "repo_url": "https://github.com/o/r",
+                "starting_ref": "abc",
+                "cursor_api_key": "cur_test_key",
+            }
+        )
+    assert result.provider == "gemini_cli"
 
 
 @respx.mock

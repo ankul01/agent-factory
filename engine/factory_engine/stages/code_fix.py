@@ -97,10 +97,14 @@ def slug_from_fix_head_ref(head_ref: str, pr_number: int) -> str:
 
 
 def count_autofix_attempts(comments: list[dict[str, Any]]) -> int:
-    """Count prior automatic fix attempts from PR issue comments."""
+    """Count prior automatic fix attempts from trusted PR issue comments."""
+    from factory_engine.trusted_comments import is_trusted_factory_comment
+
     max_marker = 0
     marker_hits = 0
     for comment in comments:
+        if not is_trusted_factory_comment(comment):
+            continue
         body = comment.get("body") or ""
         for raw_num in _AUTOFIX_MARKER_RE.findall(body):
             marker_hits += 1
@@ -364,6 +368,17 @@ def run_code_fix(
         failed_telemetry = _code_fix_telemetry(stage_started, dispatched=False)
         if telemetry_holder is not None:
             telemetry_holder.append(failed_telemetry)
+        if trigger_source == "auto" and not dry_run:
+            failed_attempt = attempt_count + 1
+            try:
+                fail_body = (
+                    f"<!-- factory-autofix-attempt: {failed_attempt} -->\n"
+                    f"Auto-fix dispatch failed (attempt {failed_attempt}/{max_retries}): "
+                    f"{err_msg[:500]}"
+                )
+                gh.comment_on_pr(pr_number, fail_body)
+            except Exception as comment_exc:  # noqa: BLE001
+                logger.warning("Failed to post auto-fix failure marker: %s", comment_exc)
         _send_fix_callback(
             repo=repo,
             slug=slug,

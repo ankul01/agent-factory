@@ -12,6 +12,7 @@ const TIER1 = join(REPO_ROOT, "release/tier1");
 const WORKFLOW_FILES = [
   "planner.yml",
   "planner-revise.yml",
+  "plan-review.yml",
   "trigger-coder.yml",
   "pr-review.yml",
   "qa-test.yml",
@@ -53,6 +54,7 @@ function copyTier1AssetsTo(dir: string): void {
   for (const name of [
     "agent-factory.yml",
     "code-fix.yml",
+    "plan-review.yml",
     "planner-revise.yml",
     "planner.yml",
     "pr-review.yml",

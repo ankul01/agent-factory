@@ -205,19 +205,22 @@ stages:
     assert cfg.stages.review is not None
 
 
-def test_load_config_rejects_ollama_on_code_and_fix(tmp_path: Path) -> None:
+def test_load_config_accepts_ollama_on_code_and_fix(tmp_path: Path) -> None:
+    from factory_engine.config import resolve_coder_routes
+
     (tmp_path / ".agent-factory.yml").write_text(
         "stages:\n  code:\n    provider: ollama\n",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="Invalid coder provider"):
-        load_config(tmp_path)
+    routes = resolve_coder_routes(load_config(tmp_path), "code")
+    assert routes[0].provider == "api_cli"
+    assert routes[0].api_llm_provider == "ollama"
     (tmp_path / ".agent-factory.yml").write_text(
         "stages:\n  fix:\n    provider: ollama\n",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="Invalid coder provider"):
-        load_config(tmp_path)
+    routes_fix = resolve_coder_routes(load_config(tmp_path), "fix")
+    assert routes_fix[0].api_llm_provider == "ollama"
 
 
 def test_load_config_rejects_custom_cli_on_plan(tmp_path: Path) -> None:
@@ -309,31 +312,29 @@ stages:
     ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
         return_value=httpx.Response(401, text="unauthorized")
     )
-    gemini = respx.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
-    ).mock(
+    gemini = respx.post(url__regex=r".*/models/[^:]+:generateContent").mock(
         return_value=httpx.Response(
             200,
-            json={"candidates": [{"content": {"parts": [{"text": "no"}]}}]},
+            json={"candidates": [{"content": {"parts": [{"text": "planned"}]}}]},
         )
     )
     llm = _planner_llm_client()
-    with pytest.raises(LLMError):
-        run_configured_llm_stage(
-            config=load_config(tmp_path),
-            stage="plan",
-            llm=llm,
-            system_prompt="sys",
-            user_prompt="user",
-            telemetry_stage_name="planner",
-        )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=llm,
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
+    assert outcome.text == "planned"
     assert ollama.call_count == 1
-    assert gemini.call_count == 0
-    assert any(a.error_type == "HTTP401" for a in llm._last_attempts)
+    assert gemini.call_count == 1
 
 
 @respx.mock
-def test_ollama_403_aborts_stage_chain(
+def test_ollama_403_falls_back_in_stage_chain(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -353,27 +354,24 @@ stages:
     ollama = respx.post("http://localhost:11434/v1/chat/completions").mock(
         return_value=httpx.Response(403, text="forbidden")
     )
-    gemini = respx.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
-    ).mock(
+    gemini = respx.post(url__regex=r".*/models/[^:]+:generateContent").mock(
         return_value=httpx.Response(
             200,
-            json={"candidates": [{"content": {"parts": [{"text": "no"}]}}]},
+            json={"candidates": [{"content": {"parts": [{"text": "planned"}]}}]},
         )
     )
     llm = _planner_llm_client()
-    with pytest.raises(LLMError):
-        run_configured_llm_stage(
-            config=load_config(tmp_path),
-            stage="plan",
-            llm=llm,
-            system_prompt="sys",
-            user_prompt="user",
-            telemetry_stage_name="planner",
-        )
+    outcome = run_configured_llm_stage(
+        config=load_config(tmp_path),
+        stage="plan",
+        llm=llm,
+        system_prompt="sys",
+        user_prompt="user",
+        telemetry_stage_name="planner",
+    )
+    assert outcome is not None
     assert ollama.call_count == 1
-    assert gemini.call_count == 0
-    assert any(a.error_type == "HTTP403" for a in llm._last_attempts)
+    assert gemini.call_count == 1
 
 
 @respx.mock

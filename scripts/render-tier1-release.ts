@@ -12,6 +12,7 @@ const SUM_FILENAMES = [
   "agent-factory.yml",
   "code-fix.yml",
   "install.sh",
+  "plan-review.yml",
   "planner-revise.yml",
   "planner.yml",
   "pr-review.yml",

@@ -189,7 +189,7 @@ def test_run_trigger_coder_missing_key_and_http_error_no_leak(
         return_value=httpx.Response(200, json={"ok": True})
     )
 
-    with pytest.raises(CoderTriggerError, match="GITHUB_TOKEN is required for gemini_cli"):
+    with pytest.raises(CoderTriggerError, match="All coder providers failed"):
         run_trigger_coder(
             target_dir=target_dir,
             factory_dir=tmp_path,

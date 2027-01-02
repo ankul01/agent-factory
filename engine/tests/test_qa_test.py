@@ -14,6 +14,7 @@ from factory_engine.config import FactoryConfig, QaConfig, load_config, resolve_
 from factory_engine.llm.telemetry import build_stage_telemetry
 from factory_engine.stages.pr_review import MAX_DIFF_CHARS
 from factory_engine.stages.qa_test import _load_trusted_config, run_qa_test
+from tests.conftest import factory_bot_comment
 
 SECRET_FIXTURE = "ghp_" + ("a" * 36)
 
@@ -35,7 +36,7 @@ def _gh(*, comments: list[dict[str, str]] | None = None, diff: str = "") -> Magi
     gh = MagicMock()
     gh.repo = "acme/demo"
     gh.list_pr_comments.return_value = comments or [
-        {"body": "## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"},
+        factory_bot_comment("## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"),
     ]
     gh.get_pr_diff.return_value = diff or (
         "diff --git a/app.py b/app.py\n"
@@ -124,13 +125,11 @@ def test_qa_fail_run1_dispatches_fix_1_of_2(tmp_path: Path) -> None:
 
 def test_qa_fail_run2_dispatches_fix_2_of_2(tmp_path: Path) -> None:
     comments = [
-        {"body": "## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"},
-        {
-            "body": (
-                "<!-- agent-factory:qa attempt=1 verdict=FAILED -->\n"
-                "<!-- agent-factory:qa-fix-dispatch attempt=1/2 -->\n"
-            )
-        },
+        factory_bot_comment("## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"),
+        factory_bot_comment(
+            "<!-- agent-factory:qa attempt=1 verdict=FAILED -->\n"
+            "<!-- agent-factory:qa-fix-dispatch attempt=1/2 -->\n"
+        ),
     ]
     gh = _gh(comments=comments)
     result = run_qa_test(
@@ -151,19 +150,15 @@ def test_qa_fail_run2_dispatches_fix_2_of_2(tmp_path: Path) -> None:
 
 def test_qa_fail_run3_escalates_without_dispatch(tmp_path: Path) -> None:
     comments = [
-        {"body": "## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"},
-        {
-            "body": (
-                "<!-- agent-factory:qa attempt=1 verdict=FAILED -->\n"
-                "<!-- agent-factory:qa-fix-dispatch attempt=1/2 -->\n"
-            )
-        },
-        {
-            "body": (
-                "<!-- agent-factory:qa attempt=2 verdict=FAILED -->\n"
-                "<!-- agent-factory:qa-fix-dispatch attempt=2/2 -->\n"
-            )
-        },
+        factory_bot_comment("## Automated Code Review Summary\n- **Verdict:** `APPROVED`\n"),
+        factory_bot_comment(
+            "<!-- agent-factory:qa attempt=1 verdict=FAILED -->\n"
+            "<!-- agent-factory:qa-fix-dispatch attempt=1/2 -->\n"
+        ),
+        factory_bot_comment(
+            "<!-- agent-factory:qa attempt=2 verdict=FAILED -->\n"
+            "<!-- agent-factory:qa-fix-dispatch attempt=2/2 -->\n"
+        ),
     ]
     gh = _gh(comments=comments)
     result = run_qa_test(

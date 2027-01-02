@@ -46,11 +46,23 @@ on:
         required: false
       GEMINI_API_KEY:
         required: false
+      GROQ_API_KEY:
+        required: false
+      NVIDIA_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+      XAI_API_KEY:
+        required: false
+      OPENAI_COMPATIBLE_API_KEY:
+        required: false
       ORCHESTRATOR_CALLBACK_SECRET:
         required: false
 
 jobs:
-  launch-cursor-coder:
+  launch-coder:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -101,12 +113,26 @@ jobs:
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          CUSTOM_CODER_CMD: ${{ vars.CUSTOM_CODER_CMD }}
 
-      - name: Launch Cursor Cloud Agent via factory-engine
+      - name: Launch coder via factory-engine
         working-directory: target
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          CUSTOM_CODER_CMD: ${{ vars.CUSTOM_CODER_CMD }}
           CURSOR_MODEL: ${{ inputs.cursor_model }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

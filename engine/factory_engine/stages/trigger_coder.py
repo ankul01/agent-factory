@@ -460,6 +460,7 @@ def run_trigger_coder(
                     github_token=gh_token,
                     protected_paths=config.protected_paths,
                     task_id=task.id,
+                    plan_pr_number=pr_number,
                 )
             except (CoderTriggerError, CursorClientError) as exc:
                 err_msg = str(exc)
@@ -598,6 +599,7 @@ def run_trigger_coder(
             http_client=http_client,
             github_token=gh_token,
             protected_paths=config.protected_paths,
+            plan_pr_number=pr_number,
         )
     except (CoderTriggerError, CursorClientError) as exc:
         err_msg = str(exc)
@@ -687,6 +689,7 @@ def _dispatch_coder(
     github_token: str,
     protected_paths: list[str],
     task_id: str | None = None,
+    plan_pr_number: int | None = None,
 ) -> CoderResult:
     """Launch a coder via the router (default) or legacy Cursor client."""
     if not use_router:
@@ -746,11 +749,29 @@ def _dispatch_coder(
         if prompt_gemini_cli is not None
         else prompt,
         "task_id": task_id,
+        "plan_pr_number": plan_pr_number,
     }
     try:
         return router.dispatch(task_context)
     except RuntimeError as exc:
-        raise CoderTriggerError(str(exc)) from exc
+        err_text = str(exc)
+        if "All coder providers failed" in err_text:
+            plan_pr = task_context.get("plan_pr_number")
+            token = str(task_context.get("github_token") or "").strip()
+            repo_name = str(task_context.get("repo") or "")
+            if plan_pr and token and repo_name:
+                try:
+                    gh = GitHubClient(repo=repo_name, token=token)
+                    gh.comment_on_pr(
+                        int(plan_pr),
+                        "## Coder failed\n"
+                        "All configured coder routes failed. Check the workflow logs for "
+                        f"per-route SKIP/READY lines and the tail of CLI stderr.\n\n"
+                        f"```\n{err_text[:1500]}\n```",
+                    )
+                except Exception as comment_exc:  # noqa: BLE001
+                    logger.warning("Failed to post coder failure PR comment: %s", comment_exc)
+        raise CoderTriggerError(err_text) from exc
 
 
 def _guard_branch_name_or_fail(
